@@ -1,5 +1,6 @@
 // Guard checks for test/*.spec.ts. Each check takes a repo-relative path and the file's text and
 // returns the violations it finds; an empty list means the file passes.
+import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -166,4 +167,37 @@ const ANONYMITY_RULES: Rule[] = [
 
 export function checkAnonymity(file: string, content: string): Violation[] {
   return findViolations(file, content, ANONYMITY_RULES)
+}
+
+// --- Personal denylist (docs/design.md 12.4) -------------------------------------------------
+// .local/denylist.txt is never committed. Its words apply to every file git tracks, and a
+// violation never names the word.
+
+/** One word per line, blank lines skipped, lower-cased; [] when the file does not exist. */
+export function loadDenylist(path: string): string[] {
+  if (!existsSync(path)) return []
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .map((line) => line.trim().toLowerCase())
+    .filter((word) => word !== '')
+}
+
+/** Files git tracks, plus new files it does not ignore (so they are checked before `git add`). */
+export function repoFiles(): string[] {
+  const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+  const listed = out.split('\0').filter((f) => f !== '')
+  return [...new Set(listed)].filter((f) => existsSync(join(repoRoot, f))).sort()
+}
+
+export function checkDenylist(file: string, content: string, words: readonly string[]): Violation[] {
+  if (words.length === 0) return []
+  return content
+    .toLowerCase()
+    .split('\n')
+    .flatMap((text, i) =>
+      words.some((word) => text.includes(word)) ? [{ file, line: i + 1, rule: 'denylist' }] : [],
+    )
 }
