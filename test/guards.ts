@@ -101,3 +101,27 @@ const WRITE_COMMAND_RULES: Rule[] = [
 export function checkWriteCommands(file: string, content: string): Violation[] {
   return findViolations(file, content, WRITE_COMMAND_RULES)
 }
+
+// --- Host calls (docs/design.md 12.1) --------------------------------------------------------
+// Storage and settings names are the `storage.*` and `settings.*` host methods in the typings
+// `orca plugin types` writes (HostMethods in .orca/types/orca-host/index.d.ts).
+
+const HOST_CALL_ALLOWLIST = new Set([
+  'workspace.list', 'workspace.open', 'terminal.focus', 'commands.run', 'statusBar.update',
+  'notifications.show', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys',
+  'settings.get', 'settings.set',
+])
+
+/** `host.call(` then, when the first argument is a plain string literal, its name. */
+const HOST_CALL = /\bhost\s*\.\s*call\s*\(\s*(?:(['"`])([\w.]+)\1)?/g
+
+export function checkHostCalls(file: string, content: string): Violation[] {
+  const found: Violation[] = []
+  for (const match of content.matchAll(HOST_CALL)) {
+    const name = match[2]
+    if (name !== undefined && HOST_CALL_ALLOWLIST.has(name)) continue
+    const rule = name === undefined ? 'host.call: name is not a string literal' : `host.call: ${name}`
+    found.push({ file, line: lineAt(content, match.index), rule })
+  }
+  return found
+}
