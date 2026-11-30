@@ -37,6 +37,36 @@ test('catches host.call whose name is not a plain string literal', () => {
   ])
 })
 
+test('catches an allowed name that is only the start of the first argument', () => {
+  const code = [
+    `host.call('workspace.list' + suffix, {})`,
+    `host.call('storage.get'+key)`,
+    `host.call("settings.get" .concat(x), {})`,
+  ].join('\n')
+  assert.deepEqual(checkHostCalls('src/x.ts', code), [
+    { file: 'src/x.ts', line: 1, rule: 'host.call: name is not a string literal' },
+    { file: 'src/x.ts', line: 2, rule: 'host.call: name is not a string literal' },
+    { file: 'src/x.ts', line: 3, rule: 'host.call: name is not a string literal' },
+  ])
+  assert.deepEqual(checkHostCalls('src/x.ts', `host.call( 'storage.get' )\nhost.call('storage.set',\n  {})`), [])
+})
+
+test('checks optional-call spellings of host.call too', () => {
+  const code = [
+    `orca.host?.call('review.unknown', {})`,
+    `host.call?.('review.unknown', {})`,
+    `host ?. call ?. ('review.unknown')`,
+    `host?.call?.(method)`,
+  ].join('\n')
+  assert.deepEqual(checkHostCalls('src/x.ts', code), [
+    { file: 'src/x.ts', line: 1, rule: 'host.call: review.unknown' },
+    { file: 'src/x.ts', line: 2, rule: 'host.call: review.unknown' },
+    { file: 'src/x.ts', line: 3, rule: 'host.call: review.unknown' },
+    { file: 'src/x.ts', line: 4, rule: 'host.call: name is not a string literal' },
+  ])
+  assert.deepEqual(checkHostCalls('src/x.ts', `host?.call?.('storage.keys', {})`), [])
+})
+
 test('every host.call under src/ uses an allowed name', () => {
   const files = listFiles('src')
   assert.ok(files.includes('src/panel/main.ts'), 'scans src/')

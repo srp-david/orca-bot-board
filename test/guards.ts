@@ -65,10 +65,15 @@ const ARRAY_COMMANDS: Record<string, string[]> = {
   ],
 }
 
-/** Banned wherever they appear, unless they are the tail of a longer word (`navigate-`). */
+/** Banned wherever they appear, even inside a longer word (`prefix_worker-stop`, `navigate-`). */
 const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
 
-const PROCESS_SPAWNERS = ['exec(', 'spawn(', 'shell:']
+/** Rule name, then its pattern: the name and its bracket or colon, any whitespace between. */
+const PROCESS_SPAWNERS: [string, RegExp][] = [
+  ['exec(', /exec\s*\(/g],
+  ['spawn(', /spawn\s*\(/g],
+  ['shell:', /shell\s*:/g],
+]
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
@@ -90,11 +95,11 @@ const WRITE_COMMAND_RULES: Rule[] = [
   ),
   ...UNIQUE_WORDS.map((word) => ({
     rule: word,
-    pattern: new RegExp(`(?<![A-Za-z0-9_])${word}`, 'g'),
+    pattern: new RegExp(escapeRegExp(word), 'g'),
   })),
-  ...PROCESS_SPAWNERS.map((text) => ({
-    rule: text,
-    pattern: new RegExp(escapeRegExp(text), 'g'),
+  ...PROCESS_SPAWNERS.map(([rule, pattern]) => ({
+    rule,
+    pattern,
     allowIn: 'src/reader/orca-reader.ts',
   })),
 ]
@@ -113,8 +118,11 @@ const HOST_CALL_ALLOWLIST = new Set([
   'settings.get', 'settings.set',
 ])
 
-/** `host.call(` then, when the first argument is a plain string literal, its name. */
-const HOST_CALL = /\bhost\s*\.\s*call\s*\(\s*(?:(['"`])([\w.]+)\1)?/g
+/**
+ * `host.call(`, also spelled `host?.call(` or `host.call?.(`, then its name when the whole first
+ * argument is one plain string literal: one followed by more (`'a.b' + x`) has no name.
+ */
+const HOST_CALL = /\bhost\s*(?:\?\s*)?\.\s*call\s*(?:\?\s*\.\s*)?\(\s*(?:(['"`])([\w.]+)\1(?=\s*[,)]))?/g
 
 export function checkHostCalls(file: string, content: string): Violation[] {
   const found: Violation[] = []
@@ -161,7 +169,8 @@ const ANONYMITY_RULES: Rule[] = [
   { rule: 'drive-path', pattern: /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/g },
   {
     rule: 'uuid',
-    pattern: /\b(?!00000000-0000-4000-8000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    // Bounded by non-hex characters, so `bot_<UUID>.json` counts but a longer hex run does not.
+    pattern: /(?<![0-9a-f])(?!00000000-0000-4000-8000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi,
   },
 ]
 

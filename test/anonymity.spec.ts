@@ -29,6 +29,16 @@ test('catches UUIDs that do not have the demo shape', () => {
   assert.deepEqual(rulesOf('bot 00000000-0000-4000-8000-000000000001'), [])
 })
 
+test('catches non-demo UUIDs inside identifiers and file names', () => {
+  const real = ['aaaaaaaa', 'bbbb', '4ccc', '8ddd', 'eeeeeeeeeeee'].join('-')
+  assert.deepEqual(rulesOf('see bot_' + real + '.json'), ['uuid'])
+  assert.deepEqual(rulesOf('id=' + real.toUpperCase() + '_x'), ['uuid'])
+  assert.deepEqual(rulesOf('see bot_00000000-0000-4000-8000-000000000001.json'), [])
+  // Not UUID-shaped: one hex digit too many in the first or last group.
+  assert.deepEqual(rulesOf('x_a' + real), [])
+  assert.deepEqual(rulesOf(real + 'e_x'), [])
+})
+
 test('reports file and line but not the matched text', () => {
   const email = 'alice' + '@' + 'example.com'
   const found = checkAnonymity('docs/x.md', `line one\nwrite to ${email}`)

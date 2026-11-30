@@ -34,12 +34,19 @@ test('catches worker-start, worker-stop, task-create and gate- wherever they app
   ])
 })
 
-test('does not flag short words on their own or longer words that contain gate-', () => {
+test('catches worker-start, worker-stop, task-create and gate- inside longer words', () => {
+  assert.deepEqual(rulesOf('src/x.ts', `const label = 'prefix_worker-stop'`), ['worker-stop'])
+  assert.deepEqual(rulesOf('src/x.ts', `run2worker-start`), ['worker-start'])
+  assert.deepEqual(rulesOf('src/x.ts', `subtask-create`), ['task-create'])
+  assert.deepEqual(rulesOf('src/x.ts', `navigate-to`), ['gate-'])
+})
+
+test('does not flag short words on their own', () => {
   const ok = [
     `reply(); check(); dispatch(); send(); add(); set(); done()`,
     `const item = { done: true }; items.add(x); settings.set('a', 1)`,
     `'item', 'list'`, `'orchestration', 'inbox'`, `bot item list --json`,
-    `navigate-to`, `orchestration worker-list`,
+    `orchestration worker-list`, `execFile(exe, args)`, `const shellPath = 1`,
   ]
   for (const content of ok) assert.deepEqual(rulesOf('src/x.ts', content), [], content)
 })
@@ -53,6 +60,17 @@ test('allows exec( spawn( shell: only in src/reader/orca-reader.ts', () => {
   ])
   assert.deepEqual(checkWriteCommands('src/reader/orca-reader.ts', code), [])
   assert.deepEqual(rulesOf('src/reader/orca-reader.ts', `['item', 'done']`), ['item done'])
+})
+
+test('catches exec( spawn( shell: with whitespace before the bracket or colon', () => {
+  const code = `spawn (noop)\nexec\t(cmd)\nconst o = { shell : true }\nconst p = { shell\n: true }`
+  assert.deepEqual(checkWriteCommands('src/worker.ts', code), [
+    { file: 'src/worker.ts', line: 1, rule: 'spawn(' },
+    { file: 'src/worker.ts', line: 2, rule: 'exec(' },
+    { file: 'src/worker.ts', line: 3, rule: 'shell:' },
+    { file: 'src/worker.ts', line: 4, rule: 'shell:' },
+  ])
+  assert.deepEqual(checkWriteCommands('src/reader/orca-reader.ts', code), [])
 })
 
 test('no file under src/ has a write command', () => {
