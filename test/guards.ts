@@ -125,3 +125,21 @@ export function checkHostCalls(file: string, content: string): Violation[] {
   }
   return found
 }
+
+// --- Panel DOM sinks (docs/design.md 12.3) ---------------------------------------------------
+// src/shared/ is included because the panel loads those modules too.
+
+export const panelSourceDirs = ['src/panel', 'src/shared']
+
+const PANEL_SINK_RULES: Rule[] = [
+  { rule: 'innerHTML', pattern: /innerHTML/g },
+  { rule: 'insertAdjacentHTML', pattern: /insertAdjacentHTML/g },
+  { rule: 'outerHTML', pattern: /outerHTML/g },
+  { rule: 'document.write', pattern: /document\s*\.\s*write/g },
+  { rule: 'eval', pattern: /\beval\b/g },
+  { rule: 'new Function', pattern: /\bnew\s+Function\b/g },
+]
+
+export function checkPanelSinks(file: string, content: string): Violation[] {
+  return findViolations(file, content, PANEL_SINK_RULES)
+}
