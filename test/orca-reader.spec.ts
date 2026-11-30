@@ -1,0 +1,309 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { Query } from '../src/reader/allowlist.ts'
+import {
+  createOrcaReader,
+  execOrca,
+  type Exec,
+  type ExecOptions,
+  type ExecOutcome,
+  type ReaderDeps,
+  type Result,
+} from '../src/reader/orca-reader.ts'
+
+// A made-up Windows computer: home folder with a Korean user name, Orca installed per user.
+const HOME = 'C:' + '\\Users\\' + '사용자'
+const APP = HOME + '\\AppData\\Local\\Programs\\orca\\Orca.exe'
+const EXE = HOME + '\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'
+const BOT = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+
+type Call = { file: string; args: readonly string[]; options: ExecOptions }
+
+const exited = (stdout: string, code = 0, stderr = ''): ExecOutcome => ({
+  error: code === 0 ? null : { code, message: `Command failed: orca\n${stderr}` },
+  stdout,
+  stderr,
+})
+
+/** A fake executor that records each call and answers with `answer`. */
+function fakeExec(answer: (call: Call) => ExecOutcome | Promise<ExecOutcome> = () => exited('{}')) {
+  const calls: Call[] = []
+  const exec: Exec = async (file, args, options) => {
+    const call = { file, args, options }
+    calls.push(call)
+    return answer(call)
+  }
+  return { calls, exec }
+}
+
+function reader(exec: Exec, extra: Partial<ReaderDeps> = {}) {
+  return createOrcaReader({
+    exec,
+    isFile: (path) => path === EXE,
+    platform: 'win32',
+    env: { Path: 'C:\\Windows' },
+    home: HOME,
+    execPath: APP,
+    settings: () => ({}),
+    ...extra,
+  })
+}
+
+/** The error a failed result carries, or a failed assertion when the read succeeded. */
+function errorOf(result: Result) {
+  assert.equal(result.ok, false, JSON.stringify(result))
+  if (result.ok) throw new Error('unreachable')
+  return result.error
+}
+
+const ALLOWED: [Query, string[]][] = [
+  [{ kind: 'bot.list' }, ['bot', 'list', '--json']],
+  [
+    { kind: 'bot.item.list', bot: BOT, status: 'waiting', limit: 50, cursor: 'c:1' },
+    ['bot', 'item', 'list', '--bot', BOT, '--status', 'waiting', '--limit', '50', '--cursor', 'c:1', '--json'],
+  ],
+  [{ kind: 'bot.item.show', item: '42' }, ['bot', 'item', 'show', '42', '--json']],
+  [{ kind: 'bot.work.list', bot: BOT }, ['bot', 'work', 'list', '--bot', BOT, '--json']],
+  [{ kind: 'bot.chats', bot: BOT }, ['bot', 'chats', '--bot', BOT, '--json']],
+  [{ kind: 'worktree.ps', limit: 200 }, ['worktree', 'ps', '--limit', '200', '--json']],
+  [{ kind: 'automations.list' }, ['automations', 'list', '--json']],
+  [{ kind: 'orchestration.inbox', limit: 20 }, ['orchestration', 'inbox', '--limit', '20', '--full', '--json']],
+  [{ kind: 'orchestration.workerList', limit: 100 }, ['orchestration', 'worker-list', '--limit', '100', '--json']],
+  [{ kind: 'plugin.list' }, ['plugin', 'list', '--json']],
+  [{ kind: 'plugin.open', key: 'local.bot-board' }, ['plugin', 'open', 'local.bot-board', '--panel', 'board', '--json']],
+]
+
+test('a query not on the allowlist is rejected and the executor is never called', async () => {
+  const { calls, exec } = fakeExec()
+  const read = reader(exec).read
+  const bad: unknown[] = [
+    { kind: 'orchestration.check' },
+    { kind: 'bot.item.set', item: '1', status: 'done' },
+    { kind: 'bot.item.add', title: 'x' },
+    { kind: 'orchestration.send', to: 'x' },
+    { kind: 'automations.create' },
+    { kind: 'bot.item.list', bot: `${BOT} --all` },
+    { kind: 'bot.item.list', bot: `"${BOT}"` },
+    { kind: 'bot.item.list', bot: BOT, cursor: 'a--b' },
+    { kind: 'bot.item.list', bot: BOT, cursor: "it's" },
+    { kind: 'bot.item.list', bot: 'not-a-uuid' },
+    { kind: 'bot.item.show', item: '1234567890' },
+    { kind: 'worktree.ps', limit: 501 },
+    { kind: 'orchestration.inbox', limit: 2.5 },
+    { kind: 'plugin.open', key: 'other.plugin' },
+    { kind: 'bot.list', extra: '--x' },
+    'bot list --json',
+    null,
+  ]
+  for (const query of bad) {
+    const error = errorOf(await read(query as Query))
+    assert.equal(error.code, 'rejected', JSON.stringify(query))
+  }
+  assert.deepEqual(calls, [])
+})
+
+test('each allowed query passes one absolute path, its exact argument array and fixed options', async () => {
+  const env = Object.freeze({ Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' })
+  const { calls, exec } = fakeExec(() => exited('{"ok":true}'))
+  const read = reader(exec, { env }).read
+  for (const [query] of ALLOWED) assert.equal((await read(query)).ok, true, query.kind)
+
+  assert.equal(calls.length, 11)
+  calls.forEach((call, i) => {
+    assert.equal(call.file, EXE)
+    assert.ok(Array.isArray(call.args) && call.args.every((arg) => typeof arg === 'string'))
+    assert.deepEqual(call.args, ALLOWED[i]![1], ALLOWED[i]![0].kind)
+    assert.ok(!('shell' in call.options), 'no shell key at all')
+    assert.deepEqual(call.options, {
+      timeout: 10_000,
+      maxBuffer: 16 * 1024 * 1024,
+      windowsHide: true,
+      cwd: HOME,
+      encoding: 'utf8',
+      env: {
+        Path: 'C:\\Windows',
+        USERPROFILE: HOME,
+        APPDATA: HOME + '\\AppData\\Roaming',
+        LOCALAPPDATA: HOME + '\\AppData\\Local',
+      },
+    })
+  })
+})
+
+test('the child environment uses the settings read at call time, and the input env is left alone', async () => {
+  const env = { Path: 'C:\\Windows', APPDATA: 'E:\\roaming', ORCA_PAIRING_CODE: 'x' }
+  const before = { ...env }
+  let settings: { orcaDataDir?: string } = {}
+  const { calls, exec } = fakeExec()
+  const read = reader(exec, { env, settings: () => settings }).read
+  await read({ kind: 'bot.list' })
+  settings = { orcaDataDir: 'F:\\Orca 데이터' }
+  await read({ kind: 'bot.list' })
+  assert.equal(calls[0]!.options.env.APPDATA, 'E:\\roaming')
+  assert.equal(calls[1]!.options.env.APPDATA, 'F:\\Orca 데이터')
+  assert.ok(!('ORCA_PAIRING_CODE' in calls[1]!.options.env))
+  assert.deepEqual(env, before)
+})
+
+test('the orcaCli setting picks the executable; a wrong one is not_found without running anything', async () => {
+  const custom = 'E:\\도구 모음\\orca.exe'
+  const { calls, exec } = fakeExec()
+  const files = new Set([EXE, custom])
+  let settings: { orcaCli?: string } = { orcaCli: custom }
+  const read = reader(exec, { isFile: (p) => files.has(p), settings: () => settings }).read
+  assert.equal((await read({ kind: 'bot.list' })).ok, true)
+  assert.equal(calls[0]!.file, custom)
+
+  settings = { orcaCli: 'E:\\tools\\orca.cmd' }
+  const error = errorOf(await read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'not_found')
+  assert.match(error.message, /orcaCli/)
+  assert.equal(calls.length, 1)
+})
+
+test('no executable anywhere is not_found and nothing runs', async () => {
+  const { calls, exec } = fakeExec()
+  const error = errorOf(await reader(exec, { isFile: () => false }).read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'not_found')
+  assert.deepEqual(calls, [])
+})
+
+test('runs one CLI at a time: overlapping reads wait for the one before', async () => {
+  let running = 0
+  let most = 0
+  const started: string[] = []
+  const finish: (() => void)[] = []
+  const exec: Exec = (_file, args) => {
+    running += 1
+    most = Math.max(most, running)
+    started.push(args[0]!)
+    return new Promise((resolve) => {
+      finish.push(() => {
+        running -= 1
+        resolve(exited(`{"from":"${args[0]}"}`))
+      })
+    })
+  }
+  const read = reader(exec).read
+  const first = read({ kind: 'bot.list' })
+  const second = read({ kind: 'automations.list' })
+  const third = read({ kind: 'plugin.list' })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(started, ['bot'], 'only the first has started')
+  finish[0]!()
+  assert.deepEqual(await first, { ok: true, data: { from: 'bot' } })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(started, ['bot', 'automations'])
+  finish[1]!()
+  await new Promise((resolve) => setImmediate(resolve))
+  finish[2]!()
+  assert.deepEqual(await second, { ok: true, data: { from: 'automations' } })
+  assert.deepEqual(await third, { ok: true, data: { from: 'plugin' } })
+  assert.equal(most, 1)
+})
+
+test('a read that fails does not stop the reads queued after it', async () => {
+  let n = 0
+  const exec: Exec = async () => {
+    n += 1
+    if (n === 1) throw new Error('executor broke')
+    return exited('[1,2]')
+  }
+  const read = reader(exec).read
+  const [a, b] = await Promise.all([read({ kind: 'bot.list' }), read({ kind: 'bot.list' })])
+  assert.equal(errorOf(a).code, 'cli_error')
+  assert.deepEqual(b, { ok: true, data: [1, 2] })
+})
+
+test('stdout JSON is the data, read as it is', async () => {
+  const output = { id: 'local', ok: true, result: { bots: [{ name: 'hub' }] }, _meta: { runtimeId: 'r' } }
+  const { exec } = fakeExec(() => exited(JSON.stringify(output, null, 2) + '\n'))
+  assert.deepEqual(await reader(exec).read({ kind: 'bot.list' }), { ok: true, data: output })
+})
+
+test('classifies failures: bad_output, timeout, runtime_unavailable, cli_error, not_found', async () => {
+  const cases: [string, ExecOutcome][] = [
+    ['bad_output', exited('Orca CLI 1.4.283\n')],
+    ['bad_output', exited('')],
+    ['bad_output', { error: { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', killed: true, signal: 'SIGTERM', message: 'stdout maxBuffer length exceeded' }, stdout: '{"a":', stderr: '' }],
+    ['timeout', { error: { code: null, killed: true, signal: 'SIGTERM', message: 'Command failed' }, stdout: '', stderr: '' }],
+    [
+      'runtime_unavailable',
+      exited(JSON.stringify({ id: 'local', ok: false, error: { code: 'runtime_unavailable', message: "Orca isn't running right now." } }), 1),
+    ],
+    ['runtime_unavailable', exited(JSON.stringify({ ok: false, error: { code: 'runtime_unavailable', message: 'x' } }), 1)],
+    ['cli_error', exited(JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: '--limit takes 1-100' } }), 1)],
+    ['cli_error', exited('', 2, 'something broke')],
+    ['cli_error', exited('not json', 1)],
+    ['cli_error', { error: { code: null, killed: false, signal: 'SIGKILL', message: 'killed' }, stdout: '', stderr: '' }],
+    ['not_found', { error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }],
+  ]
+  for (const [code, outcome] of cases) {
+    const { exec } = fakeExec(() => outcome)
+    const error = errorOf(await reader(exec).read({ kind: 'bot.list' }))
+    assert.equal(error.code, code, JSON.stringify(outcome))
+    assert.ok(error.message.length > 0)
+  }
+})
+
+test('error messages carry the CLI\'s reason with the home folder masked, cut to 160 characters', async () => {
+  const cliMessage = `--limit takes 1-100 (${HOME}\\AppData\\Roaming\\orca) ` + 'x'.repeat(300)
+  const { exec } = fakeExec(() =>
+    exited(JSON.stringify({ ok: false, error: { code: 'invalid_argument', message: cliMessage } }), 1))
+  const error = errorOf(await reader(exec).read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'cli_error')
+  assert.match(error.message, /--limit takes 1-100 \(~\\AppData\\Roaming\\orca\)/)
+  assert.ok(!error.message.includes('사용자'))
+  assert.equal(Array.from(error.message).length, 160)
+
+  const spawn = fakeExec(() => ({ error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }))
+  const missing = errorOf(await reader(spawn.exec).read({ kind: 'bot.list' }))
+  assert.equal(missing.code, 'not_found')
+  assert.ok(!missing.message.includes('사용자'), missing.message)
+  assert.ok(missing.message.includes('~'))
+})
+
+// The real executor against a real child process (Node itself), so the failure shapes the
+// classification relies on are the ones Node actually produces.
+function nodeRunning(script: string, override: Partial<ExecOptions> = {}): Exec {
+  return (_file, _args, options) => execOrca(process.execPath, ['-e', script], { ...options, ...override })
+}
+
+function realReader(exec: Exec) {
+  return createOrcaReader({ exec, isFile: () => true, execPath: process.execPath, env: process.env })
+}
+
+test('real process: JSON on stdout with exit 0 is data', async () => {
+  const exec = nodeRunning('process.stdout.write(JSON.stringify({ ok: true, result: [1] }))')
+  assert.deepEqual(await realReader(exec).read({ kind: 'bot.list' }), { ok: true, data: { ok: true, result: [1] } })
+})
+
+test('real process: the CLI\'s runtime_unavailable JSON with exit 1 is runtime_unavailable', async () => {
+  const exec = nodeRunning(
+    'console.log(JSON.stringify({ id: "local", ok: false, error: { code: "runtime_unavailable", message: "not running" } })); process.exitCode = 1',
+  )
+  assert.equal(errorOf(await realReader(exec).read({ kind: 'bot.list' })).code, 'runtime_unavailable')
+})
+
+test('real process: a non-zero exit without JSON is cli_error', async () => {
+  const exec = nodeRunning('console.error("boom"); process.exit(3)')
+  const error = errorOf(await realReader(exec).read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'cli_error')
+  assert.match(error.message, /boom/)
+})
+
+test('real process: running past the time limit is timeout', async () => {
+  const exec = nodeRunning('setTimeout(() => {}, 20000)', { timeout: 300 })
+  assert.equal(errorOf(await realReader(exec).read({ kind: 'bot.list' })).code, 'timeout')
+})
+
+test('real process: output past the size limit is bad_output', async () => {
+  const exec = nodeRunning('process.stdout.write("x".repeat(100000)); setTimeout(() => {}, 20000)', { maxBuffer: 1024 })
+  assert.equal(errorOf(await realReader(exec).read({ kind: 'bot.list' })).code, 'bad_output')
+})
+
+test('real process: an executable that is not there is not_found', async () => {
+  const exec: Exec = (_file, args, options) =>
+    execOrca(process.execPath + '-missing-' + process.pid, args, options)
+  assert.equal(errorOf(await realReader(exec).read({ kind: 'bot.list' })).code, 'not_found')
+})
