@@ -68,11 +68,20 @@ const ARRAY_COMMANDS: Record<string, string[]> = {
 /** Banned wherever they appear, even inside a longer word (`prefix_worker-stop`, `navigate-`). */
 const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
 
-/** Rule name, then its pattern: the name and its bracket or colon, any whitespace between. */
+/**
+ * Rule name, then its pattern: the name and its bracket or colon, any whitespace between. The
+ * named APIs and the module itself count wherever they appear, called or only imported.
+ */
 const PROCESS_SPAWNERS: [string, RegExp][] = [
   ['exec(', /exec\s*\(/g],
   ['spawn(', /spawn\s*\(/g],
   ['shell:', /shell\s*:/g],
+  ['execFile', /\bexecFile\b/g],
+  ['execFileSync', /\bexecFileSync\b/g],
+  ['execSync', /\bexecSync\b/g],
+  ['spawnSync', /\bspawnSync\b/g],
+  ['fork(', /\bfork\s*\(/g],
+  ['child_process', /child_process/g],
 ]
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

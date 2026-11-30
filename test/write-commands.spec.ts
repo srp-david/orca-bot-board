@@ -16,7 +16,7 @@ test('catches write commands spelled with spaces', () => {
 })
 
 test('catches write commands spelled as argument arrays, with any quote', () => {
-  assert.deepEqual(rulesOf('src/x.ts', `execFile(exe, ['bot', 'item', 'add', '--json'])`), ['item add'])
+  assert.deepEqual(rulesOf('src/x.ts', `run(exe, ['bot', 'item', 'add', '--json'])`), ['item add'])
   assert.deepEqual(rulesOf('src/x.ts', `["orchestration" ,  "reply"]`), ['orchestration reply'])
   assert.deepEqual(rulesOf('src/x.ts', 'const args = [`automations`,\n  `remove`]'), ['automations remove'])
   assert.deepEqual(rulesOf('src/x.ts', `['terminal', "send"]`), ['terminal send'])
@@ -46,9 +46,33 @@ test('does not flag short words on their own', () => {
     `reply(); check(); dispatch(); send(); add(); set(); done()`,
     `const item = { done: true }; items.add(x); settings.set('a', 1)`,
     `'item', 'list'`, `'orchestration', 'inbox'`, `bot item list --json`,
-    `orchestration worker-list`, `execFile(exe, args)`, `const shellPath = 1`,
+    `orchestration worker-list`, `const shellPath = 1`, `const forked = spawned`,
   ]
   for (const content of ok) assert.deepEqual(rulesOf('src/x.ts', content), [], content)
+})
+
+test('catches every other way to start a process, outside src/reader/orca-reader.ts', () => {
+  const code = [
+    `import { execFile } from 'node:child_process'`,
+    `execFileSync(exe, args)`,
+    `execSync('orca')`,
+    `spawnSync(exe, args)`,
+    `fork ('./child.js')`,
+    `const cp = require("child_process")`,
+  ].join('\n')
+  assert.deepEqual(checkWriteCommands('src/worker.ts', code), [
+    { file: 'src/worker.ts', line: 1, rule: 'execFile' },
+    { file: 'src/worker.ts', line: 1, rule: 'child_process' },
+    { file: 'src/worker.ts', line: 2, rule: 'execFileSync' },
+    { file: 'src/worker.ts', line: 3, rule: 'execSync' },
+    { file: 'src/worker.ts', line: 4, rule: 'spawnSync' },
+    { file: 'src/worker.ts', line: 5, rule: 'fork(' },
+    { file: 'src/worker.ts', line: 6, rule: 'child_process' },
+  ])
+  assert.deepEqual(checkWriteCommands('src/reader/orca-reader.ts', code), [])
+  assert.deepEqual(checkWriteCommands('src/reader/allowlist.ts', 'execFile(exe, args)'), [
+    { file: 'src/reader/allowlist.ts', line: 1, rule: 'execFile' },
+  ])
 })
 
 test('allows exec( spawn( shell: only in src/reader/orca-reader.ts', () => {
