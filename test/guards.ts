@@ -1,0 +1,103 @@
+// Guard checks for test/*.spec.ts. Each check takes a repo-relative path and the file's text and
+// returns the violations it finds; an empty list means the file passes.
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export type Violation = { file: string; line: number; rule: string }
+
+export const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+/** Every file under `dir` (repo-relative, `/`-separated), or [] when `dir` does not exist. */
+export function listFiles(dir: string): string[] {
+  let entries
+  try {
+    entries = readdirSync(join(repoRoot, dir), { recursive: true, withFileTypes: true })
+  } catch {
+    return []
+  }
+  return entries
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name).slice(repoRoot.length).replaceAll('\\', '/'))
+    .sort()
+}
+
+export function readRepoFile(file: string): string {
+  return readFileSync(join(repoRoot, file), 'utf8')
+}
+
+/** A pattern to find; `allowIn` names the one file where it is allowed. */
+type Rule = { rule: string; pattern: RegExp; allowIn?: string }
+
+function findViolations(file: string, content: string, rules: readonly Rule[]): Violation[] {
+  const found: Violation[] = []
+  for (const { rule, pattern, allowIn } of rules) {
+    if (file === allowIn) continue
+    for (const match of content.matchAll(pattern)) {
+      found.push({ file, line: lineAt(content, match.index), rule })
+    }
+  }
+  return found.sort((a, b) => a.line - b.line)
+}
+
+function lineAt(content: string, index: number): number {
+  return content.slice(0, index).split('\n').length
+}
+
+// --- Write commands (docs/design.md 12.1, 15) ---------------------------------------------
+// Short words such as `reply` or `add` are not banned on their own: only these command shapes.
+
+const QUOTE = '[\'"`]'
+
+const SPACED_COMMANDS: Record<string, string[]> = {
+  item: ['add', 'set', 'comment', 'done', 'cancel'],
+  orchestration: ['send', 'reply', 'check', 'dispatch'],
+  automations: ['create', 'edit', 'remove'],
+  terminal: ['send'],
+}
+
+/** Argument-array form: `'orchestration', 'gate-…'` matches any sub-command starting `gate-`. */
+const ARRAY_COMMANDS: Record<string, string[]> = {
+  ...SPACED_COMMANDS,
+  orchestration: [
+    'send', 'reply', 'check', 'dispatch', 'worker-start', 'worker-stop', 'task-create', 'gate-',
+  ],
+}
+
+/** Banned wherever they appear, unless they are the tail of a longer word (`navigate-`). */
+const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
+
+const PROCESS_SPAWNERS = ['exec(', 'spawn(', 'shell:']
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const WRITE_COMMAND_RULES: Rule[] = [
+  ...Object.entries(SPACED_COMMANDS).flatMap(([command, subs]) =>
+    subs.map((sub) => ({
+      rule: `${command} ${sub}`,
+      pattern: new RegExp(`\\b${command}\\s+${sub}\\b`, 'g'),
+    })),
+  ),
+  ...Object.entries(ARRAY_COMMANDS).flatMap(([command, subs]) =>
+    subs.map((sub) => ({
+      rule: `${command} ${sub}`,
+      pattern: new RegExp(
+        `${QUOTE}${command}${QUOTE}[\\s,]*${QUOTE}${sub}${sub.endsWith('-') ? "[^'\"`]*" : ''}${QUOTE}`,
+        'g',
+      ),
+    })),
+  ),
+  ...UNIQUE_WORDS.map((word) => ({
+    rule: word,
+    pattern: new RegExp(`(?<![A-Za-z0-9_])${word}`, 'g'),
+  })),
+  ...PROCESS_SPAWNERS.map((text) => ({
+    rule: text,
+    pattern: new RegExp(escapeRegExp(text), 'g'),
+    allowIn: 'src/reader/orca-reader.ts',
+  })),
+]
+
+export function checkWriteCommands(file: string, content: string): Violation[] {
+  return findViolations(file, content, WRITE_COMMAND_RULES)
+}
