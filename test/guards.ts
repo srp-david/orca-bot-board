@@ -1,6 +1,6 @@
 // Guard checks for test/*.spec.ts. Each check takes a repo-relative path and the file's text and
 // returns the violations it finds; an empty list means the file passes.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -142,4 +142,28 @@ const PANEL_SINK_RULES: Rule[] = [
 
 export function checkPanelSinks(file: string, content: string): Violation[] {
   return findViolations(file, content, PANEL_SINK_RULES)
+}
+
+// --- Anonymity (docs/design.md 12.4) ---------------------------------------------------------
+// Applies to published text only: src/ and test/ handle made-up Windows paths on purpose.
+// A violation names the rule, never the matched text, since test output may be shared.
+
+/** docs/, demo/, README.md and CHANGELOG.md, the ones that exist. */
+export function anonymityTargets(): string[] {
+  const topLevel = ['README.md', 'CHANGELOG.md'].filter((f) => existsSync(join(repoRoot, f)))
+  return [...listFiles('docs'), ...listFiles('demo'), ...topLevel].sort()
+}
+
+const ANONYMITY_RULES: Rule[] = [
+  { rule: 'email', pattern: /[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
+  { rule: 'home-path', pattern: /(?<![\w.%-])(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\s\\/]+/gi },
+  { rule: 'drive-path', pattern: /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/g },
+  {
+    rule: 'uuid',
+    pattern: /\b(?!00000000-0000-4000-8000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+  },
+]
+
+export function checkAnonymity(file: string, content: string): Violation[] {
+  return findViolations(file, content, ANONYMITY_RULES)
 }
