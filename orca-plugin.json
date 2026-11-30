@@ -1,0 +1,108 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-board",
+  "name": "Bot Board",
+  "version": "0.1.0",
+  "description": "A read-only sidebar board of your Orca bots: decisions waiting for you, who hands work to whom, and recent flows.",
+  "engines": { "orca": ">=1.4.259" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [{ "id": "board", "title": "Bot Board", "icon": "bot", "entry": "src/panel/index.html" }],
+    "commands": [
+      { "id": "togglePanel", "title": "Bot Board: open or close" },
+      { "id": "refresh", "title": "Bot Board: refresh" }
+    ],
+    "statusBarItems": [{ "id": "board", "text": "Bot Board", "icon": "bot", "command": "togglePanel" }],
+    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }],
+    "settings": [
+      {
+        "key": "language",
+        "title": "Language",
+        "description": "Panel language. auto follows Orca's display language.",
+        "type": "string",
+        "default": "ko",
+        "enum": ["ko", "en", "auto"]
+      },
+      {
+        "key": "visibleSeconds",
+        "title": "Refresh interval while visible (seconds)",
+        "description": "Seconds between reads while the panel is visible.",
+        "type": "integer",
+        "default": 20,
+        "minimum": 15,
+        "maximum": 120
+      },
+      {
+        "key": "backgroundSeconds",
+        "title": "Refresh interval in the background (seconds)",
+        "description": "Seconds between reads while the panel is not visible: 0 (do not read) or 60 to 600.",
+        "type": "integer",
+        "default": 60,
+        "minimum": 0,
+        "maximum": 600
+      },
+      {
+        "key": "staleNeedsYouMinutes",
+        "title": "Stale decision threshold (minutes)",
+        "description": "Minutes after which a decision waiting for you counts as stale.",
+        "type": "integer",
+        "default": 30,
+        "minimum": 5,
+        "maximum": 1440
+      },
+      {
+        "key": "notifyStaleDecisions",
+        "title": "Notify about stale decisions",
+        "description": "Show a notification when a decision has waited longer than the stale threshold.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "correlateItems",
+        "title": "Group linked items",
+        "description": "Loosely group items that look linked to each other.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "animations",
+        "title": "Animations",
+        "description": "system follows the system motion preference; off never animates.",
+        "type": "string",
+        "default": "system",
+        "enum": ["system", "off"]
+      },
+      {
+        "key": "demoData",
+        "title": "Demo data",
+        "description": "Show made-up data only. The orca CLI is not called.",
+        "type": "boolean",
+        "default": false
+      },
+      {
+        "key": "orcaCli",
+        "title": "orca CLI path",
+        "description": "Absolute path to the orca executable. Only needed when it lives in an unusual place.",
+        "type": "string",
+        "default": ""
+      },
+      {
+        "key": "orcaDataDir",
+        "title": "Orca data folder",
+        "description": "Absolute path used as APPDATA on Windows. Only needed when the default guess is wrong.",
+        "type": "string",
+        "default": ""
+      }
+    ]
+  },
+  "capabilities": [
+    { "kind": "storage:own" },
+    { "kind": "settings:own" },
+    { "kind": "workspace:read" },
+    { "kind": "agent:read" },
+    { "kind": "workspace:write" },
+    { "kind": "notifications:show" }
+  ]
+}

@@ -1,0 +1,212 @@
+// Guard checks for test/*.spec.ts. Each check takes a repo-relative path and the file's text and
+// returns the violations it finds; an empty list means the file passes.
+import { execFileSync } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+export type Violation = { file: string; line: number; rule: string }
+
+export const repoRoot = fileURLToPath(new URL('..', import.meta.url))
+
+/** Every file under `dir` (repo-relative, `/`-separated), or [] when `dir` does not exist. */
+export function listFiles(dir: string): string[] {
+  let entries
+  try {
+    entries = readdirSync(join(repoRoot, dir), { recursive: true, withFileTypes: true })
+  } catch {
+    return []
+  }
+  return entries
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath, e.name).slice(repoRoot.length).replaceAll('\\', '/'))
+    .sort()
+}
+
+export function readRepoFile(file: string): string {
+  return readFileSync(join(repoRoot, file), 'utf8')
+}
+
+/** A pattern to find; `allowIn` names the one file where it is allowed. */
+type Rule = { rule: string; pattern: RegExp; allowIn?: string }
+
+function findViolations(file: string, content: string, rules: readonly Rule[]): Violation[] {
+  const found: Violation[] = []
+  for (const { rule, pattern, allowIn } of rules) {
+    if (file === allowIn) continue
+    for (const match of content.matchAll(pattern)) {
+      found.push({ file, line: lineAt(content, match.index), rule })
+    }
+  }
+  return found.sort((a, b) => a.line - b.line)
+}
+
+function lineAt(content: string, index: number): number {
+  return content.slice(0, index).split('\n').length
+}
+
+// --- Write commands (docs/design.md 12.1, 15) ---------------------------------------------
+// Short words such as `reply` or `add` are not banned on their own: only these command shapes.
+
+const QUOTE = '[\'"`]'
+
+const SPACED_COMMANDS: Record<string, string[]> = {
+  item: ['add', 'set', 'comment', 'done', 'cancel'],
+  orchestration: ['send', 'reply', 'check', 'dispatch'],
+  automations: ['create', 'edit', 'remove'],
+  terminal: ['send'],
+}
+
+/** Argument-array form: `'orchestration', 'gate-…'` matches any sub-command starting `gate-`. */
+const ARRAY_COMMANDS: Record<string, string[]> = {
+  ...SPACED_COMMANDS,
+  orchestration: [
+    'send', 'reply', 'check', 'dispatch', 'worker-start', 'worker-stop', 'task-create', 'gate-',
+  ],
+}
+
+/** Banned wherever they appear, even inside a longer word (`prefix_worker-stop`, `navigate-`). */
+const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
+
+/** Rule name, then its pattern: the name and its bracket or colon, any whitespace between. */
+const PROCESS_SPAWNERS: [string, RegExp][] = [
+  ['exec(', /exec\s*\(/g],
+  ['spawn(', /spawn\s*\(/g],
+  ['shell:', /shell\s*:/g],
+]
+
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+const WRITE_COMMAND_RULES: Rule[] = [
+  ...Object.entries(SPACED_COMMANDS).flatMap(([command, subs]) =>
+    subs.map((sub) => ({
+      rule: `${command} ${sub}`,
+      pattern: new RegExp(`\\b${command}\\s+${sub}\\b`, 'g'),
+    })),
+  ),
+  ...Object.entries(ARRAY_COMMANDS).flatMap(([command, subs]) =>
+    subs.map((sub) => ({
+      rule: `${command} ${sub}`,
+      pattern: new RegExp(
+        `${QUOTE}${command}${QUOTE}[\\s,]*${QUOTE}${sub}${sub.endsWith('-') ? "[^'\"`]*" : ''}${QUOTE}`,
+        'g',
+      ),
+    })),
+  ),
+  ...UNIQUE_WORDS.map((word) => ({
+    rule: word,
+    pattern: new RegExp(escapeRegExp(word), 'g'),
+  })),
+  ...PROCESS_SPAWNERS.map(([rule, pattern]) => ({
+    rule,
+    pattern,
+    allowIn: 'src/reader/orca-reader.ts',
+  })),
+]
+
+export function checkWriteCommands(file: string, content: string): Violation[] {
+  return findViolations(file, content, WRITE_COMMAND_RULES)
+}
+
+// --- Host calls (docs/design.md 12.1) --------------------------------------------------------
+// Storage and settings names are the `storage.*` and `settings.*` host methods in the typings
+// `orca plugin types` writes (HostMethods in .orca/types/orca-host/index.d.ts).
+
+const HOST_CALL_ALLOWLIST = new Set([
+  'workspace.list', 'workspace.open', 'terminal.focus', 'commands.run', 'statusBar.update',
+  'notifications.show', 'storage.get', 'storage.set', 'storage.delete', 'storage.keys',
+  'settings.get', 'settings.set',
+])
+
+/**
+ * `host.call(`, also spelled `host?.call(` or `host.call?.(`, then its name when the whole first
+ * argument is one plain string literal: one followed by more (`'a.b' + x`) has no name.
+ */
+const HOST_CALL = /\bhost\s*(?:\?\s*)?\.\s*call\s*(?:\?\s*\.\s*)?\(\s*(?:(['"`])([\w.]+)\1(?=\s*[,)]))?/g
+
+export function checkHostCalls(file: string, content: string): Violation[] {
+  const found: Violation[] = []
+  for (const match of content.matchAll(HOST_CALL)) {
+    const name = match[2]
+    if (name !== undefined && HOST_CALL_ALLOWLIST.has(name)) continue
+    const rule = name === undefined ? 'host.call: name is not a string literal' : `host.call: ${name}`
+    found.push({ file, line: lineAt(content, match.index), rule })
+  }
+  return found
+}
+
+// --- Panel DOM sinks (docs/design.md 12.3) ---------------------------------------------------
+// src/shared/ is included because the panel loads those modules too.
+
+export const panelSourceDirs = ['src/panel', 'src/shared']
+
+const PANEL_SINK_RULES: Rule[] = [
+  { rule: 'innerHTML', pattern: /innerHTML/g },
+  { rule: 'insertAdjacentHTML', pattern: /insertAdjacentHTML/g },
+  { rule: 'outerHTML', pattern: /outerHTML/g },
+  { rule: 'document.write', pattern: /document\s*\.\s*write/g },
+  { rule: 'eval', pattern: /\beval\b/g },
+  { rule: 'new Function', pattern: /\bnew\s+Function\b/g },
+]
+
+export function checkPanelSinks(file: string, content: string): Violation[] {
+  return findViolations(file, content, PANEL_SINK_RULES)
+}
+
+// --- Anonymity (docs/design.md 12.4) ---------------------------------------------------------
+// Applies to published text only: src/ and test/ handle made-up Windows paths on purpose.
+// A violation names the rule, never the matched text, since test output may be shared.
+
+/** docs/, demo/, README.md and CHANGELOG.md, the ones that exist. */
+export function anonymityTargets(): string[] {
+  const topLevel = ['README.md', 'CHANGELOG.md'].filter((f) => existsSync(join(repoRoot, f)))
+  return [...listFiles('docs'), ...listFiles('demo'), ...topLevel].sort()
+}
+
+const ANONYMITY_RULES: Rule[] = [
+  { rule: 'email', pattern: /[\w.%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g },
+  { rule: 'home-path', pattern: /(?<![\w.%-])(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][^\s\\/]+/gi },
+  { rule: 'drive-path', pattern: /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/g },
+  {
+    rule: 'uuid',
+    // Bounded by non-hex characters, so `bot_<UUID>.json` counts but a longer hex run does not.
+    pattern: /(?<![0-9a-f])(?!00000000-0000-4000-8000-)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])/gi,
+  },
+]
+
+export function checkAnonymity(file: string, content: string): Violation[] {
+  return findViolations(file, content, ANONYMITY_RULES)
+}
+
+// --- Personal denylist (docs/design.md 12.4) -------------------------------------------------
+// .local/denylist.txt is never committed. Its words apply to every file git tracks, and a
+// violation never names the word.
+
+/** One word per line, blank lines skipped, lower-cased; [] when the file does not exist. */
+export function loadDenylist(path: string): string[] {
+  if (!existsSync(path)) return []
+  return readFileSync(path, 'utf8')
+    .split('\n')
+    .map((line) => line.trim().toLowerCase())
+    .filter((word) => word !== '')
+}
+
+/** Files git tracks, plus new files it does not ignore (so they are checked before `git add`). */
+export function repoFiles(): string[] {
+  const out = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  })
+  const listed = out.split('\0').filter((f) => f !== '')
+  return [...new Set(listed)].filter((f) => existsSync(join(repoRoot, f))).sort()
+}
+
+export function checkDenylist(file: string, content: string, words: readonly string[]): Violation[] {
+  if (words.length === 0) return []
+  return content
+    .toLowerCase()
+    .split('\n')
+    .flatMap((text, i) =>
+      words.some((word) => text.includes(word)) ? [{ file, line: i + 1, rule: 'denylist' }] : [],
+    )
+}
