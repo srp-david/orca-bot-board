@@ -9,4 +9,5 @@ test('the worker activates and deactivates without asking the host for anything'
   assert.deepEqual(worker.posts, [])
   assert.deepEqual(host.data().storage, {})
   await worker.deactivate()
+  assert.deepEqual(host.calls, [])
 })
