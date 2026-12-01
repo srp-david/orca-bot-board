@@ -186,3 +186,16 @@ for (const [name, body] of [
     assert.ok(!JSON.stringify(snap).includes('second line'))
   })
 }
+
+for (const quote of ['"', "'", '`']) {
+  test(`a path in ${quote} quotes is hidden up to the closing quote, spaces and all`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    raw.bots!.data!.bots[0].specialty = `open ${quote}C:\\Users\\example\\Team Docs\\brief.txt${quote} now`
+    raw.inbox!.data!.messages[0].subject = `see ${quote}/home/example/Team Docs/brief.txt${quote}`
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.bots[0].specialty, `open ${quote}~${quote} now`)
+    assert.equal(snap.flows.find((f) => f.id === raw.inbox!.data!.messages[0].id)!.subject, `see ${quote}~${quote}`)
+    const all = JSON.stringify(snap)
+    for (const part of ['Team', 'Docs', 'brief', 'example']) assert.ok(!all.includes(part), `${part} is not in the snapshot`)
+  })
+}

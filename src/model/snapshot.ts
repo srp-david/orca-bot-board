@@ -61,15 +61,18 @@ const LIMIT = {
   other: 160,
 } as const
 
-/**
- * A local path (design 11, 12.4): a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`), a
- * folder under a home (`/Users/`, `/home/`, `/root/`) or `~/`, up to the next space, quote,
- * bracket or colon. The whole of it becomes `~`, so what is left never looks like a path again.
- */
-const LOCAL_PATH =
-  /(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])[^\s'"`<>|()[\]{},;:]*/gi
+/** Where a local path starts: a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`), a folder under a home (`/Users/`, `/home/`, `/root/`) or `~/`. */
+const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
 
-const hidePaths = (text: string): string => text.replace(LOCAL_PATH, '~')
+/**
+ * A local path (design 11, 12.4). In quotes (`"`, `'`, `` ` ``) it runs to the closing quote, so a
+ * folder name with a space goes too; bare, it runs to the next space, quote, bracket or colon.
+ * The whole of it becomes `~`, so what is left never looks like a path again.
+ */
+const LOCAL_PATH = new RegExp(String.raw`(["'${'`'}])${PATH_START}[^\r\n]*?\1|${PATH_START}[^\s'"${'`'}<>|()[\]{},;:]*`, 'gi')
+
+const hidePaths = (text: string): string =>
+  text.replace(LOCAL_PATH, (_path, quote: string | undefined) => (quote === undefined ? '~' : `${quote}~${quote}`))
 
 /** Every text bound for the panel goes through here: paths hidden first, then cut to `max`. */
 function clean(text: string, max: number): string {
