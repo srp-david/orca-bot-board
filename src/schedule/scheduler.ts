@@ -23,21 +23,44 @@ export type PresenceSource = { state(): PresenceState }
 
 export type RawRead = { query: Query; result: Result; at: number }
 
+/** The plugin settings the Scheduler uses (docs/design.md 5.4). */
+export type SchedulerSettings = { visibleSeconds: number; backgroundSeconds: number; demoData: boolean }
+
+export type RefreshOutcome = { started: true } | { started: false; retryAfterMs?: number }
+
 export type Scheduler = {
   /** Read at every turn's start and on every call, so passing the same source again re-reads it. */
   setPresence(source: PresenceSource): void
+  /** Out-of-range seconds fall back to the defaults; 1 to 59 background seconds count as 60. */
+  setSettings(settings: SchedulerSettings): void
+  refreshNow(): RefreshOutcome
   stop(): Promise<void>
   onRaw(cb: (read: RawRead) => void): void
 }
 
-type Tier = 'visible' | 'hidden'
+/** Off reads nothing: hidden with `backgroundSeconds = 0`, or demo data. */
+type Tier = 'visible' | 'hidden' | 'off'
+type ReadingTier = Exclude<Tier, 'off'>
 
-const BUCKETS: Record<Tier, BucketRate> = {
+const BUCKETS: Record<ReadingTier, BucketRate> = {
   visible: { perMinute: 20, capacity: 12 },
   hidden: { perMinute: 6, capacity: 6 },
 }
 
-const INTERVAL_MS: Record<Tier, number> = { visible: 20_000, hidden: 60_000 }
+const DEFAULT_SETTINGS: SchedulerSettings = { visibleSeconds: 20, backgroundSeconds: 60, demoData: false }
+
+const within = (value: number, min: number, max: number) => Number.isFinite(value) && value >= min && value <= max
+
+function normalize(settings: SchedulerSettings): SchedulerSettings {
+  const visibleSeconds = within(settings.visibleSeconds, 15, 120)
+    ? settings.visibleSeconds
+    : DEFAULT_SETTINGS.visibleSeconds
+  let backgroundSeconds = within(settings.backgroundSeconds, 0, 600)
+    ? settings.backgroundSeconds
+    : DEFAULT_SETTINGS.backgroundSeconds
+  if (backgroundSeconds > 0 && backgroundSeconds < 60) backgroundSeconds = 60
+  return { visibleSeconds, backgroundSeconds, demoData: settings.demoData === true }
+}
 
 const READS_PER_TURN = 6
 const ITEM_SLOTS = 3
@@ -59,8 +82,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const lastRead = new Map<string, number>()
 
   let presence: PresenceSource | undefined
+  let settings = DEFAULT_SETTINGS
   let tier: Tier = currentTier()
-  const bucket = createBucket(clock, BUCKETS[tier])
+  const bucket = createBucket(clock, BUCKETS[tier === 'visible' ? 'visible' : 'hidden'])
   let turnStartedAt: number | undefined
   let stopped = false
 
@@ -113,14 +137,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /** Waits for a token, then reads in the lane. False when the scheduler stopped. */
   async function readWithToken(query: Query): Promise<boolean> {
     for (;;) {
-      if (stopped) return false
+      if (stopped || tier === 'off') return false
       const wait = bucket.msUntilToken()
       if (wait > 0) {
         await sleep(wait)
         continue
       }
       const done = await exclusive(async () => {
-        if (stopped || !bucket.tryTake()) return false
+        if (stopped || tier === 'off' || !bucket.tryTake()) return false
         await read(query)
         return true
       })
@@ -130,14 +154,24 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   // --- tiers ----------------------------------------------------------------------------------
   function currentTier(): Tier {
-    return presence?.state() === 'visible' ? 'visible' : 'hidden'
+    if (settings.demoData) return 'off'
+    if (presence?.state() === 'visible') return 'visible'
+    return settings.backgroundSeconds === 0 ? 'off' : 'hidden'
   }
 
   function syncTier() {
     const next = currentTier()
     if (next === tier) return
     tier = next
-    bucket.setRate(BUCKETS[tier])
+    if (tier !== 'off') bucket.setRate(BUCKETS[tier])
+  }
+
+  /** When the next turn starts; never while off. */
+  function nextTurnAt(now: number): number {
+    if (tier === 'off') return Infinity
+    if (turnStartedAt === undefined) return now
+    const seconds = tier === 'visible' ? settings.visibleSeconds : settings.backgroundSeconds
+    return turnStartedAt + seconds * 1_000
   }
 
   // --- planning a turn ------------------------------------------------------------------------
@@ -178,7 +212,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     while (!stopped) {
       syncTier()
       const now = clock.now()
-      const due = turnStartedAt === undefined ? now : turnStartedAt + INTERVAL_MS[tier]
+      const due = nextTurnAt(now)
       if (now < due) {
         await sleep(due - now)
         continue
@@ -198,6 +232,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       presence = source
       syncTier()
       wake()
+    },
+    setSettings(next) {
+      settings = normalize(next)
+      syncTier()
+      wake()
+    },
+    refreshNow() {
+      syncTier()
+      return { started: false }
     },
     async stop() {
       stopped = true
