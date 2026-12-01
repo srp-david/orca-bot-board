@@ -1,0 +1,211 @@
+// Scheduler (docs/design.md 4.1, 8): decides what to read and when. Every read goes through one
+// token bucket and one lane, so the per-minute limit holds whatever the number of bots and no
+// two reads ever run at once. It does not look inside what it reads: that is SnapshotBuilder's.
+import type { Query } from '../reader/allowlist.ts'
+import type { Result } from '../reader/orca-reader.ts'
+import { createBucket, type BucketRate } from './bucket.ts'
+import type { PresenceState } from './presence.ts'
+
+export type Clock = {
+  now(): number
+  setTimeout(cb: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+export type Reader = { read(query: Query): Promise<Result> }
+
+/** What the latest Snapshot says about the bots (worked out by the worker, #7). */
+export type PlanInput = { botIds: string[]; urgentBotIds: string[]; chatCountChanged: string[] }
+
+export type SchedulerDeps = { clock: Clock; reader: Reader; planInput(): PlanInput }
+
+export type PresenceSource = { state(): PresenceState }
+
+export type RawRead = { query: Query; result: Result; at: number }
+
+export type Scheduler = {
+  /** Read at every turn's start and on every call, so passing the same source again re-reads it. */
+  setPresence(source: PresenceSource): void
+  stop(): Promise<void>
+  onRaw(cb: (read: RawRead) => void): void
+}
+
+type Tier = 'visible' | 'hidden'
+
+const BUCKETS: Record<Tier, BucketRate> = {
+  visible: { perMinute: 20, capacity: 12 },
+  hidden: { perMinute: 6, capacity: 6 },
+}
+
+const INTERVAL_MS: Record<Tier, number> = { visible: 20_000, hidden: 60_000 }
+
+const READS_PER_TURN = 6
+const ITEM_SLOTS = 3
+const PERIODIC_MS = 60_000
+
+// Limits for the reads that need one (docs/design.md 8.3 leaves the numbers open).
+const INBOX: Query = { kind: 'orchestration.inbox', limit: 50 }
+const BOT_LIST: Query = { kind: 'bot.list' }
+const WORKTREE_PS: Query = { kind: 'worktree.ps', limit: 200 }
+const WORKER_LIST: Query = { kind: 'orchestration.workerList' }
+const AUTOMATIONS: Query = { kind: 'automations.list' }
+
+/** One piece of data: a query kind, or a per-bot query for one bot. */
+const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query.bot}` : query.kind)
+
+export function createScheduler(deps: SchedulerDeps): Scheduler {
+  const { clock, reader } = deps
+  const listeners: ((read: RawRead) => void)[] = []
+  const lastRead = new Map<string, number>()
+
+  let presence: PresenceSource | undefined
+  let tier: Tier = currentTier()
+  const bucket = createBucket(clock, BUCKETS[tier])
+  let turnStartedAt: number | undefined
+  let stopped = false
+
+  // --- one sleeper, woken early by any change --------------------------------------------------
+  let wakeSleeper: (() => void) | undefined
+  let sleepTimer: unknown
+
+  function sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      wakeSleeper = resolve
+      if (ms !== Infinity) sleepTimer = clock.setTimeout(resolve, ms)
+    })
+  }
+
+  function wake() {
+    if (sleepTimer !== undefined) clock.clearTimeout(sleepTimer)
+    sleepTimer = undefined
+    const resolve = wakeSleeper
+    wakeSleeper = undefined
+    resolve?.()
+  }
+
+  // --- the lane: reads run one after another -------------------------------------------------
+  let lane: Promise<unknown> = Promise.resolve()
+
+  function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const run = lane.then(fn)
+    lane = run.catch(() => undefined)
+    return run
+  }
+
+  async function read(query: Query): Promise<void> {
+    let result: Result
+    try {
+      result = await reader.read(query)
+    } catch {
+      result = { ok: false, error: { code: 'cli_error', message: 'read failed' } }
+    }
+    const at = clock.now()
+    lastRead.set(keyOf(query), at)
+    for (const cb of listeners) {
+      try {
+        cb({ query, result, at })
+      } catch {
+        // A listener's failure is its own; the next read still goes out.
+      }
+    }
+  }
+
+  /** Waits for a token, then reads in the lane. False when the scheduler stopped. */
+  async function readWithToken(query: Query): Promise<boolean> {
+    for (;;) {
+      if (stopped) return false
+      const wait = bucket.msUntilToken()
+      if (wait > 0) {
+        await sleep(wait)
+        continue
+      }
+      const done = await exclusive(async () => {
+        if (stopped || !bucket.tryTake()) return false
+        await read(query)
+        return true
+      })
+      if (done) return true
+    }
+  }
+
+  // --- tiers ----------------------------------------------------------------------------------
+  function currentTier(): Tier {
+    return presence?.state() === 'visible' ? 'visible' : 'hidden'
+  }
+
+  function syncTier() {
+    const next = currentTier()
+    if (next === tier) return
+    tier = next
+    bucket.setRate(BUCKETS[tier])
+  }
+
+  // --- planning a turn ------------------------------------------------------------------------
+  const lastAt = (query: Query) => lastRead.get(keyOf(query)) ?? -Infinity
+
+  /** Least recently read first; never read first of all, in the order given. */
+  const oldestFirst = (queries: Query[]) =>
+    queries.map((q, i) => ({ q, i })).sort((a, b) => lastAt(a.q) - lastAt(b.q) || a.i - b.i).map((e) => e.q)
+
+  function planTurn(now: number): Query[] {
+    const input = deps.planInput()
+    const plan: Query[] = []
+    const keys = new Set<string>()
+    const add = (query: Query, limit: number) => {
+      if (plan.length >= limit || keys.has(keyOf(query))) return
+      keys.add(keyOf(query))
+      plan.push(query)
+    }
+
+    add(INBOX, READS_PER_TURN)
+
+    const items = oldestFirst(input.botIds.map((bot): Query => ({ kind: 'bot.item.list', bot })))
+    for (const query of items) add(query, 1 + ITEM_SLOTS)
+
+    const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
+    const rotation = oldestFirst([
+      AUTOMATIONS,
+      ...input.botIds.map((bot): Query => ({ kind: 'bot.work.list', bot })),
+      ...input.botIds.map((bot): Query => ({ kind: 'bot.chats', bot })),
+    ])
+    // The wide slots, plus any item slot there were not enough bots for.
+    for (const query of [...periodic, ...rotation]) add(query, READS_PER_TURN)
+    return plan
+  }
+
+  // --- the loop -------------------------------------------------------------------------------
+  async function run() {
+    while (!stopped) {
+      syncTier()
+      const now = clock.now()
+      const due = turnStartedAt === undefined ? now : turnStartedAt + INTERVAL_MS[tier]
+      if (now < due) {
+        await sleep(due - now)
+        continue
+      }
+      turnStartedAt = now
+      for (const query of planTurn(now)) {
+        if (!(await readWithToken(query))) break
+      }
+    }
+  }
+
+  // Started after the caller has had a chance to set presence and settings.
+  const loop = Promise.resolve().then(run)
+
+  return {
+    setPresence(source) {
+      presence = source
+      syncTier()
+      wake()
+    },
+    async stop() {
+      stopped = true
+      wake()
+      await Promise.all([loop, lane])
+    },
+    onRaw(cb) {
+      listeners.push(cb)
+    },
+  }
+}
