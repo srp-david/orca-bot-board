@@ -523,6 +523,61 @@ function buildSources(raw: RawInput, index: Index, items: Item[]): SourceStatus[
   ]
 }
 
+// --- Size -----------------------------------------------------------------------------------
+
+/** Design 5.1: the Snapshot's UTF-8 JSON is cut down to this (the panel response limit is 1 MiB). */
+export const MAX_SNAPSHOT_BYTES = 800 * 1024
+
+const utf8Length = (text: string): number => new TextEncoder().encode(text).length
+
+type Cuttable = keyof Snapshot['truncated']
+
+/**
+ * Drops `snapshot[key]` entries in `order` (indices) until the JSON fits. An entry's share of the
+ * JSON is its own text plus one comma (none for the last one left), and the flag going from
+ * `false` to `true` saves one byte, so `size` stays exact without serializing again.
+ */
+function cut(snapshot: Snapshot, size: number, key: Cuttable, order: number[]): { snapshot: Snapshot; size: number } {
+  const list: readonly unknown[] = snapshot[key]
+  const dropped = new Set<number>()
+  let left = list.length
+  let flagged = snapshot.truncated[key]
+  for (const i of order) {
+    if (size <= MAX_SNAPSHOT_BYTES) break
+    size -= utf8Length(JSON.stringify(list[i])) + (left > 1 ? 1 : 0)
+    left--
+    dropped.add(i)
+    if (!flagged) {
+      size -= 1
+      flagged = true
+    }
+  }
+  if (dropped.size === 0) return { snapshot, size }
+  const kept = list.filter((_, i) => !dropped.has(i))
+  return { snapshot: { ...snapshot, [key]: kept, truncated: { ...snapshot.truncated, [key]: true } } as Snapshot, size }
+}
+
+/** Indices of `list` in the order to drop them: `compare` first, then position. */
+function dropOrder<T>(list: readonly T[], compare: (a: T, b: T) => number, keep: (x: T) => boolean = () => false): number[] {
+  return [...list.keys()].filter((i) => !keep(list[i])).sort((a, b) => compare(list[a], list[b]) || a - b)
+}
+
+/**
+ * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
+ * first), then items that do not need you (oldest first). Needs-you items are never dropped.
+ */
+function fitToSize(snapshot: Snapshot): Snapshot {
+  let state = { snapshot, size: utf8Length(JSON.stringify(snapshot)) }
+  if (state.size <= MAX_SNAPSHOT_BYTES) return snapshot
+  const since = (a: Agent) => a.since ?? -Infinity
+  state = cut(state.snapshot, state.size, 'flows', [...state.snapshot.flows.keys()].reverse())
+  state = cut(state.snapshot, state.size, 'agents', dropOrder(state.snapshot.agents, (a, b) =>
+    Number(a.state === 'working') - Number(b.state === 'working') || since(a) - since(b)))
+  state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
+    a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
+  return state.snapshot
+}
+
 // --- Build ----------------------------------------------------------------------------------
 
 /**
@@ -540,7 +595,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, lastAt: e.lastAt }))
 
-  return {
+  return fitToSize({
     rev: prev === null ? 1 : prev.rev + 1,
     builtAt: now,
     sources: buildSources(raw, index, items),
@@ -553,5 +608,5 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     signals: [],
     score: buildScore(items, agents, automations),
     truncated: { items: false, flows: false, agents: false },
-  }
+  })
 }
