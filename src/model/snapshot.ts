@@ -61,18 +61,26 @@ const LIMIT = {
   other: 160,
 } as const
 
-/** Every text bound for the panel goes through here. */
+/**
+ * A local path (design 11, 12.4): a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`), a
+ * folder under a home (`/Users/`, `/home/`, `/root/`) or `~/`, up to the next space, quote,
+ * bracket or colon. The whole of it becomes `~`, so what is left never looks like a path again.
+ */
+const LOCAL_PATH =
+  /(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])[^\s'"`<>|()[\]{},;:]*/gi
+
+const hidePaths = (text: string): string => text.replace(LOCAL_PATH, '~')
+
+/** Every text bound for the panel goes through here: paths hidden first, then cut to `max`. */
 function clean(text: string, max: number): string {
-  return truncate(text, max)
+  return truncate(hidePaths(text), max)
 }
 
 /** Ids are not cut, but they still must not carry a local path. */
-function cleanId(id: string): string {
-  return id
-}
+const cleanId = hidePaths
 
 function firstLine(text: string): string {
-  return text.split(/\r?\n/).find((line) => line.trim() !== '') ?? ''
+  return (text.split(/\r?\n/).find((line) => line.trim() !== '') ?? '').trim()
 }
 
 // --- Keys -----------------------------------------------------------------------------------

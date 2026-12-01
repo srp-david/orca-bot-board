@@ -1,0 +1,172 @@
+// AC-2: no prompt, tool input, terminal preview, automation prompt or pre-check command, mail body,
+// or local path reaches the Snapshot. Every path below is made up (`example` user, fake servers).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import type { RawInput } from '../src/model/snapshot.ts'
+import { build } from '../src/model/snapshot.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { SCENARIOS, loadRaw } from './snapshot-fixtures.ts'
+
+/** Keys that would mean a raw CLI field leaked into the Snapshot. */
+const FORBIDDEN_KEYS = new Set([
+  'prompt', 'toolInput', 'toolName', 'preview', 'lastAssistantMessage', 'precheck', 'command',
+  'path', 'worktreeId', 'body', 'payload', 'lastAsked', 'description', 'doneMeans', 'closeNote',
+  'context', 'answers', 'images', 'runContext', 'sourceContext', 'paneKey', 'dispatchId',
+  'orcaSessionId', 'address', 'conversationName', 'terminal',
+])
+
+/** Local path shapes: drive letter, UNC, under a home folder, and `~/`. */
+const PATH_SHAPES: [string, RegExp][] = [
+  ['drive', /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/],
+  ['unc', /\\\\[^\s\\]+\\/],
+  ['home', /(?<![\w.%-])[\\/](?:Users|home)[\\/][^\s\\/]+/i],
+  ['tilde', /(?<![\w.~-])~[\\/]/],
+]
+
+const SAMPLE_PATHS = [
+  'C:\\Users\\example\\work\\repo',
+  'd:/data/example/notes.txt',
+  '\\\\fileserver\\share\\example',
+  '/home/example/project/src',
+  '/Users/example/Documents/plan.md',
+  '~/example/notes',
+]
+
+function walk(value: unknown, visit: (key: string | null, text: string | null, at: string) => void, at = '$'): void {
+  if (typeof value === 'string') visit(null, value, at)
+  else if (Array.isArray(value)) value.forEach((v, i) => walk(v, visit, `${at}[${i}]`))
+  else if (typeof value === 'object' && value !== null) {
+    for (const [k, v] of Object.entries(value)) {
+      visit(k, null, `${at}.${k}`)
+      walk(v, visit, `${at}.${k}`)
+    }
+  }
+}
+
+/** Forbidden keys and path-shaped text (values and keys) found in a Snapshot. */
+function leaks(snap: Snapshot): string[] {
+  const found: string[] = []
+  walk(snap, (key, text, at) => {
+    if (key !== null && FORBIDDEN_KEYS.has(key)) found.push(`forbidden key ${at}`)
+    const checked = key ?? text ?? ''
+    for (const [shape, pattern] of PATH_SHAPES) if (pattern.test(checked)) found.push(`${shape} path at ${at}`)
+  })
+  return found
+}
+
+/** Every string field in the raw input, as a path of keys, for planting. */
+function stringFields(raw: RawInput): (string | number)[][] {
+  const out: (string | number)[][] = []
+  const visit = (value: unknown, path: (string | number)[]) => {
+    if (typeof value === 'string') out.push(path)
+    else if (Array.isArray(value)) value.forEach((v, i) => visit(v, [...path, i]))
+    else if (typeof value === 'object' && value !== null) for (const [k, v] of Object.entries(value)) visit(v, [...path, k])
+  }
+  visit(raw, [])
+  return out
+}
+
+function setAt(root: unknown, path: (string | number)[], value: string): void {
+  let node = root as Record<string | number, unknown>
+  for (const key of path.slice(0, -1)) node = node[key] as Record<string | number, unknown>
+  node[path[path.length - 1]] = value
+}
+
+function getAt(root: unknown, path: (string | number)[]): string {
+  let node = root as Record<string | number, unknown>
+  for (const key of path) node = node[key] as Record<string | number, unknown>
+  return node as unknown as string
+}
+
+/** The hub demo with a failure on every source, so error codes and messages are planted too. */
+function hubWithErrors(): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = loadRaw('hub')
+  const error = () => ({ code: 'timeout', message: 'read timed out' })
+  for (const source of ['bots', 'worktrees', 'automations', 'inbox', 'workers'] as const) raw[source]!.error = error()
+  for (const source of ['items', 'itemDetails', 'work', 'chats'] as const) {
+    for (const read of Object.values(raw[source]!)) read!.error = error()
+  }
+  return { raw, baseTime }
+}
+
+test('the leak check itself finds forbidden keys and each path shape', () => {
+  const snap = build(loadRaw('flat').raw, null, 0, null)
+  const planted = structuredClone(snap) as Snapshot & { bots: Array<Record<string, unknown>> }
+  planted.bots[0].prompt = 'x'
+  assert.deepEqual(leaks(planted), ['forbidden key $.bots[0].prompt'])
+  for (const sample of SAMPLE_PATHS) {
+    const withPath = structuredClone(snap)
+    withPath.bots[0].name = `see ${sample} now`
+    const found = leaks(withPath)
+    assert.ok(found.length > 0 && found.every((l) => l.endsWith('path at $.bots[0].name')), sample)
+  }
+})
+
+for (const scenario of SCENARIOS) {
+  test(`${scenario}: the snapshot has no forbidden key, no path-shaped text and no worktree path`, () => {
+    const snap = build(loadRaw(scenario).raw, null, 0, null)
+    assert.deepEqual(leaks(snap), [])
+    assert.ok(!JSON.stringify(snap).includes('/demo/'), 'worktree paths are not carried over')
+  })
+}
+
+test('a path planted in any one string field of the input leaves no path in the snapshot', () => {
+  const { raw: base, baseTime } = hubWithErrors()
+  const fields = stringFields(base)
+  assert.ok(fields.length > 500, `planted ${fields.length} fields`)
+  fields.forEach((path, n) => {
+    const sample = SAMPLE_PATHS[n % SAMPLE_PATHS.length]
+    for (const planted of [`${getAt(base, path)} ${sample} tail`, sample]) {
+      const raw = structuredClone(base)
+      setAt(raw, path, planted)
+      let snap: Snapshot
+      try {
+        snap = build(raw, null, baseTime, null)
+      } catch (error) {
+        assert.fail(`${path.join('.')} threw: ${String(error)}`)
+      }
+      assert.deepEqual(leaks(snap), [], `planted at ${path.join('.')}`)
+    }
+  })
+})
+
+test('paths planted in every string field at once leave no path in the snapshot', () => {
+  for (const sample of SAMPLE_PATHS) {
+    const { raw, baseTime } = hubWithErrors()
+    for (const path of stringFields(raw)) setAt(raw, path, `${getAt(raw, path)} (${sample}) end`)
+    assert.deepEqual(leaks(build(raw, null, baseTime, null)), [], sample)
+  }
+})
+
+test('a path inside text is replaced by ~ and the rest of the text stays', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  raw.bots!.data!.bots[0].specialty = 'logs in C:\\Users\\example\\logs\\today.txt and /home/example/x, done'
+  raw.inbox!.error = { code: 'io', message: 'cannot open \\\\fileserver\\share\\example\\a.json: denied' }
+  const snap = build(raw, null, baseTime, null)
+  assert.equal(snap.bots[0].specialty, 'logs in ~ and ~, done')
+  assert.equal(snap.sources.find((s) => s.source === 'inbox')?.error?.message, 'cannot open ~: denied')
+})
+
+test('a link whose ref is a local path is dropped, not masked', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const hubItem = raw.items![raw.bots!.data!.bots[0].id]!.data!.items.find((i) => i.number === 7)!
+  assert.equal(hubItem.links.length, 1)
+  hubItem.links.push({ kind: 'url', ref: 'C:\\Users\\example\\report.html', state: null, title: 'report', active: null })
+  hubItem.links.push({ kind: 'url', ref: 'https://example.com/report', state: null, title: 'report', active: null })
+  hubItem.links.push({ kind: 'mystery', ref: 'https://example.com/other', state: null, title: null, active: null })
+  const links = build(raw, null, baseTime, null).items.find((i) => i.number === 7)!.links
+  assert.deepEqual(links.map((l) => [l.kind, l.ref]), [
+    ['dispatch', hubItem.links[0].ref],
+    ['url', 'https://example.com/report'],
+  ])
+})
+
+test('only the first non-empty line of a mail body is sent', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const message = raw.inbox!.data!.messages[0]
+  message.body = '\n\n  first real line  \nsecond line with details\nthird'
+  const snap = build(raw, null, baseTime, null)
+  const flow = snap.flows.find((f) => f.id === message.id)!
+  assert.equal(flow.firstLine, 'first real line')
+  assert.ok(!JSON.stringify(snap).includes('second line with details'))
+})
