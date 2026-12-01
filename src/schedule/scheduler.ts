@@ -128,8 +128,13 @@ const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const { clock, reader } = deps
   const listeners: ((read: RawRead) => void)[] = []
-  /** Per piece of data: when it was last read, and that read's number (ties in time are common). */
-  const lastRead = new Map<string, { at: number; seq: number }>()
+  /** Per piece of data: the number of its last read (ties in time are common). */
+  const lastRead = new Map<string, number>()
+  /**
+   * Per piece of data: when its last read was planned for, the start of its turn or the moment of a
+   * refresh. The 60-second reads are timed from this, so a slow Reader does not push them back.
+   */
+  const plannedFor = new Map<string, number>()
   let reads = 0
   /** Per piece of data that is failing: failures in a row, and when it may be read again. */
   const failing = new Map<string, { count: number; until: number }>()
@@ -178,7 +183,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return run
   }
 
-  async function read(query: Query): Promise<void> {
+  async function read(query: Query, planned: number): Promise<void> {
     let result: Result
     try {
       result = await reader.read(query)
@@ -187,7 +192,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
     const at = clock.now()
     const key = keyOf(query)
-    lastRead.set(key, { at, seq: ++reads })
+    lastRead.set(key, ++reads)
+    plannedFor.set(key, planned)
     const print = fingerprint(result)
     const before = fingerprints.get(key)
     fingerprints.set(key, print)
@@ -208,7 +214,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   /** Waits for a token, then reads in the lane. False when the scheduler stopped. */
-  async function readWithToken(query: Query): Promise<boolean> {
+  async function readWithToken(query: Query, planned: number): Promise<boolean> {
     for (;;) {
       if (stopped || tier === 'off') return false
       const wait = bucket().msUntilToken()
@@ -218,7 +224,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       const done = await exclusive(async () => {
         if (stopped || tier === 'off' || !bucket().tryTake()) return false
-        await read(query)
+        await read(query, planned)
         return true
       })
       if (done) return true
@@ -268,8 +274,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   // --- planning a turn ------------------------------------------------------------------------
-  const lastAt = (query: Query) => lastRead.get(keyOf(query))?.at ?? -Infinity
-  const lastSeq = (query: Query) => lastRead.get(keyOf(query))?.seq ?? 0
+  const plannedAt = (query: Query) => plannedFor.get(keyOf(query)) ?? -Infinity
+  const lastSeq = (query: Query) => lastRead.get(keyOf(query)) ?? 0
 
   /** Least recently read first; never-read ones first of all, in the order given. */
   const oldestFirst = (queries: Query[]) =>
@@ -297,7 +303,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     const soon = worktreeSoon ? [WORKTREE_PS] : []
     worktreeSoon = false
-    const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
+    const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - plannedAt(q) >= PERIODIC_MS))
     // The rotation is read only while visible: hidden turns keep the status bar's numbers (8.3).
     const rotating = tier === 'visible'
     const rotation = rotating
@@ -335,7 +341,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       turnStartedAt = now
       for (const query of planTurn(now)) {
-        if (!(await readWithToken(query))) break
+        if (!(await readWithToken(query, now))) break
       }
       endTurn()
     }
@@ -368,7 +374,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       exclusive(async () => {
         for (const query of queries) {
           if (stopped || tier === 'off' || !bucket().tryTake()) return
-          await read(query)
+          await read(query, now)
         }
       }).catch(() => undefined)
       wake()

@@ -422,6 +422,21 @@ test('events put worktree ps first in the next turn\'s wide slots, once however 
   assert.deepEqual(secondsOf(reader.calls.filter(isKind('worktree.ps'))), [0, 40, 100])
 })
 
+test('with a reader taking 0.4 s, the bot list, agent status and workers are each read every 60 s, not 80', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, urgent: [1, 2], delayMs: 400 })
+  await clock.advance(10 * MINUTE)
+  const stopping = scheduler.stop()
+  await clock.advance(400)
+  await stopping
+  for (const kind of ['bot.list', 'worktree.ps', 'orchestration.workerList'] as const) {
+    const times = secondsOf(reader.calls.filter(isKind(kind)))
+    const gaps = times.slice(1).map((t, i) => t - times[i]!)
+    assert.ok(gaps.length >= 9, `${kind}: ${times}`)
+    // Within one turn a read can move by a few 0.4-second reads; a skipped turn would be 20 s more.
+    for (const gap of gaps) assert.ok(Math.abs(gap - 60) <= 6 * 0.4, `${kind}: ${times}`)
+  }
+})
+
 test('bots whose chat count changed have their chats read first in the wide slots', async () => {
   const { clock, reader, scheduler, input } = setup({ botCount: 7 })
   await clock.advance(25 * SECOND)
