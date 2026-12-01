@@ -150,6 +150,25 @@ test('turning off or to demo data in the middle of a turn stops its remaining re
   assert.equal(slow.reader.calls.length, 1, 'only the read that was in the Reader')
 })
 
+/**
+ * 50 bots, 5 urgent, a Reader taking 0.4 s, and one panel that reports once, at 0 s: visible until
+ * 45 s, hidden (or off, with `backgroundSeconds = 0`) from 45.001 s.
+ */
+function lastReportAtStart(backgroundSeconds: number) {
+  const s = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5], delayMs: 400, settings: { ...DEFAULTS, backgroundSeconds } })
+  const presence = createPresence(s.clock)
+  presence.report('panel-a')
+  s.scheduler.setPresence(presence)
+  const finish = async () => {
+    const stopping = s.scheduler.stop()
+    await s.clock.advance(400)
+    await stopping
+  }
+  return { ...s, presence, finish }
+}
+
+const LAST_REPORT_EXPIRED = START + 45 * SECOND
+
 test('leaving demo data starts reading again at once', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7, settings: { ...DEFAULTS, demoData: true } })
   await clock.advance(10 * MINUTE)
@@ -535,6 +554,36 @@ for (const presence of ['visible', 'hidden'] as const) {
     assert.ok(maxInAnyMinute(reader.calls) <= WINDOW_LIMIT[presence], `max in 60 s: ${maxInAnyMinute(reader.calls)}`)
   })
 }
+
+test('hidden after the last visible turn: refreshes at 46 and 76 s take from the hidden bucket, 12 in any 60 s', async () => {
+  const s = lastReportAtStart(60)
+  await s.clock.advance(46 * SECOND)
+  assert.equal(s.reader.inFlight(), 0, 'the visible turn at 40 s is over')
+  assert.deepEqual(s.scheduler.refreshNow(), { started: true })
+  await s.clock.advance(30 * SECOND)
+  assert.deepEqual(s.scheduler.refreshNow(), { started: true })
+  await s.clock.advance(60 * SECOND) // to 136 s
+  await s.finish()
+  const hidden = s.reader.calls.filter((c) => c.at > LAST_REPORT_EXPIRED)
+  assert.ok(hidden.some((c) => c.at === START + 46 * SECOND), 'the first refresh read')
+  assert.ok(maxInAnyMinute(hidden) <= WINDOW_LIMIT.hidden, `max in 60 s while hidden: ${maxInAnyMinute(hidden)}`)
+})
+
+test('hidden every 600 s, refreshNow every 30 s from 120 s: that hour stays within the hidden total and any 60 s', async () => {
+  const s = lastReportAtStart(600)
+  await s.clock.advance(120 * SECOND)
+  const from = s.clock.now()
+  for (let i = 0; i < 120; i++) {
+    assert.equal(s.scheduler.refreshNow().started, true)
+    await s.clock.advance(30 * SECOND)
+  }
+  await s.finish()
+  const hour = s.reader.calls.filter((c) => c.at >= from && c.at < from + HOUR).length
+  assert.ok(hour <= HOUR_LIMIT.hidden, `calls in the hour: ${hour}`)
+  assert.ok(hour >= HOUR_LIMIT.hidden - 30, `calls in the hour: ${hour}`)
+  const hidden = s.reader.calls.filter((c) => c.at > LAST_REPORT_EXPIRED)
+  assert.ok(maxInAnyMinute(hidden) <= WINDOW_LIMIT.hidden, `max in 60 s while hidden: ${maxInAnyMinute(hidden)}`)
+})
 
 test('hidden: refreshNow takes from the hidden bucket, 6 at most', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 50, presence: 'hidden' })

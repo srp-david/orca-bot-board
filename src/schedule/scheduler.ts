@@ -251,7 +251,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return settings.backgroundSeconds === 0 ? 'off' : 'hidden'
   }
 
-  /** Notes the latest tier. The bucket's rate changes only when the next turn starts. */
+  /**
+   * Notes the latest tier. The bucket's rate changes only when the next batch of reads starts, a
+   * turn or a refresh: a turn already going ends in the tier it started in.
+   */
   function syncTier() {
     const next = currentTier()
     if (next === tier) return
@@ -395,6 +398,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       refreshedAt = now
       somethingNew()
+      // A refresh starts a batch of reads, so the bucket takes the tier of this moment first.
+      bucket().setRate(BUCKETS[tier])
       // As many reads as there are tokens now; data backing off is skipped when its turn comes.
       let budget = Math.min(REFRESH_MAX_READS, bucket().available())
       const queries = refreshPlan()
