@@ -72,3 +72,21 @@ test('every host.call under src/ uses an allowed name', () => {
   assert.ok(files.includes('src/panel/main.ts'), 'scans src/')
   assert.deepEqual(files.flatMap((f) => checkHostCalls(f, readRepoFile(f))), [])
 })
+
+test('checks host.call with explicit type arguments too (#7 comment)', () => {
+  const code = [
+    `orca.host.call<'review.unknown'>('review.unknown', {})`,
+    `host.call<M>("agent.launch", params)`,
+    `host.call <Record<string, never>> ('terminal.sendText')`,
+    `host.call?.<M>('workspace.rename', {})`,
+    `host.call<M>(method, {})`,
+  ].join('\n')
+  assert.deepEqual(checkHostCalls('src/x.ts', code), [
+    { file: 'src/x.ts', line: 1, rule: 'host.call: review.unknown' },
+    { file: 'src/x.ts', line: 2, rule: 'host.call: agent.launch' },
+    { file: 'src/x.ts', line: 3, rule: 'host.call: terminal.sendText' },
+    { file: 'src/x.ts', line: 4, rule: 'host.call: workspace.rename' },
+    { file: 'src/x.ts', line: 5, rule: 'host.call: name is not a string literal' },
+  ])
+  assert.deepEqual(checkHostCalls('src/x.ts', `host.call<'statusBar.update'>('statusBar.update', { id })`), [])
+})

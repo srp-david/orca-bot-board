@@ -139,11 +139,18 @@ const HOST_CALL_ALLOWLIST = new Set([
   'settings.get', 'settings.set',
 ])
 
+/** TypeScript type arguments, `<M>` or `<Record<string, never>>`: one level of nesting. */
+const TYPE_ARGS = '<(?:[^<>()]|<[^<>()]*>)*>\\s*'
+
 /**
- * `host.call(`, also spelled `host?.call(` or `host.call?.(`, then its name when the whole first
- * argument is one plain string literal: one followed by more (`'a.b' + x`) has no name.
+ * `host.call(`, also spelled `host?.call(`, `host.call?.(` or with type arguments
+ * (`host.call<M>(`, `host.call?.<M>(`), then its name when the whole first argument is one plain
+ * string literal: one followed by more (`'a.b' + x`) has no name.
  */
-const HOST_CALL = /\bhost\s*(?:\?\s*)?\.\s*call\s*(?:\?\s*\.\s*)?\(\s*(?:(['"`])([\w.]+)\1(?=\s*[,)]))?/g
+const HOST_CALL = new RegExp(
+  `\\bhost\\s*(?:\\?\\s*)?\\.\\s*call\\s*(?:\\?\\s*\\.\\s*)?(?:${TYPE_ARGS})?\\(\\s*(?:(['"\`])([\\w.]+)\\1(?=\\s*[,)]))?`,
+  'g',
+)
 
 export function checkHostCalls(file: string, content: string): Violation[] {
   const found: Violation[] = []
