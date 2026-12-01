@@ -434,6 +434,17 @@ test('six turns in a row with the same results stretch the visible interval by 1
   assert.deepEqual(turnTimes(reader.calls), [...IDLE_TURNS, 690])
 })
 
+test('the same result with its keys in another order counts as the same', async () => {
+  const respond: Respond = (_query, n) =>
+    n % 2 === 0
+      ? { ok: true, data: { items: [{ id: 1, state: 'open' }], more: false } }
+      : { ok: true, data: { more: false, items: [{ state: 'open', id: 1 }] } }
+  const { clock, reader, scheduler } = setup({ botCount: 7, respond })
+  await clock.advance(700 * SECOND)
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), [...IDLE_TURNS, 690])
+})
+
 test('the hidden interval is not stretched', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7, presence: 'hidden', respond: steadyData })
   await clock.advance(15 * MINUTE)

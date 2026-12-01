@@ -91,7 +91,7 @@ const AUTOMATIONS: Query = { kind: 'automations.list' }
  * A short fingerprint of a read's result, the same for equal results whatever the key order.
  * Only fingerprints are kept, never the results themselves.
  */
-export function fingerprint(result: Result): string {
+function fingerprint(result: Result): string {
   return hash53(canonical(result))
 }
 
@@ -120,13 +120,15 @@ function hash53(text: string): string {
   return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16)
 }
 
+const itemQuery = (bot: string): Query => ({ kind: 'bot.item.list', bot })
+
 /** One piece of data: a query kind, or a per-bot query for one bot. */
 const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query.bot}` : query.kind)
 
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const { clock, reader } = deps
   const listeners: ((read: RawRead) => void)[] = []
-  /** Per piece of data: when it was last read, and how many reads ago (ties in time are common). */
+  /** Per piece of data: when it was last read, and that read's number (ties in time are common). */
   const lastRead = new Map<string, { at: number; seq: number }>()
   let reads = 0
   /** Per piece of data that is failing: failures in a row, and when it may be read again. */
@@ -287,7 +289,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     add(INBOX, READS_PER_TURN)
 
     // Items: up to two urgent bots, then the others in turn; urgent ones again if others run out.
-    const itemQuery = (bot: string): Query => ({ kind: 'bot.item.list', bot })
     const urgentIds = new Set(input.urgentBotIds)
     const urgent = oldestFirst(input.urgentBotIds.map(itemQuery))
     const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
@@ -311,7 +312,6 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /** Urgent reads first (docs/design.md 8.4): mail, bot list, agent status, then items. */
   function refreshPlan(): Query[] {
     const input = deps.planInput()
-    const itemQuery = (bot: string): Query => ({ kind: 'bot.item.list', bot })
     const urgentIds = new Set(input.urgentBotIds)
     const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
     return [INBOX, BOT_LIST, WORKTREE_PS, ...[...urgentIds].map(itemQuery), ...others]
