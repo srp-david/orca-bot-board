@@ -133,6 +133,95 @@ test('a panel reporting during a hidden turn leaves that turn on the hidden buck
   assert.deepEqual(turnTimes(reader.calls), [0, 10])
 })
 
+/**
+ * Design 8.2: a tier change reaches the bucket only when the next batch of reads starts, and from
+ * then on the turn in progress takes its remaining reads from that same bucket.
+ *
+ * 7 bots, 2 urgent, visible every 120 s so the first turn is the only one before 70 s. At 0 s a
+ * refresh takes all six hidden tokens and the first turn, hidden, waits for each of its reads: one
+ * every 10 s (6 a minute). At 31 s a panel reports, and with `refresh` a refresh starts as well.
+ * With `slowFirstRead` the turn's first read, the inbox at 10 s, takes until 33.1 s.
+ */
+async function reportDuringHiddenTurn({ refresh, slowFirstRead }: { refresh: boolean; slowFirstRead: boolean }) {
+  const clock = createFakeClock()
+  const fake = createFakeReader(clock)
+  const reader = {
+    calls: fake.calls,
+    async read(query: Query): Promise<Result> {
+      const slow = slowFirstRead && clock.now() === START + 10 * SECOND
+      const result = await fake.read(query)
+      if (slow) await new Promise<void>((resolve) => clock.setTimeout(resolve, 23_100))
+      return result
+    },
+  }
+  const ids = bots(7)
+  const input: PlanInput = { botIds: ids, urgentBotIds: ids.slice(0, 2), chatCountChanged: [] }
+  const scheduler = createScheduler({ clock, reader, planInput: () => input })
+  const presence = createPresence(clock)
+  scheduler.setPresence(presence)
+  scheduler.setSettings({ visibleSeconds: 120, backgroundSeconds: 600, demoData: false })
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(31 * SECOND)
+  presence.report('panel-a')
+  scheduler.setPresence(presence)
+  if (refresh) assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(39 * SECOND) // to 70 s
+  return { clock, reader, scheduler, presence }
+}
+
+const secondsAndKinds = (calls: readonly Call[]) => calls.map((c) => `${(c.at - START) / SECOND} ${c.query.kind}`)
+
+for (const slowFirstRead of [false, true]) {
+  const slowly = slowFirstRead ? ', its first read slow' : ''
+  test(`a panel reporting during a hidden turn${slowly}, with no refresh: the turn keeps the hidden rate to its end`, async () => {
+    const s = await reportDuringHiddenTurn({ refresh: false, slowFirstRead })
+    await s.scheduler.stop()
+    const turn = s.reader.calls.slice(6)
+    // One token every 10 s from 0 s: the slow inbox holds back the reads of 20 and 30 s, which then
+    // take the two tokens saved by 33.1 s; the rest come at 40, 50 and 60 s, as without the report.
+    const expected = slowFirstRead ? [10, 33.1, 33.1, 40, 50, 60] : [10, 20, 30, 40, 50, 60]
+    assert.deepEqual(secondsOf(turn), expected)
+  })
+
+  test(`a panel reporting during a hidden turn${slowly}, then a refresh: the turn's remaining reads take the visible rate, within 32 in any 60 s and the hour's total`, async () => {
+    const s = await reportDuringHiddenTurn({ refresh: true, slowFirstRead })
+    const first70 = [...s.reader.calls]
+    if (slowFirstRead) {
+      // 2.1 tokens saved from 10 to 31 s at 6 a minute, 0.7 more by 33.1 s at 20 a minute: the
+      // refresh reads two, then the turn reads on, one token every 3 s from 33.7 s.
+      assert.deepEqual(secondsAndKinds(first70.slice(6)), [
+        '10 orchestration.inbox',
+        '33.1 orchestration.inbox',
+        '33.1 bot.list',
+        '33.7 bot.item.list',
+        '36.7 bot.item.list',
+        '39.7 bot.item.list',
+        '42.7 bot.list',
+        '45.7 worktree.ps',
+      ])
+    } else {
+      // 0.1 token saved from 30 to 31 s: the refresh reads nothing, and the turn takes one token
+      // every 3 s (20 a minute) from 33.7 s instead of one every 10 s from 40 s.
+      assert.deepEqual(secondsOf(first70.slice(6)), [10, 20, 30, 33.7, 36.7, 39.7])
+      // Every read so far comes from a batch started hidden: 12 in any 60 s still holds.
+      assert.ok(maxInAnyMinute(first70) <= WINDOW_LIMIT.hidden, `max in 60 s: ${maxInAnyMinute(first70)}`)
+    }
+    // Visible from then on: the panel reports every 15 s and refreshes every 30 s, to an hour.
+    for (let at = 75 * SECOND; at < HOUR; at += 15 * SECOND) {
+      await s.clock.advance(5 * SECOND)
+      s.presence.report('panel-a')
+      s.scheduler.setPresence(s.presence)
+      if (at % (30 * SECOND) === 0) s.scheduler.refreshNow()
+      await s.clock.advance(10 * SECOND)
+    }
+    await s.scheduler.stop()
+    const hour = s.reader.calls.filter((c) => c.at < START + HOUR)
+    assert.ok(maxInAnyMinute(s.reader.calls) <= WINDOW_LIMIT.visible, `max in 60 s: ${maxInAnyMinute(s.reader.calls)}`)
+    assert.ok(hour.length <= HOUR_LIMIT.visible, `calls in the hour: ${hour.length}`)
+    assert.ok(hour.length >= 15 * 60, `calls in the hour: ${hour.length}`)
+  })
+}
+
 test('turning off or to demo data in the middle of a turn stops its remaining reads at once', async () => {
   const hidden = setup({ botCount: 50, presence: 'hidden' })
   hidden.scheduler.refreshNow() // all six tokens; the first turn waits for the next
