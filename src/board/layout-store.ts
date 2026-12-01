@@ -1,11 +1,18 @@
-// Persistence, revision conflict checking, debounced saving, and backup store (docs/design.md 5.3, 5.4, 7.5).
+// Persistence, revision conflict checking, debounced saving, schema guard, and backup store
+// (docs/design.md 5.3, 5.4, 7.5).
 import {
   applyEdit,
   cloneLayout,
   createEmptyLayout,
+  isValidBotId,
+  isValidGroupId,
+  LAYOUT_SCHEMA,
+  touchLayout,
   type InferredGraph,
   type Layout,
+  type LayoutBot,
   type LayoutErrorCode,
+  type LayoutGroup,
   type LayoutOp,
 } from './layout.ts'
 
@@ -41,7 +48,9 @@ export type StoreApplyResult =
 export type LayoutStore = {
   load(): Promise<Layout>
   apply(baseRev: number, op: LayoutOp, ctx: StoreContext): Promise<StoreApplyResult>
+  touch(botIds: readonly string[], now?: number): Promise<void>
   onChange(cb: (layout: Layout) => void): () => void
+  isReadOnly(): boolean
   flush(): Promise<void>
   dispose(): void
 }
@@ -51,10 +60,112 @@ export type CreateLayoutStoreOptions = {
   clock?: LayoutClock
 }
 
+type BackupAction =
+  | { kind: 'none' }
+  | { kind: 'set'; layout: Layout }
+  | { kind: 'delete' }
+
+type LoadedRecord = {
+  layout: Layout
+  readOnly: boolean
+}
+
 const defaultClock: LayoutClock = {
   now: () => Date.now(),
   setTimeout: (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isNonNegInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+/** Placeholder migration hook for schema versions older than LAYOUT_SCHEMA (currently 1). */
+export function migrateLayout(raw: Record<string, unknown>): Layout | null {
+  const schema = raw.schema
+  if (typeof schema !== 'number' || !Number.isInteger(schema) || schema >= LAYOUT_SCHEMA) {
+    return null
+  }
+  // No schema version older than 1 exists yet.
+  return createEmptyLayout()
+}
+
+function parseV1Layout(raw: Record<string, unknown>): Layout | null {
+  const rev = isNonNegInt(raw.rev) ? raw.rev : 0
+  const updatedAt = isFiniteNumber(raw.updatedAt) ? raw.updatedAt : 0
+  const mode = raw.mode === 'auto' || raw.mode === 'manual' ? raw.mode : null
+  const locked = typeof raw.locked === 'boolean' ? raw.locked : true
+  if (mode === null || !Array.isArray(raw.groups) || !isPlainObject(raw.bots)) return null
+
+  const groups: LayoutGroup[] = []
+  const seenGroupIds = new Set<string>()
+  for (const item of raw.groups) {
+    if (!isPlainObject(item)) return null
+    if (
+      typeof item.id !== 'string' ||
+      !isValidGroupId(item.id) ||
+      seenGroupIds.has(item.id) ||
+      typeof item.name !== 'string' ||
+      typeof item.collapsed !== 'boolean'
+    ) {
+      return null
+    }
+    seenGroupIds.add(item.id)
+    groups.push({ id: item.id, name: item.name, collapsed: item.collapsed })
+  }
+
+  const bots: Record<string, LayoutBot> = {}
+  for (const [id, entry] of Object.entries(raw.bots)) {
+    if (!isValidBotId(id) || !isPlainObject(entry)) return null
+    const parent = entry.parent === null ? null : typeof entry.parent === 'string' && isValidBotId(entry.parent) ? entry.parent : undefined
+    const group = entry.group === null ? null : typeof entry.group === 'string' && isValidGroupId(entry.group) ? entry.group : undefined
+    if (
+      parent === undefined ||
+      group === undefined ||
+      !isNonNegInt(entry.order) ||
+      !isFiniteNumber(entry.lastSeenAt)
+    ) {
+      return null
+    }
+    bots[id] = { parent, group, order: entry.order, lastSeenAt: entry.lastSeenAt }
+  }
+
+  return { schema: LAYOUT_SCHEMA, rev, updatedAt, mode, locked, groups, bots }
+}
+
+function loadStoredRecord(raw: unknown): LoadedRecord {
+  if (!isPlainObject(raw) || typeof raw.schema !== 'number' || !Number.isInteger(raw.schema)) {
+    return { layout: createEmptyLayout(), readOnly: false }
+  }
+
+  if (raw.schema > LAYOUT_SCHEMA) {
+    return {
+      layout: {
+        schema: raw.schema,
+        rev: isNonNegInt(raw.rev) ? raw.rev : 0,
+        updatedAt: isFiniteNumber(raw.updatedAt) ? raw.updatedAt : 0,
+        mode: 'auto',
+        locked: true,
+        groups: [],
+        bots: {},
+      },
+      readOnly: true,
+    }
+  }
+
+  if (raw.schema < LAYOUT_SCHEMA) {
+    return { layout: migrateLayout(raw) ?? createEmptyLayout(), readOnly: false }
+  }
+
+  return { layout: parseV1Layout(raw) ?? createEmptyLayout(), readOnly: false }
 }
 
 export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStore {
@@ -62,8 +173,12 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   const clock = options.clock ?? defaultClock
 
   let loaded = false
+  let readOnly = false
   let current: Layout = createEmptyLayout()
+  let backup: Layout | null = null
+  let backupLoaded = false
   let dirty = false
+  let backupAction: BackupAction = { kind: 'none' }
   let timer: TimerHandle | null = null
   const listeners = new Set<(layout: Layout) => void>()
 
@@ -74,6 +189,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   }
 
   function scheduleSave(): void {
+    if (readOnly) return
     dirty = true
     if (timer !== null) return
     timer = clock.setTimeout(() => {
@@ -87,24 +203,51 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
       clock.clearTimeout(timer)
       timer = null
     }
-    if (!dirty) return
-    const snapshot = cloneLayout(current)
+    if (readOnly || (!dirty && backupAction.kind === 'none')) return
+
+    const snapshot = dirty ? cloneLayout(current) : null
+    const pendingBackup = backupAction
     dirty = false
+    backupAction = { kind: 'none' }
+
     try {
-      await storage.set(LAYOUT_STORAGE_KEY, snapshot)
+      if (pendingBackup.kind === 'set') {
+        await storage.set(LAYOUT_BACKUP_KEY, cloneLayout(pendingBackup.layout))
+      }
+      if (snapshot !== null) {
+        await storage.set(LAYOUT_STORAGE_KEY, snapshot)
+      }
+      if (pendingBackup.kind === 'delete') {
+        await storage.delete(LAYOUT_BACKUP_KEY)
+      }
     } catch {
       // Keep working from memory; retry on the next change (docs/design.md 11).
-      dirty = true
+      if (snapshot !== null) dirty = true
+      if (backupAction.kind === 'none') backupAction = pendingBackup
     }
   }
 
   async function load(): Promise<Layout> {
     if (!loaded) {
       const raw = await storage.get(LAYOUT_STORAGE_KEY)
-      current = raw && typeof raw === 'object' ? cloneLayout(raw as Layout) : createEmptyLayout()
+      const record = loadStoredRecord(raw)
+      current = record.layout
+      readOnly = record.readOnly
       loaded = true
     }
     return cloneLayout(current)
+  }
+
+  async function ensureBackupLoaded(): Promise<void> {
+    if (backupLoaded) return
+    const raw = await storage.get(LAYOUT_BACKUP_KEY)
+    if (raw !== null && raw !== undefined) {
+      const record = loadStoredRecord(raw)
+      backup = record.readOnly ? null : record.layout
+    } else {
+      backup = null
+    }
+    backupLoaded = true
   }
 
   async function apply(
@@ -116,12 +259,28 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     if (baseRev !== current.rev) {
       return { ok: false, reason: 'conflict' }
     }
+    if (op.kind === 'restoreBackup' && !readOnly) {
+      await ensureBackupLoaded()
+    }
+
     const res = applyEdit(current, op, {
       knownBotIds: ctx.knownBotIds,
       graph: ctx.graph,
       now: clock.now(),
+      backup,
     })
     if (!res.ok) return res
+
+    const previous = current
+    if (op.kind === 'reset') {
+      backup = cloneLayout(previous)
+      backupLoaded = true
+      backupAction = { kind: 'set', layout: cloneLayout(previous) }
+    } else if (op.kind === 'restoreBackup') {
+      backup = null
+      backupLoaded = true
+      backupAction = { kind: 'delete' }
+    }
 
     current = { ...res.layout, rev: current.rev + 1 }
     scheduleSave()
@@ -129,11 +288,32 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     return { ok: true, layout: cloneLayout(current) }
   }
 
+  async function touch(botIds: readonly string[], now?: number): Promise<void> {
+    if (!loaded) await load()
+    if (readOnly) return
+
+    const res = touchLayout(current, botIds, now ?? clock.now())
+    if (!res.changed) return
+
+    if (res.structuralChange) {
+      current = { ...res.layout, rev: current.rev + 1 }
+      scheduleSave()
+      notify(current)
+    } else {
+      current = res.layout
+      scheduleSave()
+    }
+  }
+
   function onChange(cb: (layout: Layout) => void): () => void {
     listeners.add(cb)
     return () => {
       listeners.delete(cb)
     }
+  }
+
+  function isReadOnly(): boolean {
+    return readOnly
   }
 
   function dispose(): void {
@@ -144,5 +324,5 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     listeners.clear()
   }
 
-  return { load, apply, onChange, flush, dispose }
+  return { load, apply, touch, onChange, isReadOnly, flush, dispose }
 }

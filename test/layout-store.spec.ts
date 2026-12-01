@@ -2,12 +2,20 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   createLayoutStore,
+  LAYOUT_BACKUP_KEY,
   LAYOUT_STORAGE_KEY,
   SAVE_DEBOUNCE_MS,
   type LayoutClock,
   type LayoutStorage,
 } from '../src/board/layout-store.ts'
-import type { InferredGraph, Layout } from '../src/board/layout.ts'
+import {
+  BOT_EXPIRE_MS,
+  LAYOUT_ERROR_CODES,
+  LAYOUT_SCHEMA,
+  resolveBoard,
+  type InferredGraph,
+  type Layout,
+} from '../src/board/layout.ts'
 
 const BOT_1 = '00000000-0000-4000-8000-000000000001'
 const BOT_2 = '00000000-0000-4000-8000-000000000002'
@@ -132,3 +140,161 @@ test('AC-4: rejects baseRev conflict without mutating storage and coalesces save
   unsubscribe()
   store.dispose()
 })
+
+test('AC-5: reset backs up to layout.backup.v1 and restoreBackup restores exactly once', async () => {
+  const fake = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+
+  await store.load()
+  const g1 = await store.apply(0, { kind: 'groupCreate', name: 'Ops' }, CTX)
+  assert.equal(g1.ok, true)
+  const m1 = await store.apply(1, { kind: 'setGroup', botId: BOT_1, groupId: 'g-1' }, CTX)
+  assert.equal(m1.ok, true)
+
+  // Reset -> auto, empty bots/groups; previous manual state backed up
+  const reset = await store.apply(2, { kind: 'reset' }, CTX)
+  assert.equal(reset.ok, true)
+  assert.equal(reset.layout.mode, 'auto')
+  assert.deepEqual(reset.layout.bots, {})
+  assert.deepEqual(reset.layout.groups, [])
+  assert.equal(reset.layout.rev, 3)
+
+  await advance(SAVE_DEBOUNCE_MS)
+  const storedBackup = fake.data.get(LAYOUT_BACKUP_KEY) as Layout
+  assert.ok(storedBackup, 'backup persisted under layout.backup.v1')
+  assert.equal(storedBackup.mode, 'manual')
+  assert.equal(storedBackup.groups.length, 1)
+  assert.equal(storedBackup.bots[BOT_1].group, 'g-1')
+
+  // Simulate restart with a fresh store reading from the same storage
+  store.dispose()
+  const restarted = createLayoutStore({ storage: fake.storage, clock })
+  const loaded = await restarted.load()
+  assert.equal(loaded.mode, 'auto')
+  assert.equal(loaded.rev, 3)
+
+  // Restore once -> succeeds with monotonically increasing rev and original manual layout
+  const restored = await restarted.apply(3, { kind: 'restoreBackup' }, CTX)
+  assert.equal(restored.ok, true)
+  assert.equal(restored.layout.rev, 4)
+  assert.equal(restored.layout.mode, 'manual')
+  assert.equal(restored.layout.groups[0].name, 'Ops')
+  assert.equal(restored.layout.bots[BOT_1].group, 'g-1')
+
+  await advance(SAVE_DEBOUNCE_MS)
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false, 'backup deleted after single restore')
+
+  // Second restore must be rejected
+  const second = await restarted.apply(4, { kind: 'restoreBackup' }, CTX)
+  assert.deepEqual(second, { ok: false, reason: LAYOUT_ERROR_CODES.no_backup })
+
+  restarted.dispose()
+})
+
+test('AC-6: newer unknown schema is read-only, shows auto layout, and never overwrites storage', async () => {
+  const futurePayload = {
+    schema: LAYOUT_SCHEMA + 5,
+    rev: 7,
+    updatedAt: 1_790_000_000_000,
+    mode: 'manual',
+    locked: false,
+    groups: [{ id: 'g-1', name: 'Future', collapsed: false }],
+    bots: {},
+    futureField: 'must-stay-untouched',
+  }
+  const fake = makeFakeStorage({ [LAYOUT_STORAGE_KEY]: futurePayload })
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+
+  const loaded = await store.load()
+  assert.equal(store.isReadOnly(), true)
+  assert.equal(loaded.schema, LAYOUT_SCHEMA + 5)
+
+  // resolveBoard shows auto layout as readOnly
+  const view = resolveBoard(GRAPH, loaded, clock.now())
+  assert.equal(view.readOnly, true)
+  assert.equal(view.mode, 'auto')
+  assert.deepEqual(view.groups, [])
+
+  // Wrong baseRev still reports conflict before semantic read_only check
+  const wrongRev = await store.apply(0, { kind: 'setLocked', locked: true }, CTX)
+  assert.deepEqual(wrongRev, { ok: false, reason: 'conflict' })
+
+  // Matching baseRev reports read_only and never writes to storage
+  const rejected = await store.apply(loaded.rev, { kind: 'groupCreate', name: 'Ops' }, CTX)
+  assert.deepEqual(rejected, { ok: false, reason: LAYOUT_ERROR_CODES.read_only })
+
+  // touch is also a no-op in read-only mode
+  await store.touch([BOT_1], clock.now() + BOT_EXPIRE_MS * 2)
+  await advance(SAVE_DEBOUNCE_MS * 2)
+
+  assert.equal(fake.ops.filter((o) => o.kind === 'set' || o.kind === 'delete').length, 0)
+  assert.deepEqual(fake.data.get(LAYOUT_STORAGE_KEY), futurePayload)
+
+  // Same schema (1) loads normally as writable
+  const v1Payload: Layout = {
+    schema: LAYOUT_SCHEMA,
+    rev: 2,
+    updatedAt: 1_790_000_000_000,
+    mode: 'manual',
+    locked: true,
+    groups: [{ id: 'g-1', name: 'V1', collapsed: false }],
+    bots: {
+      [BOT_1]: { parent: null, group: 'g-1', order: 0, lastSeenAt: 1_790_000_000_000 },
+    },
+  }
+  const fakeV1 = makeFakeStorage({ [LAYOUT_STORAGE_KEY]: v1Payload })
+  const v1Store = createLayoutStore({ storage: fakeV1.storage, clock })
+  const v1Loaded = await v1Store.load()
+  assert.equal(v1Store.isReadOnly(), false)
+  assert.equal(v1Loaded.rev, 2)
+  assert.equal(v1Loaded.groups[0].name, 'V1')
+
+  store.dispose()
+  v1Store.dispose()
+})
+
+test('AC-3 (store): touch updates lastSeenAt silently and prunes bots missing >= 30 days', async () => {
+  const start = 1_790_000_000_000
+  const fake = makeFakeStorage()
+  const { clock, advance } = makeFakeClock(start)
+  const store = createLayoutStore({ storage: fake.storage, clock })
+
+  const changedRevs: number[] = []
+  store.onChange((l) => changedRevs.push(l.rev))
+
+  await store.load()
+  await store.apply(0, { kind: 'groupCreate', name: 'Ops' }, CTX)
+  await store.apply(1, { kind: 'setGroup', botId: BOT_1, groupId: 'g-1' }, CTX)
+  // BOT_2 is child of BOT_1; flush initial edits
+  await advance(SAVE_DEBOUNCE_MS)
+  assert.deepEqual(changedRevs, [1, 2])
+
+  // Day 15: BOT_1 absent, BOT_2 present -> lastSeenAt updated, NO rev bump, NO onChange
+  const day15 = start + 15 * 24 * 60 * 60 * 1000
+  await store.touch([BOT_2], day15)
+  const afterDay15 = await store.load()
+  assert.equal(afterDay15.rev, 2, 'rev unchanged when only lastSeenAt updates')
+  assert.equal(afterDay15.bots[BOT_2].lastSeenAt, day15)
+  assert.ok(Object.hasOwn(afterDay15.bots, BOT_1), 'BOT_1 preserved before 30 days')
+  assert.deepEqual(changedRevs, [1, 2], 'no onChange when layout structure did not change')
+
+  // Day 30: BOT_1 still absent -> BOT_1 pruned, BOT_2 promoted to root of g-1 in storage
+  const day30 = start + BOT_EXPIRE_MS
+  await store.touch([BOT_2], day30)
+  await advance(SAVE_DEBOUNCE_MS)
+  const afterDay30 = await store.load()
+  assert.equal(Object.hasOwn(afterDay30.bots, BOT_1), false)
+  assert.equal(afterDay30.bots[BOT_2].parent, null)
+  assert.equal(afterDay30.bots[BOT_2].group, 'g-1')
+  assert.equal(afterDay30.rev, 3, 'rev increments when pruned bots alter layout structure')
+  assert.deepEqual(changedRevs, [1, 2, 3])
+  assert.equal(
+    Object.hasOwn((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).bots, BOT_1),
+    false,
+  )
+
+  store.dispose()
+})
+
