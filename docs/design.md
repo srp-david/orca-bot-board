@@ -269,7 +269,7 @@ docs/
       { "id": "refresh", "title": "Bot Board: refresh" }
     ],
     "statusBarItems": [{ "id": "board", "text": "Bot Board", "icon": "bot", "command": "togglePanel" }],
-    "events": [{ "event": "agent.status.changed" }, { "event": "workspace.created" }, { "event": "workspace.removed" }],
+    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }],
     "settings": [ … 5.4 … ]
   },
   "capabilities": [
@@ -292,6 +292,7 @@ docs/
 | `workspace:write` | 클릭 이동(`workspace.open`, `terminal.focus`), 사이드바 닫기(`commands.run`). 그 밖에는 쓰지 않음 |
 | `notifications:show` | 오래 기다린 결정 알림(기본 끔). 이 기능을 빼면 권한도 뺌 |
 
+- `events` 항목의 키는 `on`입니다. 검증기는 `event` 키를 거절합니다([ADR 0001](adr/0001-panel-facts.md) X1).
 - `workspace:write`의 승인 문구는 실제 쓰임보다 넓습니다(이름 변경, 프로젝트 숨기기 등 포함). 이 플러그인이 쓰는 호출 세 가지를 README에 밝히고, 그 밖의 호출이 코드에 없는지 테스트로 지킵니다(15).
 - 상태바 항목이 있으면 Orca가 worker를 플러그인이 켜져 있는 내내 살려 둡니다. 그래서 패널을 닫았을 때의 동작(8.2)을 플러그인이 정합니다.
 
@@ -345,7 +346,7 @@ type Item = {
     decisions: { question: string; replies: { label: string; detail?: string; recommended: boolean }[]; multi: boolean }[]
   }
   wait: null | { text: string; at: number }
-  links: { kind: 'dispatch' | 'pr' | 'automation'; ref: string; state?: string; title?: string }[]
+  links: { kind: 'dispatch' | 'pr' | 'automation' | 'url'; ref: string; state?: string; title?: string }[]   // 'url'은 실측에서 확인(ADR 0001 F16)
   lastActivityAt: number; createdAt: number
   related: string[]           // 묶어 보기가 켜져 있을 때 연결된 항목 uid
 }
@@ -472,13 +473,13 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 
 메일·항목의 글은 어느 키에도 저장하지 않습니다.
 
-**설정(`settings:own`)** — 아무것도 정하지 않아도 동작합니다.
+**설정(`settings:own`)** — 아무것도 정하지 않아도 동작합니다. 매니페스트 검증기가 설정 항목의 `oneOf`·`anyOf`·`exclusiveMinimum`을 거절하고 정수 `enum`은 낱개 값만 늘어놓을 수 있으므로, "0 또는 60~600" 같은 범위는 매니페스트로 나타낼 수 없습니다([ADR 0001](adr/0001-panel-facts.md) X2).
 
 | 키 | 기본 | 범위 | 뜻 |
 |---|---|---|---|
 | `language` | `ko` | `ko`, `en`, `auto` | 패널 언어. `auto`는 Orca 화면 언어를 따름 |
 | `visibleSeconds` | 20 | 15~120 | 패널이 보일 때 한 바퀴 간격 |
-| `backgroundSeconds` | 60 | 0, 60~600 | 패널이 안 보일 때 간격. 0이면 읽지 않음 |
+| `backgroundSeconds` | 60 | 0~600 | 패널이 안 보일 때 간격. 0이면 읽지 않음. 설정 화면은 0~600을 받고 worker가 1~59를 처리(#7) |
 | `staleNeedsYouMinutes` | 30 | 5~1440 | 결정 대기를 "오래됨"으로 보는 기준 |
 | `notifyStaleDecisions` | 꺼짐 | — | 오래 기다린 결정을 알림으로 알려 줌(13) |
 | `correlateItems` | 꺼짐 | — | 연결 항목 묶어 보기(6.6) |
@@ -957,16 +958,17 @@ orca plugin test .             # worker (가짜 호스트 위에서)
 
 ## 17. 구현 전에 실제로 재 볼 것
 
-문서로만 확인했거나 추론한 것들입니다. 첫 번째 이슈에서 최소한의 플러그인을 띄워 확인합니다. 결과에 따라 바뀌는 설계는 오른쪽에 적었습니다.
+문서로만 확인했거나 추론한 것들입니다. 첫 번째 이슈에서 최소한의 플러그인을 띄워 확인합니다. 결과에 따라 바뀌는 설계는 "다르면" 열에 적었습니다. 실측 결과와 근거는 [ADR 0001](adr/0001-panel-facts.md)에 있고, "결과" 열의 ID가 그 표의 줄입니다. `확인 못 함`인 것은 확인용 플러그인 `tools/probe/`를 불러와 다시 잽니다.
 
-| 확인할 것 | 기대 | 다르면 |
-|---|---|---|
-| HTML 패널에서 TypeScript 모듈이 빌드 없이 로드되고, 패널 폴더 밖(`../shared/`)의 모듈을 불러올 수 있는지 | 됨 | 공유 모듈을 패널 폴더 안으로 옮기거나, 패널 진입점을 `.ts`로 바꿈 |
-| 사이드바를 접거나 창을 숨겼을 때 패널의 `visibilitychange`가 오는지 | 옴 | 보임 판단을 "최근 30초 안에 포인터·키 입력이 있었는지"로 바꿈. 열림 판단(걸어 둔 요청)은 그대로 |
-| 패널을 닫았을 때 worker의 걸어 둔 요청 `signal`이 끊기는지 | 끊김 | 15초 소식 + 45초 받침만으로 판단 |
-| 프레임 안에서 포인터 이벤트 드래그와 포인터 캡처가 정상인지 | 정상 | 메뉴·키보드 편집을 기본으로 하고 드래그는 보조로 |
-| worker의 `process.execPath`가 Orca 앱 실행 파일인지 | 맞음 | 실행 파일 후보 2번을 빼고 3·4번으로 |
-| `workspace.list`의 id와 `worktree ps`의 id가 같은지 | 모름 | 경로로 맞춤(기본 설계가 이미 경로 기준) |
-| 봇 홈 작업공간이 `workspace.list`에 나오고 `workspace.open`으로 열리는지 | 됨 | 봇 이동을 "봇 아래의 아무 작업공간 열기"로 바꾸거나 버튼을 숨김 |
-| 프레임 안에서 `document.execCommand('copy')`가 되는지 | 됨(누를 때) | 번호를 선택 가능한 글자로만 보여 줌 |
-| 결정 대기 항목의 `question` 실제 값 | 코드에서 본 모양과 같음 | `guards.ts`의 해석을 맞춤 |
+| 확인할 것 | 기대 | 다르면 | 결과(ADR 0001) |
+|---|---|---|---|
+| HTML 패널에서 TypeScript 모듈이 빌드 없이 로드되고, 패널 폴더 밖(`../shared/`)의 모듈을 불러올 수 있는지 | 됨 | 공유 모듈을 패널 폴더 안으로 옮기거나, 패널 진입점을 `.ts`로 바꿈 | 확인 못 함(F1, F2) |
+| 사이드바를 접거나 창을 숨겼을 때 패널의 `visibilitychange`가 오는지 | 옴 | 보임 판단을 "최근 30초 안에 포인터·키 입력이 있었는지"로 바꿈. 열림 판단(걸어 둔 요청)은 그대로 | 확인 못 함(F3~F6) |
+| 패널을 닫았을 때 worker의 걸어 둔 요청 `signal`이 끊기는지 | 끊김 | 15초 소식 + 45초 받침만으로 판단 | 확인 못 함(F7) |
+| 프레임 안에서 포인터 이벤트 드래그와 포인터 캡처가 정상인지 | 정상 | 메뉴·키보드 편집을 기본으로 하고 드래그는 보조로 | 확인 못 함(F8) |
+| worker의 `process.execPath`가 Orca 앱 실행 파일인지 | 맞음 | 실행 파일 후보 2번을 빼고 3·4번으로 | 같음(F9) |
+| `workspace.list`의 id와 `worktree ps`의 id가 같은지 | 모름 | 경로로 맞춤(기본 설계가 이미 경로 기준) | 확인 못 함(F13) |
+| 봇 홈 작업공간이 `workspace.list`에 나오고 `workspace.open`으로 열리는지 | 됨 | 봇 이동을 "봇 아래의 아무 작업공간 열기"로 바꾸거나 버튼을 숨김 | 확인 못 함(F11, F12) |
+| 프레임 안에서 `document.execCommand('copy')`가 되는지 | 됨(누를 때) | 번호를 선택 가능한 글자로만 보여 줌 | 확인 못 함(F14) |
+| 결정 대기 항목의 `question` 실제 값 | 코드에서 본 모양과 같음 | `guards.ts`의 해석을 맞춤 | 같음(F15). `links.kind`의 `url`은 다름(F16, 5.1 고침) |
+| worker가 받은 환경 변수 이름 목록 | (목록을 적음) | 12.2절 자식 환경 규칙을 맞춤 | 확인 못 함(F10) |
