@@ -119,6 +119,31 @@ test('a query with getters or inherited fields is rejected before the executor; 
   assert.deepEqual(calls.map((call) => call.args), [['bot', 'chats', '--bot', BOT, '--json']])
 })
 
+test('read answers rejected, never throws, for an object that throws when its fields are looked at', async () => {
+  const { calls, exec } = fakeExec()
+  const read = reader(exec).read
+  const revocable = Proxy.revocable({ kind: 'bot.list' }, {})
+  revocable.revoke()
+  const boom = () => {
+    throw new Error('trap')
+  }
+  const queries: unknown[] = [
+    revocable.proxy,
+    new Proxy({ kind: 'bot.list' }, { ownKeys: boom }),
+    new Proxy({ kind: 'bot.list' }, { getPrototypeOf: boom }),
+    new Proxy({ kind: 'bot.list' }, { getOwnPropertyDescriptor: boom }),
+  ]
+  for (const query of queries) {
+    let pending: Promise<Result> | undefined
+    assert.doesNotThrow(() => {
+      pending = read(query as Query)
+    })
+    assert.ok(pending instanceof Promise)
+    assert.equal(errorOf(await pending).code, 'rejected')
+  }
+  assert.deepEqual(calls, [])
+})
+
 test('each allowed query passes one absolute path, its exact argument array and fixed options', async () => {
   const env = Object.freeze({ Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' })
   const { calls, exec } = fakeExec(() => exited('{"ok":true}'))

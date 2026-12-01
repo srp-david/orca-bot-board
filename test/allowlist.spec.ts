@@ -192,6 +192,31 @@ test('rejects objects that are not plain: class instances, odd prototypes, symbo
   assert.deepEqual(argsOf(Object.assign(Object.create(null), { kind: 'bot.list' })), ['bot', 'list', '--json'])
 })
 
+/** Objects that throw when looked at: a revoked proxy, and proxies whose traps throw. */
+function throwingQueries(): unknown[] {
+  const revocable = Proxy.revocable({ kind: 'bot.list' }, {})
+  revocable.revoke()
+  const boom = () => {
+    throw new Error('trap')
+  }
+  return [
+    revocable.proxy,
+    new Proxy({ kind: 'bot.list' }, { ownKeys: boom }),
+    new Proxy({ kind: 'bot.list' }, { getPrototypeOf: boom }),
+    new Proxy({ kind: 'bot.list' }, { getOwnPropertyDescriptor: boom }),
+  ]
+}
+
+test('an object that throws when its fields are looked at is rejected, not thrown on', () => {
+  for (const query of throwingQueries()) {
+    let rejected = false
+    assert.doesNotThrow(() => {
+      rejected = isRejected(query)
+    })
+    assert.ok(rejected)
+  }
+})
+
 test('the arguments are built from the values that were checked, read once', () => {
   // A proxy that answers each field truthfully the first time and with '--all' after that.
   const seen = new Set<PropertyKey>()

@@ -105,19 +105,26 @@ const reject = (reason: string): ArgsResult => ({ ok: false, reason })
  * plain object (an array, a class instance, an odd prototype) or has a getter or a symbol key.
  * Checking the copy and building the arguments from it means the values that were checked are
  * the values that run: nothing inherited, nothing that answers differently on a second read.
+ * An object that throws when looked at (a revoked proxy, a proxy trap that throws) is not plain
+ * either, so it is undefined too rather than an exception.
  */
 function ownFields(raw: unknown): Record<string, unknown> | undefined {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
-  const proto: unknown = Object.getPrototypeOf(raw)
-  if (proto !== Object.prototype && proto !== null) return undefined
-  const copy: Record<string, unknown> = Object.create(null)
-  for (const key of Reflect.ownKeys(raw)) {
-    if (typeof key !== 'string') return undefined
-    const descriptor = Object.getOwnPropertyDescriptor(raw, key)
-    if (descriptor === undefined || !('value' in descriptor)) return undefined
-    copy[key] = descriptor.value
+  if (typeof raw !== 'object' || raw === null) return undefined
+  try {
+    if (Array.isArray(raw)) return undefined
+    const proto: unknown = Object.getPrototypeOf(raw)
+    if (proto !== Object.prototype && proto !== null) return undefined
+    const copy: Record<string, unknown> = Object.create(null)
+    for (const key of Reflect.ownKeys(raw)) {
+      if (typeof key !== 'string') return undefined
+      const descriptor = Object.getOwnPropertyDescriptor(raw, key)
+      if (descriptor === undefined || !('value' in descriptor)) return undefined
+      copy[key] = descriptor.value
+    }
+    return copy
+  } catch {
+    return undefined
   }
-  return copy
 }
 
 /**
