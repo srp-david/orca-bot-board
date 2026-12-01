@@ -79,8 +79,9 @@ function clean(text: string, max: number): string {
 /** Ids are not cut, but they still must not carry a local path. */
 const cleanId = hidePaths
 
+/** The first non-empty line; CR, LF and CRLF all end a line (design 12.4: only that line is sent). */
 function firstLine(text: string): string {
-  return (text.split(/\r?\n/).find((line) => line.trim() !== '') ?? '').trim()
+  return (text.split(/\r\n|\r|\n/).find((line) => line.trim() !== '') ?? '').trim()
 }
 
 // --- Keys -----------------------------------------------------------------------------------

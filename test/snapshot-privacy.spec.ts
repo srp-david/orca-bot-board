@@ -170,3 +170,19 @@ test('only the first non-empty line of a mail body is sent', () => {
   assert.equal(flow.firstLine, 'first real line')
   assert.ok(!JSON.stringify(snap).includes('second line with details'))
 })
+
+for (const [name, body] of [
+  ['CR', 'summary\rsecond line'],
+  ['CRLF', 'summary\r\nsecond line'],
+  ['LF', 'summary\nsecond line'],
+  ['blank lines before it, split by CR', '\r\r  \rsummary\rsecond line'],
+] as const) {
+  test(`a mail body split by ${name} sends only its first non-empty line`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    const message = raw.inbox!.data!.messages[0]
+    message.body = body
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, 'summary')
+    assert.ok(!JSON.stringify(snap).includes('second line'))
+  })
+}
