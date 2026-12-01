@@ -680,6 +680,32 @@ function contentOf(snapshot: Snapshot): string {
   return canonical({ ...content, sources: content.sources.map((s) => (s.ok ? { ...s, lastOkAt: null } : s)) })
 }
 
+// --- Last sweep -----------------------------------------------------------------------------
+
+/**
+ * The second guard on paths, written apart from `PATH_OR_URL` so that a fault there is not
+ * repeated here: an http(s) URL ends at a space, a quote, `)`, `]`, `<`, `>` or a backslash, and in
+ * what is left any local path shape (`PATH_START`) is hidden up to the next space, quote or bracket.
+ */
+const SWEEP = new RegExp(
+  String.raw`(\bhttps?://[^\s"'${'`'})\]<>\\]*)|${PATH_START}[^\s"'${'`'}<>()[\]{}]*`,
+  'gi',
+)
+
+/**
+ * Every string in the built Snapshot once more (design 11, 12.4). Each text was already cleaned on
+ * its way in, so this finds nothing unless that cleaning missed a path; then the path still does
+ * not reach the panel. Hiding only shortens text, so the size limit still holds.
+ */
+function sweep<T>(value: T): T {
+  if (typeof value === 'string') return value.replace(SWEEP, (_m, url: string | undefined) => url ?? '~') as T
+  if (Array.isArray(value)) return value.map(sweep) as T
+  if (typeof value === 'object' && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sweep(v)])) as T
+  }
+  return value
+}
+
 // --- Build ----------------------------------------------------------------------------------
 
 /**
@@ -713,7 +739,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
   }
   // Compared at prev's rev first: the same content keeps it. Only new content takes prev.rev + 1,
   // and is fitted again with it, since one more digit can need one more cut.
-  const same = fitToSize(full)
+  const same = sweep(fitToSize(full))
   if (prev === null || contentOf(same) === contentOf(prev)) return same
-  return fitToSize({ ...full, rev: prev.rev + 1 })
+  return sweep(fitToSize({ ...full, rev: prev.rev + 1 }))
 }
