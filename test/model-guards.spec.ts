@@ -426,6 +426,69 @@ test('parseBotItemShow fails entire parse if result.item or its required fields 
   }
 })
 
+/** bot item show sample whose one ask question has the given options and recommended index. */
+function itemShowWithAsk(options: unknown[], recommended: unknown): unknown {
+  const payload = structuredClone(SAMPLE_PAYLOADS[2].payload) as {
+    result: { events: Array<{ data: { ask: { questions: Array<Record<string, unknown>> } } }> }
+  }
+  const question = payload.result.events[0].data.ask.questions[0]
+  question.options = options
+  question.recommended = recommended
+  return payload
+}
+
+function askQuestionOf(res: ReturnType<typeof parseBotItemShow>) {
+  assert.equal(res.ok, true)
+  if (!res.ok) throw new Error('unreachable')
+  const question = res.value.events[0].data?.ask?.questions[0]
+  assert.ok(question)
+  return { question, dropped: res.dropped }
+}
+
+test('bot item show keeps the recommended option when an invalid option before it is dropped', () => {
+  const res = parseBotItemShow(itemShowWithAsk([{ label: null }, { label: 'first' }, { label: 'second' }], 1))
+  const { question, dropped } = askQuestionOf(res)
+  assert.deepEqual(question.options.map((o) => o.label), ['first', 'second'])
+  assert.equal(question.recommended, 0)
+  assert.equal(dropped, 1)
+})
+
+test('bot item show clears the recommendation when the recommended option itself is dropped', () => {
+  const res = parseBotItemShow(itemShowWithAsk([{ label: 'first' }, { label: '' }, { label: 'second' }], 1))
+  const { question, dropped } = askQuestionOf(res)
+  assert.deepEqual(question.options.map((o) => o.label), ['first', 'second'])
+  assert.equal(question.recommended, null)
+  assert.equal(dropped, 1)
+})
+
+test('bot item show clears a recommendation that points past the last option', () => {
+  const res = parseBotItemShow(itemShowWithAsk([{ label: 'first' }, { label: 'second' }], 2))
+  const { question, dropped } = askQuestionOf(res)
+  assert.equal(question.recommended, null)
+  assert.equal(dropped, 0)
+})
+
+test('dropped counts bad records at every depth: items, events, decisions, replies, questions, options', () => {
+  const list = structuredClone(SAMPLE_PAYLOADS[1].payload) as { result: { items: Array<Record<string, unknown>> } }
+  const decisions = (list.result.items[0].question as { decisions: Array<Record<string, unknown>> }).decisions
+  decisions.push({ question: '' }) // bad decision
+  ;(decisions[0].replies as unknown[]).push({ label: 7 }) // bad reply
+  list.result.items[0].links = [{ kind: 'pr' }] // bad link (no ref)
+  list.result.items.push({ uid: '' }) // bad item
+  const listRes = parseBotItemList(list)
+  assert.equal(listRes.ok, true)
+  if (listRes.ok) assert.equal(listRes.dropped, 4)
+
+  const show = itemShowWithAsk([{ label: 'first' }, null], 0) as {
+    result: { events: Array<Record<string, unknown> & { data: { ask: { questions: unknown[] } } }> }
+  }
+  show.result.events[0].data.ask.questions.push({ prompt: 42 }) // bad question
+  show.result.events.push({ id: '', kind: 'status', at: 'nope' }) // bad event
+  const showRes = parseBotItemShow(show)
+  assert.equal(showRes.ok, true)
+  if (showRes.ok) assert.equal(showRes.dropped, 3)
+})
+
 test('treats missing or mistyped optional inferred fields (multi, wait) as absent without failing', () => {
   const payload = structuredClone(SAMPLE_PAYLOADS[1].payload) as {
     result: { items: Array<Record<string, unknown>> }

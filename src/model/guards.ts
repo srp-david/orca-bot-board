@@ -1,5 +1,6 @@
 // Loose parsers for Orca CLI JSON outputs (docs/design.md 11, 12.1).
-// Unknown fields are dropped; malformed list records are skipped and counted in `dropped`.
+// Unknown fields are dropped; malformed list records are skipped, and `dropped` counts them at
+// every depth (list entries, events, decisions, replies, questions, options).
 // Only missing or mistyped required fields fail a record (or the whole parse for top-level / item detail).
 
 export type ParseOk<T> = { ok: true; value: T; dropped: number }
@@ -287,16 +288,19 @@ function unwrapResult(input: unknown): { ok: true; result: Rec } | ParseFail {
   return { ok: true, result: input.result }
 }
 
-function parseList<T>(raw: unknown, parseOne: (entry: unknown) => T | null): { items: T[]; dropped: number } {
-  if (!Array.isArray(raw)) return { items: [], dropped: 0 }
+/** Records thrown away by one parse, summed over every nesting level. */
+type Drops = { count: number }
+
+/** Keeps the entries `parseOne` accepts; each one it rejects adds to `drops`. A non-array is empty. */
+function parseList<T>(raw: unknown, parseOne: (entry: unknown, drops: Drops) => T | null, drops: Drops): T[] {
+  if (!Array.isArray(raw)) return []
   const items: T[] = []
-  let dropped = 0
   for (const entry of raw) {
-    const parsed = parseOne(entry)
-    if (parsed === null) dropped++
+    const parsed = parseOne(entry, drops)
+    if (parsed === null) drops.count++
     else items.push(parsed)
   }
-  return { items, dropped }
+  return items
 }
 
 // --- Shared record parsers -----------------------------------------------------------------
@@ -327,15 +331,15 @@ function parseDecisionReply(raw: unknown): RawDecisionReply | null {
   return { label: raw.label, recommended: boolOrFalse(raw.recommended) }
 }
 
-function parseItemDecision(raw: unknown): RawItemDecision | null {
+function parseItemDecision(raw: unknown, drops: Drops): RawItemDecision | null {
   if (!isRecord(raw) || !nonEmpty(raw.question)) return null
-  const replies = parseList(raw.replies, parseDecisionReply).items
+  const replies = parseList(raw.replies, parseDecisionReply, drops)
   return { question: raw.question, replies, multi: boolOrFalse(raw.multi) }
 }
 
-function parseItemQuestion(raw: unknown): RawItemQuestion | null {
+function parseItemQuestion(raw: unknown, drops: Drops): RawItemQuestion | null {
   if (!isRecord(raw) || !nonEmpty(raw.eventId) || typeof raw.text !== 'string') return null
-  const decisions = parseList(raw.decisions, parseItemDecision).items
+  const decisions = parseList(raw.decisions, parseItemDecision, drops)
   return {
     eventId: raw.eventId,
     text: raw.text,
@@ -349,7 +353,7 @@ function parseItemWait(raw: unknown): RawItemWait | null {
   return { note: raw.note }
 }
 
-function parseRawItem(raw: unknown): RawItem | null {
+function parseRawItem(raw: unknown, drops: Drops): RawItem | null {
   if (!isRecord(raw)) return null
   if (!nonEmpty(raw.uid) || !isInt(raw.number) || raw.number <= 0) return null
   if (!nonEmpty(raw.status) || typeof raw.title !== 'string') return null
@@ -361,9 +365,9 @@ function parseRawItem(raw: unknown): RawItem | null {
     owner: parseOwner(raw.owner),
     chat: parseItemChat(raw.chat),
     madeBy: parseOwner(raw.madeBy),
-    question: parseItemQuestion(raw.question),
+    question: parseItemQuestion(raw.question, drops),
     wait: parseItemWait(raw.wait),
-    links: parseList(raw.links, parseItemLink).items,
+    links: parseList(raw.links, parseItemLink, drops),
     createdAt: optInt(raw.createdAt),
     lastActivityAt: optInt(raw.lastActivityAt),
     updatedAt: optInt(raw.updatedAt),
@@ -375,20 +379,34 @@ function parseAskOption(raw: unknown): RawAskOption | null {
   return { label: raw.label, detail: optString(raw.detail) }
 }
 
-function parseAskQuestion(raw: unknown): RawAskQuestion | null {
+/**
+ * `recommended` is an index into the CLI's options, so it moves to where that option lands once
+ * bad options are dropped, and is cleared when the recommended option is itself dropped.
+ */
+function parseAskQuestion(raw: unknown, drops: Drops): RawAskQuestion | null {
   if (!isRecord(raw) || !nonEmpty(raw.prompt)) return null
-  const options = parseList(raw.options, parseAskOption).items
-  const recommended = isInt(raw.recommended) && raw.recommended >= 0 ? raw.recommended : null
+  const rawOptions = Array.isArray(raw.options) ? raw.options : []
+  const options: RawAskOption[] = []
+  let recommended: number | null = null
+  for (let index = 0; index < rawOptions.length; index++) {
+    const option = parseAskOption(rawOptions[index])
+    if (option === null) {
+      drops.count++
+      continue
+    }
+    if (index === raw.recommended) recommended = options.length
+    options.push(option)
+  }
   return { prompt: raw.prompt, options, recommended, multi: boolOrFalse(raw.multi) }
 }
 
-function parseEventAsk(raw: unknown): RawItemEventAsk | null {
+function parseEventAsk(raw: unknown, drops: Drops): RawItemEventAsk | null {
   if (!isRecord(raw) || typeof raw.context !== 'string') return null
-  const questions = parseList(raw.questions, parseAskQuestion).items
+  const questions = parseList(raw.questions, parseAskQuestion, drops)
   return { context: raw.context, questions }
 }
 
-function parseItemEvent(raw: unknown): RawItemEvent | null {
+function parseItemEvent(raw: unknown, drops: Drops): RawItemEvent | null {
   if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.kind) || !isInt(raw.at)) return null
   const actor =
     isRecord(raw.actor) && nonEmpty(raw.actor.kind)
@@ -406,7 +424,7 @@ function parseItemEvent(raw: unknown): RawItemEvent | null {
         from: optNonEmpty(raw.data.from),
         to: optNonEmpty(raw.data.to),
         answers: optString(raw.data.answers),
-        ask: parseEventAsk(raw.data.ask),
+        ask: parseEventAsk(raw.data.ask, drops),
       }
     : null
   return { id: raw.id, kind: raw.kind, at: raw.at, actor, data }
@@ -429,7 +447,8 @@ export function parseBotList(input: unknown): ParseResult<RawBotList> {
   if (!env.ok) return env
   if (!Array.isArray(env.result.bots)) return fail('result.bots is not an array')
 
-  const { items: bots, dropped } = parseList<RawBot>(env.result.bots, (raw) => {
+  const drops: Drops = { count: 0 }
+  const bots = parseList<RawBot>(env.result.bots, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.name)) return null
     const chats = isRecord(raw.chats)
       ? { count: optInt(raw.chats.count), home: optBool(raw.chats.home) }
@@ -442,8 +461,8 @@ export function parseBotList(input: unknown): ParseResult<RawBotList> {
       specialty: strOrEmpty(raw.specialty),
       chats,
     }
-  })
-  return { ok: true, value: { bots }, dropped }
+  }, drops)
+  return { ok: true, value: { bots }, dropped: drops.count }
 }
 
 export function parseBotItemList(input: unknown): ParseResult<RawBotItemList> {
@@ -452,7 +471,8 @@ export function parseBotItemList(input: unknown): ParseResult<RawBotItemList> {
   if (!nonEmpty(env.result.botId)) return fail('result.botId is missing')
   if (!Array.isArray(env.result.items)) return fail('result.items is not an array')
 
-  const { items, dropped } = parseList(env.result.items, parseRawItem)
+  const drops: Drops = { count: 0 }
+  const items = parseList(env.result.items, parseRawItem, drops)
   return {
     ok: true,
     value: {
@@ -461,18 +481,19 @@ export function parseBotItemList(input: unknown): ParseResult<RawBotItemList> {
       counts: parseCounts(env.result.counts),
       items,
     },
-    dropped,
+    dropped: drops.count,
   }
 }
 
 export function parseBotItemShow(input: unknown): ParseResult<RawBotItemShow> {
   const env = unwrapResult(input)
   if (!env.ok) return env
-  const item = parseRawItem(env.result.item)
+  const drops: Drops = { count: 0 }
+  const item = parseRawItem(env.result.item, drops)
   if (!item) return fail('result.item is missing or invalid')
   if (!Array.isArray(env.result.events)) return fail('result.events is not an array')
 
-  const { items: events, dropped } = parseList(env.result.events, parseItemEvent)
+  const events = parseList(env.result.events, parseItemEvent, drops)
   return {
     ok: true,
     value: {
@@ -480,7 +501,7 @@ export function parseBotItemShow(input: unknown): ParseResult<RawBotItemShow> {
       events,
       nextCursor: optNonEmpty(env.result.nextCursor),
     },
-    dropped,
+    dropped: drops.count,
   }
 }
 
@@ -489,6 +510,7 @@ export function parseBotWorkList(input: unknown): ParseResult<RawBotWorkList> {
   if (!env.ok) return env
   if (!Array.isArray(env.result.items)) return fail('result.items is not an array')
 
+  const drops: Drops = { count: 0 }
   const workItems = parseList<RawWorkItem>(env.result.items, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.state)) return null
     const source =
@@ -506,21 +528,21 @@ export function parseBotWorkList(input: unknown): ParseResult<RawBotWorkList> {
       startedAt: optInt(raw.startedAt),
       source,
     }
-  })
+  }, drops)
 
   const workspaces = parseList<RawWorkWorkspace>(env.result.workspaces, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.name)) return null
     return { id: raw.id, name: raw.name, agent: optNonEmpty(raw.agent) }
-  })
+  }, drops)
 
   return {
     ok: true,
     value: {
       botName: optNonEmpty(env.result.botName),
-      items: workItems.items,
-      workspaces: workspaces.items,
+      items: workItems,
+      workspaces,
     },
-    dropped: workItems.dropped + workspaces.dropped,
+    dropped: drops.count,
   }
 }
 
@@ -529,7 +551,8 @@ export function parseBotChats(input: unknown): ParseResult<RawBotChats> {
   if (!env.ok) return env
   if (!Array.isArray(env.result.chats)) return fail('result.chats is not an array')
 
-  const { items: chats, dropped } = parseList<RawBotChat>(env.result.chats, (raw) => {
+  const drops: Drops = { count: 0 }
+  const chats = parseList<RawBotChat>(env.result.chats, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id)) return null
     return {
       id: raw.id,
@@ -541,12 +564,12 @@ export function parseBotChats(input: unknown): ParseResult<RawBotChats> {
       lastAsked: optString(raw.lastAsked),
       lastSaid: optString(raw.lastSaid),
     }
-  })
+  }, drops)
 
   return {
     ok: true,
     value: { bot: optNonEmpty(env.result.bot), chats },
-    dropped,
+    dropped: drops.count,
   }
 }
 
@@ -555,13 +578,9 @@ export function parseWorktreePs(input: unknown): ParseResult<RawWorktreePs> {
   if (!env.ok) return env
   if (!Array.isArray(env.result.worktrees)) return fail('result.worktrees is not an array')
 
-  let dropped = 0
-  const worktrees: RawWorktree[] = []
-  for (const raw of env.result.worktrees) {
-    if (!isRecord(raw) || !nonEmpty(raw.worktreeId) || typeof raw.path !== 'string') {
-      dropped++
-      continue
-    }
+  const drops: Drops = { count: 0 }
+  const worktrees = parseList<RawWorktree>(env.result.worktrees, (raw) => {
+    if (!isRecord(raw) || !nonEmpty(raw.worktreeId) || typeof raw.path !== 'string') return null
     const agents = parseList<RawWorktreeAgent>(raw.agents, (a) => {
       if (!isRecord(a) || !nonEmpty(a.paneKey) || !nonEmpty(a.state)) return null
       const mainAgent =
@@ -587,9 +606,8 @@ export function parseWorktreePs(input: unknown): ParseResult<RawWorktreePs> {
         hasLivePty: optBool(a.hasLivePty),
         mainAgent,
       }
-    })
-    dropped += agents.dropped
-    worktrees.push({
+    }, drops)
+    return {
       worktreeId: raw.worktreeId,
       displayName: strOrEmpty(raw.displayName),
       path: raw.path,
@@ -599,9 +617,9 @@ export function parseWorktreePs(input: unknown): ParseResult<RawWorktreePs> {
       botHome: boolOrFalse(raw.botHome),
       lastActivityAt: optInt(raw.lastActivityAt),
       isArchived: boolOrFalse(raw.isArchived),
-      agents: agents.items,
-    })
-  }
+      agents,
+    }
+  }, drops)
 
   return {
     ok: true,
@@ -610,7 +628,7 @@ export function parseWorktreePs(input: unknown): ParseResult<RawWorktreePs> {
       truncated: boolOrFalse(env.result.truncated),
       worktrees,
     },
-    dropped,
+    dropped: drops.count,
   }
 }
 
@@ -619,6 +637,7 @@ export function parseAutomationsList(input: unknown): ParseResult<RawAutomations
   if (!env.ok) return env
   if (!Array.isArray(env.result.automations)) return fail('result.automations is not an array')
 
+  const drops: Drops = { count: 0 }
   const automations = parseList<RawAutomation>(env.result.automations, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.name)) return null
     const bot = isRecord(raw.bot) && nonEmpty(raw.bot.botId) ? { botId: raw.bot.botId } : null
@@ -630,7 +649,7 @@ export function parseAutomationsList(input: unknown): ParseResult<RawAutomations
       nextRunAt: optInt(raw.nextRunAt),
       lastRunAt: optInt(raw.lastRunAt),
     }
-  })
+  }, drops)
 
   const usageItems = parseList<RawAutomationUsage>(env.result.items, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.automationId)) return null
@@ -641,12 +660,12 @@ export function parseAutomationsList(input: unknown): ParseResult<RawAutomations
         }
       : null
     return { automationId: raw.automationId, usageSummary }
-  })
+  }, drops)
 
   return {
     ok: true,
-    value: { automations: automations.items, items: usageItems.items },
-    dropped: automations.dropped + usageItems.dropped,
+    value: { automations, items: usageItems },
+    dropped: drops.count,
   }
 }
 
@@ -655,7 +674,8 @@ export function parseOrchestrationInbox(input: unknown): ParseResult<RawOrchestr
   if (!env.ok) return env
   if (!Array.isArray(env.result.messages)) return fail('result.messages is not an array')
 
-  const { items: messages, dropped } = parseList<RawInboxMessage>(env.result.messages, (raw) => {
+  const drops: Drops = { count: 0 }
+  const messages = parseList<RawInboxMessage>(env.result.messages, (raw) => {
     if (
       !isRecord(raw) ||
       !nonEmpty(raw.id) ||
@@ -682,12 +702,12 @@ export function parseOrchestrationInbox(input: unknown): ParseResult<RawOrchestr
       priority: optNonEmpty(raw.priority),
       run_id: optNonEmpty(raw.run_id),
     }
-  })
+  }, drops)
 
   return {
     ok: true,
     value: { count: optInt(env.result.count), messages },
-    dropped,
+    dropped: drops.count,
   }
 }
 
@@ -696,7 +716,8 @@ export function parseOrchestrationWorkerList(input: unknown): ParseResult<RawOrc
   if (!env.ok) return env
   if (!Array.isArray(env.result.workers)) return fail('result.workers is not an array')
 
-  const { items: workers, dropped } = parseList<RawWorker>(env.result.workers, (raw) => {
+  const drops: Drops = { count: 0 }
+  const workers = parseList<RawWorker>(env.result.workers, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.dispatchId) || !nonEmpty(raw.state)) return null
     return {
       dispatchId: raw.dispatchId,
@@ -710,11 +731,11 @@ export function parseOrchestrationWorkerList(input: unknown): ParseResult<RawOrc
       terminalState: optNonEmpty(raw.terminalState),
       host: optNonEmpty(raw.host),
     }
-  })
+  }, drops)
 
   return {
     ok: true,
     value: { workers },
-    dropped,
+    dropped: drops.count,
   }
 }
