@@ -64,15 +64,32 @@ const LIMIT = {
 /** Where a local path starts: a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`), a folder under a home (`/Users/`, `/home/`, `/root/`) or `~/`. */
 const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
 
+/** The characters a URL may hold (RFC 3986); a backslash is not one, so a Windows path ends it. */
+const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*`
+
 /**
- * A local path (design 11, 12.4). In quotes (`"`, `'`, `` ` ``) it runs to the closing quote, so a
- * folder name with a space goes too; bare, it runs to the next space, quote, bracket or colon.
- * The whole of it becomes `~`, so what is left never looks like a path again.
+ * Scanned left to right, the first that matches at a place wins:
+ * 1. an `http://` or `https://` URL, which is not a local path and is kept whole, `~/` and all;
+ * 2. a `file://` URL, hidden whole;
+ * 3. a local path in quotes (`"`, `'`, `` ` ``), hidden up to the closing quote, so a folder name
+ *    with a space goes too;
+ * 4. a bare local path, hidden up to the next space, quote, bracket or colon.
+ * A hidden part becomes `~` (design 11, 12.4), so what is left never looks like a path again.
  */
-const LOCAL_PATH = new RegExp(String.raw`(["'${'`'}])${PATH_START}[^\r\n]*?\1|${PATH_START}[^\s'"${'`'}<>|()[\]{},;:]*`, 'gi')
+const PATH_OR_URL = new RegExp(
+  [
+    String.raw`(\bhttps?://${URL_CHARS})`,
+    String.raw`\bfile://${URL_CHARS}`,
+    String.raw`(["'${'`'}])${PATH_START}[^\r\n]*?\2`,
+    String.raw`${PATH_START}[^\s'"${'`'}<>|()[\]{},;:]*`,
+  ].join('|'),
+  'gi',
+)
 
 const hidePaths = (text: string): string =>
-  text.replace(LOCAL_PATH, (_path, quote: string | undefined) => (quote === undefined ? '~' : `${quote}~${quote}`))
+  text.replace(PATH_OR_URL, (_match, url: string | undefined, quote: string | undefined) =>
+    url !== undefined ? url : quote !== undefined ? `${quote}~${quote}` : '~',
+  )
 
 /** Every text bound for the panel goes through here: paths hidden first, then cut to `max`. */
 function clean(text: string, max: number): string {

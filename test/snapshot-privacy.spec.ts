@@ -199,3 +199,23 @@ for (const quote of ['"', "'", '`']) {
     for (const part of ['Team', 'Docs', 'brief', 'example']) assert.ok(!all.includes(part), `${part} is not in the snapshot`)
   })
 }
+
+test('http and https links are kept even with ~/ in their path, and a file:// link is dropped', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const hubItem = raw.items![raw.bots!.data!.bots[0].id]!.data!.items.find((i) => i.number === 7)!
+  const link = (ref: string) => ({ kind: 'url', ref, state: null, title: null, active: null })
+  hubItem.links = [
+    link('https://example.org/~/guide'),
+    link('http://example.org/home/example/docs'),
+    link('file:///C:/Users/example/x'),
+    link('FILE://fileserver/share/example/x'),
+  ]
+  const links = build(raw, null, baseTime, null).items.find((i) => i.number === 7)!.links
+  assert.deepEqual(links.map((l) => l.ref), ['https://example.org/~/guide', 'http://example.org/home/example/docs'])
+})
+
+test('a URL inside text is kept whole, while a file:// URL in text is hidden', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  raw.bots!.data!.bots[0].specialty = 'guide at https://example.org/~/guide, local copy file:///home/example/guide.html end'
+  assert.equal(build(raw, null, baseTime, null).bots[0].specialty, 'guide at https://example.org/~/guide, local copy ~ end')
+})
