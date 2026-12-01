@@ -285,6 +285,15 @@ test('error messages carry the CLI\'s reason with the home folder masked, cut to
   assert.equal(masked.message, 'open "~\\repo" failed')
 })
 
+test('an error message masks this computer\'s whole home even when it sits below a user folder', async () => {
+  const home = '/' + 'home/' + 'team/Pat Example'
+  const { exec } = fakeExec(() => exited('', 1, 'open "' + home + '/repo" failed'))
+  const linux = reader(exec, { platform: 'linux', home, env: {}, execPath: '/opt/orca/orca', isFile: () => true })
+  const error = errorOf(await linux.read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'cli_error')
+  assert.equal(error.message, 'open "~/repo" failed')
+})
+
 // The real executor against a real child process (Node itself), so the failure shapes the
 // classification relies on are the ones Node actually produces.
 function nodeRunning(script: string, override: Partial<ExecOptions> = {}): Exec {

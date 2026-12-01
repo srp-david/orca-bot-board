@@ -56,6 +56,49 @@ test('masks another user\'s folder whose name has spaces, up to the next separat
   assert.equal(message, 'w'.repeat(150) + ' ~/file')
 })
 
+test('masks this computer\'s whole home when it sits below a user folder, spaces and all', () => {
+  // [home, text, masked]: the home is one level deeper than `<folder>\Users\<name>`, so the
+  // general rule alone would stop at `team` and leave the user name behind.
+  const cases: [string, string, string][] = [
+    [
+      'D:' + '\\Users\\' + 'team\\Pat Example',
+      'open "' + 'D:' + '\\Users\\' + 'team\\Pat Example\\repo" failed',
+      'open "~\\repo" failed',
+    ],
+    [
+      'D:' + '\\Users\\' + 'team\\Pat Example',
+      'open "' + 'd:' + '/users/' + 'TEAM/pat example/repo" failed',
+      'open "~/repo" failed',
+    ],
+    ['/' + 'Users/' + 'team/Pat Example', 'open "' + '/' + 'Users/' + 'team/Pat Example/repo" failed', 'open "~/repo" failed'],
+    ['/' + 'home/' + 'team/Pat Example', 'open "' + '/' + 'home/' + 'team/Pat Example/repo" failed', 'open "~/repo" failed'],
+    ['/' + 'home/' + 'team/Pat Example/', 'cannot read ' + '/' + 'home/' + 'team/Pat Example', 'cannot read ~'],
+  ]
+  for (const [home, text, masked] of cases) {
+    const out = maskHome(text, home)
+    assert.equal(out, masked, `${text} (home ${home})`)
+    assert.ok(!/pat|example|team/i.test(out), out)
+  }
+  // Masked before cutting, here too.
+  const home = '/' + 'home/' + 'team/Pat Example'
+  assert.equal(errorMessage('w'.repeat(150) + ' ' + home + '/file', home), 'w'.repeat(150) + ' ~/file')
+})
+
+test('another user whose name starts with this computer\'s home name is masked whole', () => {
+  // [home, the home's file, another user's file]
+  const cases: [string, string, string][] = [
+    ['C:' + '\\Users\\' + 'pat', 'C:' + '\\Users\\' + 'pat\\a', 'C:' + '\\Users\\' + 'patrick\\b'],
+    ['/' + 'Users/' + 'pat', '/' + 'Users/' + 'pat/a', '/' + 'Users/' + 'patrick/b'],
+    ['/' + 'home/' + 'pat', '/' + 'home/' + 'pat/a', '/' + 'home/' + 'patrick/b'],
+  ]
+  for (const [home, mine, theirs] of cases) {
+    const sep = home.includes('\\') ? '\\' : '/'
+    const out = maskHome(`${theirs} and ${mine}`, home)
+    assert.equal(out, `~${sep}b and ~${sep}a`, `${theirs} and ${mine} (home ${home})`)
+    assert.ok(!/pat/i.test(out), out)
+  }
+})
+
 test('truncates to 160 characters, counting a character outside the BMP as one', () => {
   assert.equal(truncate('a'.repeat(200), 160), 'a'.repeat(160))
   assert.equal(truncate('short', 160), 'short')
