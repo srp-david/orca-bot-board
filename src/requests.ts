@@ -3,7 +3,7 @@
 import type { Snapshot } from './protocol.ts'
 import type { RefreshOutcome } from './schedule/scheduler.ts'
 
-export type WorkerErrorCode = 'invalid_params' | 'unavailable'
+export type WorkerErrorCode = 'invalid_params' | 'unavailable' | 'conflict'
 
 export function workerError(code: WorkerErrorCode, message: string): Error & { code: WorkerErrorCode } {
   return Object.assign(new Error(message), { code })
