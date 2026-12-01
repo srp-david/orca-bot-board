@@ -157,6 +157,24 @@ test('Windows: the app folder and LOCALAPPDATA are checked before a name is join
   ])
 })
 
+test('Windows: without LOCALAPPDATA the home is checked before AppData is joined, and skipped when relative', () => {
+  // execPath is relative and PATH is empty, so only the default install can reach the file check.
+  const asked = (home: string) => {
+    const fs = fakeFiles([])
+    findOrcaExe({ platform: 'win32', env: {}, home, execPath: 'Orca.exe', isFile: fs.isFile })
+    return fs.asked
+  }
+  assert.deepEqual(asked('Q:\\Users\\Sample'), ['Q:\\Users\\Sample\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe'])
+  assert.deepEqual(asked('\\\\sample\\profiles\\Sample'), [
+    '\\\\sample\\profiles\\Sample\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe',
+  ])
+  // A server with no share would take AppData as its share (`\\sample\AppData\…`), a drive-relative
+  // `Q:` would become the root of Q:, and a relative home is no place at all.
+  for (const home of ['\\\\sample', '\\\\sample\\', 'Q:', 'Q:Users\\Sample', 'Users\\Sample', '']) {
+    assert.deepEqual(asked(home), [], home)
+  }
+})
+
 test('Windows: the file name is matched without letter case and the path comes back normalized', () => {
   const orcaCli = 'E:/Tools/./CLI/../ORCA.EXE'
   assert.deepEqual(win(['E:\\Tools\\ORCA.EXE'], { orcaCli }).result, { ok: true, path: 'E:\\Tools\\ORCA.EXE' })

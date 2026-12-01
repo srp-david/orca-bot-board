@@ -69,13 +69,24 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
   const under = (folder: string, ...parts: string[]): string[] =>
     absolute(folder) ? [path.join(folder, ...parts)] : []
 
+  /**
+   * Windows `%LOCALAPPDATA%`, or `<home>\AppData\Local` when it is not set. The home goes through
+   * `under` like any folder: an incomplete `\\server` home would take `AppData` as its share.
+   */
+  const localAppData = (): string[] => {
+    const set = envValue(env, 'LOCALAPPDATA', true)
+    return set ? [set] : under(home, 'AppData', 'Local')
+  }
+
   const appFolder = path.dirname(execPath)
   const candidates = [
     ...(windows || platform !== 'darwin'
       ? under(appFolder, 'resources', 'bin', exeName)
       : under(appFolder, '..', 'Resources', 'bin', exeName)),
     ...(platform === 'darwin' ? [MAC_DEFAULT] : []),
-    ...(windows ? under(localAppData(env, home), 'Programs', 'orca', 'resources', 'bin', exeName) : []),
+    ...(windows
+      ? localAppData().flatMap((folder) => under(folder, 'Programs', 'orca', 'resources', 'bin', exeName))
+      : []),
     ...pathFolders(platform, env).flatMap((folder) => under(folder, exeName)),
   ]
   for (const candidate of candidates) {
@@ -83,11 +94,6 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
     if (accepted !== undefined && isFile(accepted)) return { ok: true, path: accepted }
   }
   return { ok: false, message: `${exeName} was not found beside Orca, in its install folder or on PATH` }
-}
-
-/** Windows `%LOCALAPPDATA%`, or `<home>\AppData\Local` when it is not set. */
-function localAppData(env: Env, home: string): string {
-  return envValue(env, 'LOCALAPPDATA', true) || win32.join(home, 'AppData', 'Local')
 }
 
 /** PATH split into folders; Windows entries may be wrapped in quotes. */
