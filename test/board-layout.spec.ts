@@ -56,7 +56,7 @@ function assertLayoutInvariants(layout: Layout): void {
     assert.match(g.id, /^g-[0-9]{1,6}$/, `valid group id: ${g.id}`)
     assert.ok(!groupIds.has(g.id), `unique group id: ${g.id}`)
     groupIds.add(g.id)
-    assert.ok(g.name.trim().length >= 1 && g.name.length <= 40, `valid group name: ${g.name}`)
+    assert.ok(g.name.trim().length >= 1 && [...g.name].length <= 40, `valid group name: ${g.name}`)
   }
   assert.ok(layout.groups.length <= 50, 'group count <= 50')
 
@@ -257,6 +257,32 @@ test('AC-7: rejects invalid UUIDs, unknown bots/groups, invalid group names, and
   assert.deepEqual(
     applyEdit(c1.layout, { kind: 'setParent', botId: BOT_1, parentId: BOT_2 }, ctx),
     { ok: false, reason: LAYOUT_ERROR_CODES.cycle },
+  )
+})
+
+test('AC-7: group name length counts Unicode code points for both create and rename', () => {
+  const ctx = makeCtx([BOT_1], { [BOT_1]: null })
+  const supplementary = '\u{20000}' // one character outside the BMP (two UTF-16 units)
+  const name40 = supplementary.repeat(40)
+  const name41 = supplementary.repeat(41)
+
+  const created = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: name40 }, ctx)
+  assert.equal(created.ok, true, '40 supplementary characters accepted on create')
+  assert.equal(created.layout.groups[0].name, name40)
+  assert.deepEqual(
+    applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: name41 }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_name },
+  )
+
+  const groupId = created.layout.groups[0].id
+  const base = applyEdit(created.layout, { kind: 'groupRename', groupId, name: 'x' }, ctx)
+  assert.equal(base.ok, true)
+  const renamed = applyEdit(base.layout, { kind: 'groupRename', groupId, name: name40 }, ctx)
+  assert.equal(renamed.ok, true, '40 supplementary characters accepted on rename')
+  assert.equal(renamed.layout.groups[0].name, name40)
+  assert.deepEqual(
+    applyEdit(base.layout, { kind: 'groupRename', groupId, name: name41 }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_name },
   )
 })
 

@@ -159,8 +159,9 @@ export function isValidGroupId(id: string): boolean {
   return GROUP_ID_RE.test(id)
 }
 
+/** 1-40 characters counted as Unicode code points, not UTF-16 units; used by create and rename. */
 function isValidGroupName(name: string): boolean {
-  return name.length <= MAX_GROUP_NAME_LENGTH && name.trim().length >= 1
+  return [...name].length <= MAX_GROUP_NAME_LENGTH && name.trim().length >= 1
 }
 
 function isValidIndex(index: number | undefined): boolean {
