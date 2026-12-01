@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 import { createPresence } from '../src/schedule/presence.ts'
-import { createScheduler, type PlanInput, type SchedulerSettings } from '../src/schedule/scheduler.ts'
+import { createScheduler, type PlanInput, type RawRead, type SchedulerSettings } from '../src/schedule/scheduler.ts'
 import {
   botId,
   botOf,
@@ -475,3 +475,69 @@ for (const [name, nudge] of nudges) {
     assert.deepEqual(turnTimes(s.reader.calls).filter((t) => t > 575), [590, 610])
   })
 }
+
+// --- AC-6: never more than one read at a time; stop; onRaw --------------------------------------
+
+for (const delayMs of [2_500, 30_000]) {
+  test(`a reader taking ${delayMs / SECOND} s, with refreshNow and events on top, never has two reads running`, async () => {
+    const { clock, reader, scheduler, presence } = setup({ botCount: 50, urgent: [3, 5], delayMs })
+    for (let s = 0; s < 3_600; s += 7) {
+      if (s % 21 === 0) scheduler.notifyEvent('agent.status.changed')
+      if (s % 35 === 0) scheduler.refreshNow()
+      if (s % 301 === 0) {
+        presence.value = presence.value === 'visible' ? 'hidden' : 'visible'
+        scheduler.setPresence(presence)
+      }
+      await clock.advance(7 * SECOND)
+    }
+    // stop waits for the read in progress, which answers only as the clock moves on
+    const stopping = scheduler.stop()
+    await clock.advance(delayMs)
+    await stopping
+    assert.equal(reader.maxInFlight(), 1)
+    assert.ok(reader.calls.length >= 3_600 / (delayMs / SECOND) / 2, `calls: ${reader.calls.length}`)
+    assert.ok(maxInAnyMinute(reader.calls) <= 32)
+  })
+}
+
+test('stop waits for the read in progress, then reads nothing more and leaves no timer', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, delayMs: 5_000 })
+  await clock.advance(SECOND)
+  assert.equal(reader.inFlight(), 1)
+  let stopped = false
+  void scheduler.stop().then(() => {
+    stopped = true
+  })
+  await clock.advance(SECOND)
+  assert.equal(stopped, false, 'the read started at 0 s answers at 5 s')
+  await clock.advance(3 * SECOND)
+  assert.equal(stopped, true)
+  scheduler.notifyEvent('workspace.created')
+  assert.equal(scheduler.refreshNow().started, false)
+  await clock.advance(HOUR)
+  assert.equal(reader.calls.length, 1)
+  assert.equal(clock.pending(), 0)
+})
+
+test('onRaw gets every read: its query, the Reader\'s result as is, and when it came back', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, delayMs: 400 })
+  const raw: RawRead[] = []
+  const results: Result[] = []
+  const original = reader.read
+  reader.read = async (query) => {
+    const result = await original(query)
+    results.push(result)
+    return result
+  }
+  scheduler.onRaw((read) => raw.push(read))
+  await clock.advance(MINUTE)
+  const stopping = scheduler.stop()
+  await clock.advance(400)
+  await stopping
+  assert.equal(raw.length, reader.calls.length)
+  raw.forEach((read, i) => {
+    assert.equal(read.query, reader.calls[i]!.query)
+    assert.equal(read.result, results[i])
+    assert.equal(read.at, reader.calls[i]!.at + 400)
+  })
+})
