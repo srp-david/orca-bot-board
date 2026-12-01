@@ -253,7 +253,9 @@ function buildScenario(spec: ScenarioSpec, baseTime: number): FixtureFile {
         }
       : null
 
-    const wait = itemSpec.status === 'waiting' && itemSpec.waitNote ? { note: itemSpec.waitNote } : null
+    // Measured shape (#2): `{ text, at }`, `at` being when the wait began.
+    const wait =
+      itemSpec.status === 'waiting' && itemSpec.waitNote ? { text: itemSpec.waitNote, at: lastActivityAt } : null
     const closedAt = itemSpec.status === 'done' || itemSpec.status === 'canceled' ? lastActivityAt : null
 
     const itemObj: Record<string, unknown> = {

@@ -35,8 +35,10 @@ export type RawItemLink = {
   active: boolean | null
 }
 
+/** The CLI leaves `detail` out when an option has no description; it is kept only when it is a string. */
 export type RawDecisionReply = {
   label: string
+  detail?: string
   recommended: boolean
 }
 
@@ -53,8 +55,10 @@ export type RawItemQuestion = {
   decisions: RawItemDecision[]
 }
 
+/** Measured shape (#2): what the item waits for and since when (epoch ms). */
 export type RawItemWait = {
-  note: string
+  text: string
+  at: number
 }
 
 export type RawItemOwner = {
@@ -340,6 +344,9 @@ function parseItemLink(raw: unknown): RawItemLink | null {
 
 function parseDecisionReply(raw: unknown): RawDecisionReply | null {
   if (!isRecord(raw) || !nonEmpty(raw.label)) return null
+  if (typeof raw.detail === 'string') {
+    return { label: raw.label, detail: raw.detail, recommended: boolOrFalse(raw.recommended) }
+  }
   return { label: raw.label, recommended: boolOrFalse(raw.recommended) }
 }
 
@@ -361,8 +368,8 @@ function parseItemQuestion(raw: Rec, drops: Drops): RawItemQuestion | null {
 }
 
 function parseItemWait(raw: Rec): RawItemWait | null {
-  if (!nonEmpty(raw.note)) return null
-  return { note: raw.note }
+  if (!nonEmpty(raw.text) || !isInt(raw.at)) return null
+  return { text: raw.text, at: raw.at }
 }
 
 function parseRawItem(raw: unknown, drops: Drops): RawItem | null {

@@ -34,6 +34,7 @@
 
 1. **여러 개 고르기(`multi`)**: 결정 질문 객체(`item.question.decisions[]`, `events[].data.ask.questions[]`)에 `multi: true`를 선택 필드로 둠(없으면 한 개 고르기).
 2. **기다리는 중 상태(`status`)**: 항목 `status`에 `waiting`과 `in_progress`를 사용. 이 두 상태에 딸려 `bot item list`의 `counts`에도 `in_progress`·`waiting` 키가 생김(표본의 `counts` 키는 늘 있는 `done`과 선택 키 `canceled`·`needs_you`·`planned`뿐이고, 생성기는 `done`을 늘 넣음, 없으면 `0`).
-3. **기다리는 이유(`wait`)**: `waiting` 항목의 `wait`에 `{ "note": "<한 줄 설명>" }`을 둠(그 밖의 항목은 `wait: null`).
 
-보조로, 필드 자체는 실측에 존재하나 표본 시점에 관찰되지 않았던 상태 값(`worktree ps` 에이전트 `state: "blocked"`, `orchestration worker-list`의 `state: "failed"` / `outcome: "failed"`(끝난 작업자의 `outcome`은 표본처럼 생략하고, 표본 밖 값은 이 `failed`뿐), `orchestration inbox`의 `type: "question"`)도 6.5절 신호·6.2절 질의 흐름을 표현하기 위해 포함했습니다. `src/model/guards.ts`는 추론한 세 필드를 모두 선택 필드로 느슨하게 읽습니다.
+**기다리는 이유(`wait`)는 실측 모양입니다**(#2 측정): `waiting` 항목의 `wait`는 `{ "text": "<한 줄 설명>", "at": <기다리기 시작한 epoch ms> }`이고, 그 밖의 항목은 `wait: null`입니다. 생성기는 `at`에 그 항목의 마지막 활동 시각을 넣습니다.
+
+보조로, 필드 자체는 실측에 존재하나 표본 시점에 관찰되지 않았던 상태 값(`worktree ps` 에이전트 `state: "blocked"`, `orchestration worker-list`의 `state: "failed"` / `outcome: "failed"`(끝난 작업자의 `outcome`은 표본처럼 생략하고, 표본 밖 값은 이 `failed`뿐), `orchestration inbox`의 `type: "question"`)도 6.5절 신호·6.2절 질의 흐름을 표현하기 위해 포함했습니다. `src/model/guards.ts`는 추론한 두 필드를 모두 선택 필드로 느슨하게 읽습니다.
