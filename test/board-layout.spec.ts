@@ -666,3 +666,45 @@ test('parseLayoutApplyInput rejects malformed boundary payloads and accepts vali
 })
 
 
+
+test('parseLayoutApplyInput rejects an unknown own key on every op kind, place target, and envelope', () => {
+  const valid: Record<string, unknown>[] = [
+    { kind: 'setParent', botId: BOT_1, parentId: null, index: 0 },
+    { kind: 'setGroup', botId: BOT_1, groupId: null, index: 0 },
+    { kind: 'place', botId: BOT_1, target: { kind: 'parent', parentId: BOT_2 }, index: 0 },
+    { kind: 'groupCreate', name: 'Ops' },
+    { kind: 'groupRename', groupId: 'g-1', name: 'Ops' },
+    { kind: 'groupDelete', groupId: 'g-1' },
+    { kind: 'groupMove', groupId: 'g-1', index: 0 },
+    { kind: 'groupCollapse', groupId: 'g-1', collapsed: true },
+    { kind: 'setLocked', locked: true },
+    { kind: 'reset' },
+    { kind: 'restoreBackup' },
+  ]
+  for (const op of valid) {
+    assert.equal(parseLayoutApplyInput({ baseRev: 0, op }).ok, true, `${op.kind} accepted as is`)
+    for (const key of ['extra', '__proto__', 'constructor', 'prototype']) {
+      const withKey = JSON.parse(JSON.stringify(op).replace(/^\{/, `{"${key}":1,`))
+      assert.equal(
+        parseLayoutApplyInput({ baseRev: 0, op: withKey }).ok,
+        false,
+        `${op.kind} with own key ${key} rejected`,
+      )
+    }
+  }
+  for (const target of [
+    { kind: 'parent', parentId: BOT_2, extra: 1 },
+    { kind: 'group', groupId: null, groupID: 'g-1' },
+    JSON.parse('{"kind":"group","groupId":null,"__proto__":{}}'),
+  ]) {
+    assert.equal(
+      parseLayoutApplyInput({ baseRev: 0, op: { kind: 'place', botId: BOT_1, target } }).ok,
+      false,
+    )
+  }
+  assert.equal(
+    parseLayoutApplyInput(JSON.parse('{"baseRev":0,"op":{"kind":"reset"},"__proto__":{}}')).ok,
+    false,
+  )
+  assert.equal(parseLayoutApplyInput({ baseRev: 0, op: { kind: 'reset' }, opts: {} }).ok, false)
+})

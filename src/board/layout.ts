@@ -800,6 +800,32 @@ function isBoundedString(value: unknown): value is string {
   return typeof value === 'string' && value.length <= MAX_RAW_STRING_LEN
 }
 
+/** True when every own key (string or symbol, `__proto__` included) is in `allowed`. */
+function hasOnlyKeys(value: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Reflect.ownKeys(value).every((key) => typeof key === 'string' && allowed.includes(key))
+}
+
+const OP_KEYS: Record<LayoutOp['kind'], readonly string[]> = {
+  setParent: ['kind', 'botId', 'parentId', 'index'],
+  setGroup: ['kind', 'botId', 'groupId', 'index'],
+  place: ['kind', 'botId', 'target', 'index'],
+  groupCreate: ['kind', 'name'],
+  groupRename: ['kind', 'groupId', 'name'],
+  groupDelete: ['kind', 'groupId'],
+  groupMove: ['kind', 'groupId', 'index'],
+  groupCollapse: ['kind', 'groupId', 'collapsed'],
+  setLocked: ['kind', 'locked'],
+  reset: ['kind'],
+  restoreBackup: ['kind'],
+}
+
+const PLACE_TARGET_KEYS: Record<PlaceTarget['kind'], readonly string[]> = {
+  parent: ['kind', 'parentId'],
+  group: ['kind', 'groupId'],
+}
+
+const APPLY_INPUT_KEYS = ['baseRev', 'op'] as const
+
 function parseOptionalIndex(value: unknown): { ok: true; index?: number } | { ok: false } {
   if (value === undefined) return { ok: true }
   if (!isNonNegSafeInt(value)) return { ok: false }
@@ -808,6 +834,8 @@ function parseOptionalIndex(value: unknown): { ok: true; index?: number } | { ok
 
 function parseLayoutOp(raw: unknown): LayoutOp | null {
   if (!isPlainRecord(raw) || typeof raw.kind !== 'string') return null
+  if (!Object.hasOwn(OP_KEYS, raw.kind)) return null
+  if (!hasOnlyKeys(raw, OP_KEYS[raw.kind as LayoutOp['kind']])) return null
 
   switch (raw.kind) {
     case 'setParent': {
@@ -835,14 +863,18 @@ function parseLayoutOp(raw: unknown): LayoutOp | null {
       const idx = parseOptionalIndex(raw.index)
       if (!idx.ok) return null
       let target: PlaceTarget
+      if (
+        (raw.target.kind !== 'parent' && raw.target.kind !== 'group') ||
+        !hasOnlyKeys(raw.target, PLACE_TARGET_KEYS[raw.target.kind])
+      ) {
+        return null
+      }
       if (raw.target.kind === 'parent') {
         if (!isBoundedString(raw.target.parentId)) return null
         target = { kind: 'parent', parentId: raw.target.parentId }
-      } else if (raw.target.kind === 'group') {
+      } else {
         if (raw.target.groupId !== null && !isBoundedString(raw.target.groupId)) return null
         target = { kind: 'group', groupId: raw.target.groupId }
-      } else {
-        return null
       }
       return idx.index === undefined
         ? { kind: 'place', botId: raw.botId, target }
@@ -893,6 +925,7 @@ function parseLayoutOp(raw: unknown): LayoutOp | null {
 /** Boundary parser for `layout.apply` RPC payloads (docs/design.md 7.5, 9). */
 export function parseLayoutApplyInput(raw: unknown): ParseLayoutApplyResult {
   if (!isPlainRecord(raw)) return { ok: false, detail: 'payload must be an object' }
+  if (!hasOnlyKeys(raw, APPLY_INPUT_KEYS)) return { ok: false, detail: 'payload has unknown keys' }
   if (!isNonNegSafeInt(raw.baseRev)) return { ok: false, detail: 'baseRev must be a non-negative integer' }
   const op = parseLayoutOp(raw.op)
   if (!op) return { ok: false, detail: 'invalid op shape' }

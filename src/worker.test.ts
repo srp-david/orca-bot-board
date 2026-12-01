@@ -156,3 +156,33 @@ test('AC-8 + AC-6: worker refuses edits on unknown newer schema without overwrit
 
   assert.deepEqual(host.data().storage[LAYOUT_STORAGE_KEY], futureLayout)
 })
+
+test('layout.apply rejects unknown keys as invalid_params before checking baseRev', async () => {
+  const host = mockHost()
+  const worker = await mountWorker(main, { host })
+  const isInvalidParams = (err: unknown) => (err as { code?: string }).code === 'invalid_params'
+  try {
+    const lock = { kind: 'setLocked', locked: false }
+    const rejected: unknown[] = [
+      { baseRev: 0, op: lock, unexpected: 1 },
+      { baseRev: 0, op: { ...lock, unexpected: 1 } },
+      { baseRev: 0, op: { kind: 'place', botId: BOT_1, target: { kind: 'group', groupId: null, extra: 1 } } },
+      { baseRev: 0, op: { kind: 'reset', locked: true } },
+      // Own reserved keys as JSON would produce them
+      JSON.parse('{"baseRev":0,"op":{"kind":"setLocked","locked":false,"__proto__":{"x":1}}}'),
+      JSON.parse('{"baseRev":0,"op":{"kind":"setLocked","locked":false},"constructor":1}'),
+      JSON.parse('{"baseRev":0,"op":{"kind":"setLocked","locked":false,"prototype":1}}'),
+      // Shape is checked before baseRev: a stale request with an extra key is invalid_params, not conflict
+      { baseRev: 99, op: { ...lock, unexpected: 1 } },
+    ]
+    for (const input of rejected) {
+      await assert.rejects(worker.request('layout.apply', input as never), isInvalidParams)
+    }
+
+    const after = (await worker.request('layout.get')) as Layout
+    assert.equal(after.rev, 0, 'no rejected request changed the layout')
+    assert.deepEqual(worker.posts, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
