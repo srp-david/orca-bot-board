@@ -1,6 +1,7 @@
 // Scheduler (docs/design.md 4.1, 8): decides what to read and when. Every read goes through one
-// token bucket and one lane, so the per-minute limit holds whatever the number of bots and no
-// two reads ever run at once. It does not look inside what it reads: that is SnapshotBuilder's.
+// token bucket, one 60-second window and one lane, so the per-minute limits hold whatever the
+// number of bots and no two reads ever run at once. It does not look inside what it reads: that is
+// SnapshotBuilder's.
 import type { Query } from '../reader/allowlist.ts'
 import type { Result } from '../reader/orca-reader.ts'
 import { createBucket, type BucketRate, type TokenBucket } from './bucket.ts'
@@ -50,6 +51,13 @@ const BUCKETS: Record<ReadingTier, BucketRate> = {
   visible: { perMinute: 20, capacity: 12 },
   hidden: { perMinute: 6, capacity: 6 },
 }
+
+/**
+ * The most reads in any 60 s (design 8.2), by the tier of the token each read takes: a read starts
+ * only while fewer than this many started in the 60 s before it, whatever their tiers.
+ */
+const WINDOW_MS = 60_000
+const WINDOW_LIMIT: Record<ReadingTier, number> = { visible: 32, hidden: 12 }
 
 const DEFAULT_SETTINGS: SchedulerSettings = { visibleSeconds: 20, backgroundSeconds: 60, demoData: false }
 
@@ -154,30 +162,54 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
    * when the turn starts, but a refresh started later may change it for the turn's remaining reads.
    */
   let turnTier: ReadingTier = tier === 'visible' ? 'visible' : 'hidden'
+  /** The tier the bucket refills at: every read takes its token in this tier. */
+  let bucketTier: ReadingTier = turnTier
   // Made full on first use, in the tier of that moment: presence and settings are set by then.
   let bucketOrUndefined: TokenBucket | undefined
-  const bucket = () => (bucketOrUndefined ??= createBucket(clock, BUCKETS[tier === 'visible' ? 'visible' : 'hidden']))
+  const bucket = () => {
+    if (bucketOrUndefined === undefined) {
+      bucketTier = tier === 'visible' ? 'visible' : 'hidden'
+      bucketOrUndefined = createBucket(clock, BUCKETS[bucketTier])
+    }
+    return bucketOrUndefined
+  }
+  /** A batch of reads starts: the bucket takes its tier. */
+  function bucketTo(next: ReadingTier) {
+    bucket().setRate(BUCKETS[next])
+    bucketTier = next
+  }
+  /** When each read of the last 60 s started, oldest first. */
+  const started: number[] = []
   let turnStartedAt: number | undefined
   let refreshedAt: number | undefined
   let stopped = false
 
-  // --- one sleeper, woken early by any change --------------------------------------------------
-  let wakeSleeper: (() => void) | undefined
-  let sleepTimer: unknown
+  /** Milliseconds until a read on a token of the bucket's tier fits in the 60 s before it. */
+  function msUntilRoom(): number {
+    const now = clock.now()
+    while (started.length > 0 && started[0]! < now - WINDOW_MS) started.shift()
+    const over = started.length - (WINDOW_LIMIT[bucketTier] - 1)
+    return over <= 0 ? 0 : started[over - 1]! + WINDOW_MS + 1 - now
+  }
+
+  // --- sleepers, all woken early by any change -------------------------------------------------
+  const sleepers = new Set<() => void>()
 
   function sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
-      wakeSleeper = resolve
-      if (ms !== Infinity) sleepTimer = clock.setTimeout(resolve, ms)
+      let timer: unknown
+      const done = () => {
+        if (timer !== undefined) clock.clearTimeout(timer)
+        sleepers.delete(done)
+        resolve()
+      }
+      sleepers.add(done)
+      if (ms !== Infinity) timer = clock.setTimeout(done, ms)
     })
   }
 
   function wake() {
-    if (sleepTimer !== undefined) clock.clearTimeout(sleepTimer)
-    sleepTimer = undefined
-    const resolve = wakeSleeper
-    wakeSleeper = undefined
-    resolve?.()
+    for (const done of [...sleepers]) done()
   }
 
   // --- the lane: reads run one after another -------------------------------------------------
@@ -191,6 +223,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   async function read(query: Query, planned: number): Promise<void> {
     let result: Result
+    started.push(clock.now())
     try {
       result = await reader.read(query)
     } catch {
@@ -223,14 +256,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   const backingOff = (query: Query) => (failing.get(keyOf(query))?.until ?? -Infinity) > clock.now()
 
   /**
-   * Waits for a token, then reads in the lane, unless the data is backing off by then (no token is
-   * taken for it). `stopped` when the scheduler stopped or is off.
+   * Waits for a token and for room in the 60-second window, then reads in the lane, unless the data
+   * is backing off by then (no token is taken for it). `stopped` when the scheduler stopped or is off.
    */
   async function readWithToken(query: Query, planned: number): Promise<'read' | 'skipped' | 'stopped'> {
     for (;;) {
       if (!mayRead()) return 'stopped'
       if (backingOff(query)) return 'skipped'
-      const wait = bucket().msUntilToken()
+      const wait = Math.max(bucket().msUntilToken(), msUntilRoom())
       if (wait > 0) {
         await sleep(wait)
         continue
@@ -238,11 +271,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const outcome = await exclusive(async () => {
         if (!mayRead()) return 'stopped'
         if (backingOff(query)) return 'skipped'
-        if (!bucket().tryTake()) return 'no token'
+        if (msUntilRoom() > 0 || !bucket().tryTake()) return 'wait'
         await read(query, planned)
         return 'read'
       })
-      if (outcome !== 'no token') return outcome
+      if (outcome !== 'wait') return outcome
     }
   }
 
@@ -256,7 +289,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /**
    * Notes the latest tier. The bucket's rate changes only when the next batch of reads starts, a
    * turn or a refresh; there is one bucket, so a turn already going then takes its remaining reads
-   * at the new rate too.
+   * at the new rate too. The 60-second window follows the bucket's tier, read by read.
    */
   function syncTier() {
     const next = currentTier()
@@ -379,7 +412,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       turnStartedAt = now
       turnTier = tier === 'visible' ? 'visible' : 'hidden' // not off: an off tier has no next turn
-      bucket().setRate(BUCKETS[turnTier])
+      bucketTo(turnTier)
       for (const query of planTurn(now)) {
         if ((await readWithToken(query, now)) === 'stopped') break
       }
@@ -411,13 +444,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       refreshedAt = now
       somethingNew()
       // A refresh starts a batch of reads, so the bucket takes the tier of this moment first.
-      bucket().setRate(BUCKETS[tier])
+      bucketTo(tier)
       // As many reads as there are tokens now; data backing off is skipped when its turn comes.
+      // A read waits for room in the 60-second window, and stops there if reading stops meanwhile.
       let budget = Math.min(REFRESH_MAX_READS, bucket().available())
       const queries = refreshPlan()
       exclusive(async () => {
         for (const query of queries) {
           if (budget === 0 || !mayRead()) return
+          if (backingOff(query)) continue
+          for (let wait = msUntilRoom(); wait > 0; wait = msUntilRoom()) {
+            await sleep(wait)
+            if (!mayRead()) return
+          }
           if (backingOff(query)) continue
           if (!bucket().tryTake()) return
           budget--

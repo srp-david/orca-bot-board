@@ -696,7 +696,9 @@ test('hidden after the last visible turn: refreshes at 46 and 76 s take from the
   await s.clock.advance(60 * SECOND) // to 136 s
   await s.finish()
   const hidden = s.reader.calls.filter((c) => c.at > LAST_REPORT_EXPIRED)
-  assert.ok(hidden.some((c) => c.at === START + 46 * SECOND), 'the first refresh read')
+  // The visible turns of 0, 20 and 40 s read 18 in the 60 s before 46 s: a read on a hidden token
+  // waits until 11 are left, once the turn's read of 20 s is more than 60 s old.
+  assert.equal(hidden[0]?.at, START + 80_001, 'the first refresh read once there was room')
   assert.ok(maxInAnyMinute(hidden) <= WINDOW_LIMIT.hidden, `max in 60 s while hidden: ${maxInAnyMinute(hidden)}`)
 })
 
@@ -722,8 +724,10 @@ test('hidden every 600 s, refreshNow every 30 s from 120 s: that hour stays with
  * takes 0.5 s. At 0.1 s a panel reports, once, and a refresh starts: the bucket turns visible, and
  * the refresh's last read takes 7 s, so the turn's remaining reads come at 7.5 to 15 s on visible
  * tokens. The panel's report expires at 45.1 s, and a refresh at 45.101 s turns the bucket hidden.
- * From the first of those visible reads, the next 60 s hold 13 reads: within 32, as some took a
- * visible token. Every window of hidden tokens only, for the hour, still holds 12 at most.
+ * On the bucket alone, the 60 s from the first of those visible reads held 13 reads: within 32, as
+ * five took a visible token. A read on a hidden token now also waits until fewer than 12 reads
+ * started in the 60 s before it, so the hidden reads after 45.101 s wait for room and that window
+ * holds 12. Every window of hidden tokens only, for the hour, holds 12 at most.
  */
 test('hidden turn, visible refresh, hidden refresh: any 60 s with a visible token holds 32, of hidden tokens only 12, for an hour', async () => {
   const clock = createFakeClock()
@@ -764,11 +768,15 @@ test('hidden turn, visible refresh, hidden refresh: any 60 s with a visible toke
   // The turn of 0 s: its inbox on a hidden token, its other five on visible ones after the refresh.
   const turnAfterRefresh = tiers.reads.filter((r) => r.at >= START + 7 * SECOND && r.at < START + 45 * SECOND)
   assert.deepEqual(turnAfterRefresh.map(at), ['7.504 visible', '7.505 visible', '9.07 visible', '12.07 visible', '15.07 visible'])
-  // From the first of them, 60 s hold 13 reads, more than 12 because five took visible tokens.
+  // From the first of them, 60 s hold five reads on visible tokens, so their limit is 32.
   const from = turnAfterRefresh[0]!.at
   const window = tiers.reads.filter((r) => r.at >= from && r.at <= from + MINUTE)
-  assert.equal(window.length, 13)
   assert.equal(window.filter((r) => r.tier === 'visible').length, 5)
+  assert.equal(window.length, 12)
+  // The hidden refresh reads one at 45.101 s, the eleventh read in 60 s; its next read waits until
+  // the inbox of 0 s is more than 60 s old.
+  const hiddenRefresh = tiers.reads.filter((r) => r.at >= START + 45 * SECOND && r.at < START + 60_500)
+  assert.deepEqual(hiddenRefresh.map(at), ['45.101 hidden', '60.001 hidden'])
   const most = mostInAnyMinute(tiers.reads)
   assert.ok(most.any <= WINDOW_LIMIT.visible, `most in 60 s: ${most.any}`)
   assert.ok(most.hiddenOnly <= WINDOW_LIMIT.hidden, `most in 60 s of hidden tokens only: ${most.hiddenOnly}`)
@@ -776,6 +784,175 @@ test('hidden turn, visible refresh, hidden refresh: any 60 s with a visible toke
   const hour = tiers.reads.filter((r) => r.at < START + HOUR)
   assert.ok(hour.length >= 6 * 59, `reads in the hour: ${hour.length}`)
 })
+
+/**
+ * A refresh that takes no token can still turn the bucket visible (design 8.2), and a later batch
+ * turns it hidden again with the visible refill kept. 7 bots, 2 urgent, visible every 120 s, hidden
+ * every 60 s. A panel reports at 0 s; a refresh at 30 s reads until 61 s, its reads 3.1 s each. At
+ * 60 s the report has expired and an event comes: the hidden turn of 60 s waits for the refresh,
+ * then reads on hidden tokens. At 62 s the panel reports and a refresh starts: the bucket turns
+ * visible. At 107.001 s the report has expired and a hidden refresh reads what the bucket holds; the
+ * turn of 120 s reads on. On the bucket alone the turn of 60 s read six at once, the refresh of 62 s
+ * found no whole token and read nothing, and the bucket, refilled at the visible rate, let 13 reads
+ * on hidden tokens into 59 s, from 61 s. Now each read on a hidden token waits until fewer than 12
+ * reads started in the 60 s before it.
+ */
+test('a refresh that reads nothing while visible, between hidden reads: any 60 s of hidden tokens only holds 12', async () => {
+  const clock = createFakeClock()
+  const presence = createPresence(clock)
+  const tiers = tokenTiers(clock, presence)
+  const ids = bots(7)
+  const input: PlanInput = { botIds: ids, urgentBotIds: ids.slice(0, 2), chatCountChanged: [] }
+  let calls = 0
+  const reader = {
+    async read(): Promise<Result> {
+      tiers.read()
+      const at = clock.now() - START
+      await new Promise<void>((resolve) => clock.setTimeout(resolve, at >= 30_000 && at < 60_000 ? 3_100 : 50))
+      return { ok: true, data: { n: ++calls } }
+    },
+  }
+  const planInput = () => {
+    tiers.batchStarted()
+    return input
+  }
+  const scheduler = createScheduler({ clock, reader, planInput })
+  const goTo = (ms: number) => clock.advance(START + ms - clock.now())
+  presence.report('panel-a')
+  scheduler.setPresence(presence)
+  scheduler.setSettings({ visibleSeconds: 120, backgroundSeconds: 60, demoData: false })
+  await goTo(30 * SECOND)
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await goTo(60 * SECOND)
+  assert.equal(presence.state(), 'hidden')
+  scheduler.setPresence(presence)
+  scheduler.notifyEvent('workspace.created')
+  await goTo(62 * SECOND)
+  presence.report('panel-a')
+  scheduler.setPresence(presence)
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await goTo(107_001)
+  assert.equal(presence.state(), 'hidden')
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await goTo(HOUR)
+  const stopping = scheduler.stop()
+  await clock.advance(3_100)
+  await stopping
+
+  const at = (r: TokenRead) => `${(r.at - START) / SECOND} ${r.tier}`
+  const from60 = tiers.batches.filter((b) => b.at >= START + 60 * SECOND && b.at <= START + 120 * SECOND)
+  assert.deepEqual(from60.map(at), ['60 hidden', '62 visible', '107.001 hidden', '120 hidden'])
+  const between = tiers.reads.filter((r) => r.at >= START + 61 * SECOND && r.at < START + 121 * SECOND)
+  assert.ok(between.some((r) => r.tier === 'hidden' && r.at >= START + 107_001), 'the hidden refresh read')
+  const most = mostInAnyMinute(tiers.reads)
+  assert.ok(most.hiddenOnly <= WINDOW_LIMIT.hidden, `most in 60 s of hidden tokens only: ${most.hiddenOnly}`)
+  assert.ok(most.any <= WINDOW_LIMIT.visible, `most in 60 s: ${most.any}`)
+})
+
+/** mulberry32: a small seeded generator, so a failing hour can be run again. */
+function seeded(seed: number) {
+  let a = seed >>> 0
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const between = (min: number, max: number) => min + Math.floor(next() * (max - min + 1))
+  const pick = <T>(items: readonly T[]): T => items[Math.floor(next() * items.length)]!
+  return { next, between, pick }
+}
+
+/**
+ * An hour with everything at random times: reports (in spells of a panel shown and not), reads of
+ * presence after a report expired, refreshes, events and settings, and a Reader taking 1 ms to 9 s.
+ * With `panel: false` no panel ever reports, so every token is hidden.
+ */
+async function randomHour(seed: number, panel: boolean) {
+  const random = seeded(seed)
+  const clock = createFakeClock()
+  const presence = createPresence(clock)
+  const tiers = tokenTiers(clock, presence)
+  const ids = bots(random.pick([1, 7, 50]))
+  const input: PlanInput = { botIds: ids, urgentBotIds: ids.slice(0, 2), chatCountChanged: [] }
+  let inFlight = 0
+  let maxInFlight = 0
+  const reader = {
+    async read(): Promise<Result> {
+      tiers.read()
+      maxInFlight = Math.max(maxInFlight, ++inFlight)
+      const roll = random.next()
+      const delay = roll < 0.5 ? random.between(1, 500) : roll < 0.85 ? random.between(500, 3_500) : random.between(3_500, 9_000)
+      await new Promise<void>((resolve) => clock.setTimeout(resolve, delay))
+      inFlight--
+      return { ok: true, data: { n: random.next() } }
+    },
+  }
+  const planInput = () => {
+    tiers.batchStarted()
+    return input
+  }
+  const scheduler = createScheduler({ clock, reader, planInput })
+  scheduler.setPresence(presence)
+  const randomSettings = (): SchedulerSettings => ({
+    visibleSeconds: random.pick([15, 20, 45, 90, 120, 120]),
+    backgroundSeconds: random.pick([0, 30, 60, 60, 90, 600]),
+    demoData: random.next() < 0.1,
+  })
+  scheduler.setSettings({ ...randomSettings(), demoData: false })
+  let shown = panel && random.next() < 0.5
+  let spellEnds = 0
+  while (clock.now() < START + HOUR) {
+    await clock.advance(random.between(200, 15_000))
+    if (clock.now() >= spellEnds) {
+      shown = panel && random.next() < 0.5
+      spellEnds = clock.now() + random.between(MINUTE, 6 * MINUTE)
+    }
+    const roll = random.next()
+    if (roll < 0.35) {
+      // While no panel is shown, now and then one is drawn once and the user refreshes.
+      const blip = !shown && panel && random.next() < 0.2
+      if (shown || blip) presence.report('panel-a')
+      scheduler.setPresence(presence)
+      if (blip) scheduler.refreshNow()
+    } else if (roll < 0.5) scheduler.setPresence(presence)
+    else if (roll < 0.7) scheduler.refreshNow()
+    else if (roll < 0.85) scheduler.notifyEvent(random.pick(['agent.status.changed', 'workspace.created', 'workspace.removed']))
+    else if (roll < 0.9) scheduler.setSettings(randomSettings())
+  }
+  const stopping = scheduler.stop()
+  await clock.advance(10 * SECOND)
+  await stopping
+  return { reads: tiers.reads, maxInFlight }
+}
+
+// 442, 525, 797, 1559 and 1925 are hours in which the bucket alone let 13 or 14 hidden tokens into 60 s.
+for (const seed of [1, 2, 3, 442, 525, 797, 1559, 1925]) {
+  test(`a random hour (seed ${seed}): any 60 s holds 32, of hidden tokens only 12, and the hour its total`, async () => {
+    const { reads, maxInFlight } = await randomHour(seed, true)
+    assert.equal(maxInFlight, 1)
+    const most = mostInAnyMinute(reads)
+    assert.ok(most.hiddenOnly <= WINDOW_LIMIT.hidden, `most in 60 s of hidden tokens only: ${most.hiddenOnly}`)
+    assert.ok(most.any <= WINDOW_LIMIT.visible, `most in 60 s: ${most.any}`)
+    const hour = reads.filter((r) => r.at < START + HOUR).length
+    assert.ok(hour <= HOUR_LIMIT.visible, `reads in the hour: ${hour}`)
+    assert.ok(reads.some((r) => r.tier === 'visible') && reads.some((r) => r.tier === 'hidden'), 'both tiers read')
+  })
+}
+
+for (const seed of [11, 12, 13, 14]) {
+  test(`a random hour with no panel (seed ${seed}): any 60 s holds 12, and the hour the hidden total`, async () => {
+    const { reads, maxInFlight } = await randomHour(seed, false)
+    assert.equal(maxInFlight, 1)
+    assert.ok(reads.every((r) => r.tier === 'hidden'))
+    const most = mostInAnyMinute(reads)
+    assert.ok(most.hiddenOnly <= WINDOW_LIMIT.hidden, `most in 60 s of hidden tokens only: ${most.hiddenOnly}`)
+    const hour = reads.filter((r) => r.at < START + HOUR).length
+    assert.ok(hour <= HOUR_LIMIT.hidden, `reads in the hour: ${hour}`)
+    assert.ok(hour >= 60, `reads in the hour: ${hour}`)
+  })
+}
 
 test('hidden: refreshNow takes from the hidden bucket, 6 at most', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 50, presence: 'hidden' })
