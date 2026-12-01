@@ -189,7 +189,7 @@ Orca 봇들의 상태를 오른쪽 사이드바 패널 하나에서 보는 **읽
 | **OrcaReader** | `read(query) → Result` (`query`는 정해진 종류 9개 중 하나) | 실행 파일 찾기, 환경 만들기, 허용목록, shell 없는 실행, 시간 제한, JSON 해석, 오류 분류 | 프로세스 실행기(진짜 / 가짜) |
 | **SnapshotBuilder** | `build(raw, relations, now) → Snapshot` (순수 함수) | 정규화, 주소 풀기, 관계 근거 수집, 이상 신호, 스코어보드, 글 자르기 | 없음(입력이 곧 테스트 자료) |
 | **Scheduler** | `setPresence(p)`, `refreshNow()`, `onRaw(cb)`, `stop()` | 토큰 버킷, 단계별 간격, 돌아가며 읽기, 급한 봇 우선, 실패 시 물러서기, 한가할 때 늘리기 | 시계(진짜 / 가짜), OrcaReader |
-| **Presence** | `hold(panelId, signal)`, `report(panelId, visible)`, `state()` | 걸어 둔 요청, 시간 초과 판정, 패널 여러 개 합치기 | 시계 |
+| **Presence** | `report(panelId, active)`, `state()` | 패널 소식 시각, 시간 초과 판정, 패널 여러 개 합치기 | 시계 |
 | **BoardLayout** | `applyEdit(layout, op) → layout`, `resolveBoard(graph, layout) → BoardView` (둘 다 순수 함수) | 순환 방지, 미배치 판정, 사라진 봇 처리, 자동 배치의 구체화 | 없음 |
 | **BoardLayoutStore** | `load()`, `apply(baseRev, op)`, `onChange(cb)` | 저장, 버전 올리기, 이전 형식 옮기기, 되돌리기용 사본 | 저장소(Orca / 메모리) |
 | **Navigator** | `go(target) → { how }` | id 찾기, 경로 맞추기, 터미널 포커스 후 작업공간 열기 순서 | 호스트 호출 |
@@ -269,7 +269,7 @@ docs/
       { "id": "refresh", "title": "Bot Board: refresh" }
     ],
     "statusBarItems": [{ "id": "board", "text": "Bot Board", "icon": "bot", "command": "togglePanel" }],
-    "events": [{ "event": "agent.status.changed" }, { "event": "workspace.created" }, { "event": "workspace.removed" }],
+    "events": [{ "on": "agent.status.changed" }, { "on": "workspace.created" }, { "on": "workspace.removed" }],
     "settings": [ … 5.4 … ]
   },
   "capabilities": [
@@ -292,6 +292,7 @@ docs/
 | `workspace:write` | 클릭 이동(`workspace.open`, `terminal.focus`), 사이드바 닫기(`commands.run`). 그 밖에는 쓰지 않음 |
 | `notifications:show` | 오래 기다린 결정 알림(기본 끔). 이 기능을 빼면 권한도 뺌 |
 
+- `events` 항목의 키는 `on`입니다. 검증기는 `event` 키를 거절합니다([ADR 0001](adr/0001-panel-facts.md) X1).
 - `workspace:write`의 승인 문구는 실제 쓰임보다 넓습니다(이름 변경, 프로젝트 숨기기 등 포함). 이 플러그인이 쓰는 호출 세 가지를 README에 밝히고, 그 밖의 호출이 코드에 없는지 테스트로 지킵니다(15).
 - 상태바 항목이 있으면 Orca가 worker를 플러그인이 켜져 있는 내내 살려 둡니다. 그래서 패널을 닫았을 때의 동작(8.2)을 플러그인이 정합니다.
 
@@ -344,8 +345,8 @@ type Item = {
     gist: string
     decisions: { question: string; replies: { label: string; detail?: string; recommended: boolean }[]; multi: boolean }[]
   }
-  wait: null | { text: string; at: number }
-  links: { kind: 'dispatch' | 'pr' | 'automation'; ref: string; state?: string; title?: string }[]
+  wait: null | { text: string; at: number }   // 실측 모양(ADR 0001 X5). `{ note }`가 아님
+  links: { kind: 'dispatch' | 'pr' | 'automation' | 'url'; ref: string; state?: string; title?: string }[]   // 'url'은 실측에서 확인(ADR 0001 F16)
   lastActivityAt: number; createdAt: number
   related: string[]           // 묶어 보기가 켜져 있을 때 연결된 항목 uid
 }
@@ -472,13 +473,13 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 
 메일·항목의 글은 어느 키에도 저장하지 않습니다.
 
-**설정(`settings:own`)** — 아무것도 정하지 않아도 동작합니다.
+**설정(`settings:own`)** — 아무것도 정하지 않아도 동작합니다. 매니페스트 검증기가 설정 항목의 `oneOf`·`anyOf`·`exclusiveMinimum`을 거절하고 `enum` 항목은 64개까지만 받으므로, "0 또는 60~600"(정수 542개) 같은 범위는 매니페스트로 나타낼 수 없습니다([ADR 0001](adr/0001-panel-facts.md) X2).
 
 | 키 | 기본 | 범위 | 뜻 |
 |---|---|---|---|
 | `language` | `ko` | `ko`, `en`, `auto` | 패널 언어. `auto`는 Orca 화면 언어를 따름 |
 | `visibleSeconds` | 20 | 15~120 | 패널이 보일 때 한 바퀴 간격 |
-| `backgroundSeconds` | 60 | 0, 60~600 | 패널이 안 보일 때 간격. 0이면 읽지 않음 |
+| `backgroundSeconds` | 60 | 0~600 | 패널이 안 보일 때 간격. 0이면 읽지 않음. 설정 화면은 0~600을 받고 worker가 1~59를 처리(#7) |
 | `staleNeedsYouMinutes` | 30 | 5~1440 | 결정 대기를 "오래됨"으로 보는 기준 |
 | `notifyStaleDecisions` | 꺼짐 | — | 오래 기다린 결정을 알림으로 알려 줌(13) |
 | `correlateItems` | 꺼짐 | — | 연결 항목 묶어 보기(6.6) |
@@ -653,7 +654,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 | 단계 | 조건 | 한 바퀴 | 한 바퀴의 호출 | 버킷 |
 |---|---|---|---|---|
 | **보임** | 패널이 열려 있고 보임 | 20초(설정) | 6회까지 | 분당 20개 채움, 12개까지 모음 |
-| **안 보임** | 패널이 닫혔거나, 열려 있지만 사이드바가 접혔거나 창이 숨겨짐 | 60초(설정) | 6회까지 | 분당 6개 채움, 6개까지 모음 |
+| **안 보임** | 패널이 닫혔거나, 열려 있지만 최근 30초 동안 포인터·키 입력이 없음(사이드바를 접거나 창을 숨긴 때 포함, 8.5) | 60초(설정) | 6회까지 | 분당 6개 채움, 6개까지 모음 |
 | **끔** | `backgroundSeconds = 0`이고 패널이 안 보임, 또는 `demoData` | — | 0 | — |
 
 **분당 호출 상한 (봇 수와 무관)**
@@ -707,14 +708,14 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 
 ### 8.5 패널 열림·보임 감지
 
-패널 열림·닫힘을 알려 주는 이벤트가 Orca에 없습니다. 세 겹으로 판단합니다.
+패널 열림·닫힘을 알려 주는 이벤트가 Orca에 없습니다. 실측([ADR 0001](adr/0001-panel-facts.md) F3~F7)에서 사이드바 접기·창 숨기기·다른 탭·패널 닫기를 하는 동안 worker에 전달된 플러그인 로그 120줄(패널 줄 100)에 `visibilitychange`·`pagehide`·`resize`는 0건이었고, 찍힌 `visibilityState`는 모두 `visible`이었습니다. 패널을 닫아도 걸어 둔 요청의 `signal`은 끊기지 않았습니다(측정). 그동안 패널 문서가 7번 새로 시작했지만, 어느 조작이 문서를 새로 띄웠는지, 가려진 문서가 사라지는지는 로그로 가르지 못했습니다(ADR "이 측정의 한계"). 그래서 소식과 입력으로 판단합니다.
 
-1. **열림**: 패널이 `presence.hold` 요청을 110초짜리로 걸어 둡니다. worker는 답하지 않고 들고 있습니다. 패널이 닫히면 Orca가 그 요청의 `signal`을 끊어 주므로 worker가 닫힘을 바로 압니다. 시간이 다 되면 패널이 다시 겁니다.
-2. **보임**: 패널이 `document.visibilityState`가 바뀔 때와 15초마다 `presence.report { visible }`을 보냅니다.
-3. **받침**: 어느 패널에서도 45초 넘게 소식이 없으면 안 보이는 것으로 봅니다.
+1. **열림**: 패널이 뜰 때와 15초마다 `presence.report { active }`를 보냅니다. 소식이 오는 패널은 열려 있는 것으로 봅니다.
+2. **보임**: `active`는 최근 30초 안에 그 패널에 포인터·키 입력이 있었는지입니다. `active`인 패널이 있으면 "보임"입니다. 수신한 상태 19건은 모두 `visible`이었습니다. 가려진 동안의 값은 확인하지 못해 소식만으로 보임을 판단할 수 없습니다.
+3. **받침**: 어느 패널에서도 45초 넘게 소식이 없으면 닫힌 것(안 보임)으로 봅니다.
 
 - 패널이 여러 개면 하나라도 보이면 "보임"입니다.
-- 걸어 둔 요청이 있는 동안에는 worker가 Orca의 유휴 정리 대상이 되지 않습니다.
+- 유휴 정리: 마지막 요청이 끝나고 약 6분 뒤 Orca가 worker를 정리하는 것을 확인용 플러그인(상태바 없음)에서 한 번 관찰했습니다(ADR 0001 F7 관련 관찰). 상태바가 있는 제품 worker의 상주(4.3)는 실제 부하 측정(#21)에서 확인합니다. worker가 다시 뜨면 8.6대로 채웁니다.
 
 ### 8.6 worker가 다시 시작될 때
 
@@ -729,8 +730,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 
 | 이름 | 입력 | 응답 |
 |---|---|---|
-| `presence.hold` | — | `{ again: true }` (110초 뒤) |
-| `presence.report` | `{ visible: boolean, active: boolean }` | `{ tier }` |
+| `presence.report` | `{ active: boolean }` (뜰 때와 15초마다) | `{ tier }` |
 | `snapshot.get` | `{ haveRev?: number }` | `{ rev, snapshot }` 또는 `{ rev, unchanged: true }` |
 | `refresh.now` | — | `{ started: boolean, retryAfterMs?: number }` |
 | `layout.get` | — | `Layout` |
@@ -762,8 +762,9 @@ Orca 플러그인 API로 할 수 있는 이동은 **작업공간 열기**와 **�
 | PR 링크 | 사용자의 확인을 거쳐 기본 브라우저로 엶(`shell.openExternal`, 누를 때만) |
 
 - 홈 작업공간은 `workspace.list`에서 봇 홈 경로와 같은 것을 찾습니다. 경로 비교는 운영체제에 맞게 정규화해서 합니다(Windows는 대소문자 무시, 구분자 통일).
+- id로 맞추지 않습니다. 경로로 맞춘 32개 작업공간에서 `worktree ps`의 `worktreeId`(`<uuid>::<경로>`)는 `workspace.list`의 `id`와 폴더 6개 중 6개, Git worktree 26개 중 0개(`identity:wt2:local:<uuid>`)가 같았습니다. 같은 `worktree ps` 줄의 `address.worktree`는 Git worktree 26개 중 26개, 폴더 6개 중 5개가 같았습니다(ADR 0001 F13). 어느 키도 모든 작업공간에서 맞지 않으므로 경로로 찾고, `workspace.open`에는 `workspace.list`의 `id`를 넘깁니다.
 - 찾지 못하면 이동 버튼을 흐리게 하고 이유를 알려 줍니다.
-- **항목으로 바로 갈 수 없는 한계의 보완**: 결정 카드에 항목 번호와 채팅 이름을 눈에 띄게 적고, [항목 번호 복사]를 둡니다. 이동한 뒤 Orca에서 그 번호를 찾으면 됩니다.
+- **항목으로 바로 갈 수 없는 한계의 보완**: 결정 카드에 항목 번호와 채팅 이름을 눈에 띄게 적고, [항목 번호 복사]를 둡니다. 이동한 뒤 Orca에서 그 번호를 찾으면 됩니다. 복사는 누를 때 `document.execCommand('copy')`로 합니다. 패널 프레임에서 `navigator.clipboard.writeText`는 거절됩니다(ADR 0001 F14).
 
 ## 11. 오류 처리
 
@@ -923,7 +924,7 @@ orca plugin test .             # worker (가짜 호스트 위에서)
 | BoardLayout | 편집 명령 나열 | 순환 거절, 미배치 판정, 사라진 봇 처리, 자동 → 수동 전환 때 자리가 그대로임, 초기화와 되돌리기, 무작위 명령 1000개 뒤에도 불변 조건 유지 |
 | 자동 배치 | 구조별 데이터 | 겹치지 않음, 폭을 넘지 않음, 봇 200개에서 시간 예산 안 |
 | **Scheduler** | 가짜 시계와 가짜 Reader | 봇 1·7·50·200개에서 어느 60초를 잡아도 호출이 상한 이하, 급한 봇이 먼저 읽힘, 실패 시 물러섬, 단계 전환, 끔 단계에서 0회 |
-| Presence | 가짜 시계 | 요청이 끊기면 닫힘, 소식이 끊기면 안 보임, 패널 여러 개 |
+| Presence | 가짜 시계 | 소식이 45초 끊기면 닫힘, 30초 입력이 없으면 안 보임, 패널 여러 개 |
 | Avatars | 가짜 파일 | 금지 요소가 든 SVG 거절, 큰 파일·링크·폴더 밖 경로 거절, Windows 경로 |
 | 패널 화면 로직 | DOM 없는 뷰 모델 함수 | 정렬, 거르기, 접기, 문자열 키 |
 | **패널 지킴이** | 소스 전체 검색 | `innerHTML` 등 금지 글자가 없음 |
@@ -957,16 +958,17 @@ orca plugin test .             # worker (가짜 호스트 위에서)
 
 ## 17. 구현 전에 실제로 재 볼 것
 
-문서로만 확인했거나 추론한 것들입니다. 첫 번째 이슈에서 최소한의 플러그인을 띄워 확인합니다. 결과에 따라 바뀌는 설계는 오른쪽에 적었습니다.
+문서로만 확인했거나 추론한 것들입니다. 첫 번째 이슈에서 최소한의 플러그인을 띄워 확인합니다. 결과에 따라 바뀌는 설계는 "다르면" 열에 적었습니다. 실측 결과와 근거는 [ADR 0001](adr/0001-panel-facts.md)에 있고, "결과" 열의 ID가 그 표의 줄입니다. 확인용 플러그인 `tools/probe/`를 불러와 다시 잴 수 있습니다.
 
-| 확인할 것 | 기대 | 다르면 |
-|---|---|---|
-| HTML 패널에서 TypeScript 모듈이 빌드 없이 로드되고, 패널 폴더 밖(`../shared/`)의 모듈을 불러올 수 있는지 | 됨 | 공유 모듈을 패널 폴더 안으로 옮기거나, 패널 진입점을 `.ts`로 바꿈 |
-| 사이드바를 접거나 창을 숨겼을 때 패널의 `visibilitychange`가 오는지 | 옴 | 보임 판단을 "최근 30초 안에 포인터·키 입력이 있었는지"로 바꿈. 열림 판단(걸어 둔 요청)은 그대로 |
-| 패널을 닫았을 때 worker의 걸어 둔 요청 `signal`이 끊기는지 | 끊김 | 15초 소식 + 45초 받침만으로 판단 |
-| 프레임 안에서 포인터 이벤트 드래그와 포인터 캡처가 정상인지 | 정상 | 메뉴·키보드 편집을 기본으로 하고 드래그는 보조로 |
-| worker의 `process.execPath`가 Orca 앱 실행 파일인지 | 맞음 | 실행 파일 후보 2번을 빼고 3·4번으로 |
-| `workspace.list`의 id와 `worktree ps`의 id가 같은지 | 모름 | 경로로 맞춤(기본 설계가 이미 경로 기준) |
-| 봇 홈 작업공간이 `workspace.list`에 나오고 `workspace.open`으로 열리는지 | 됨 | 봇 이동을 "봇 아래의 아무 작업공간 열기"로 바꾸거나 버튼을 숨김 |
-| 프레임 안에서 `document.execCommand('copy')`가 되는지 | 됨(누를 때) | 번호를 선택 가능한 글자로만 보여 줌 |
-| 결정 대기 항목의 `question` 실제 값 | 코드에서 본 모양과 같음 | `guards.ts`의 해석을 맞춤 |
+| 확인할 것 | 기대 | 다르면 | 결과(ADR 0001) |
+|---|---|---|---|
+| HTML 패널에서 TypeScript 모듈이 빌드 없이 로드되고, 패널 폴더 밖(`../shared/`)의 모듈을 불러올 수 있는지 | 됨 | 공유 모듈을 패널 폴더 안으로 옮기거나, 패널 진입점을 `.ts`로 바꿈 | 같음(F1, F2) |
+| 사이드바를 접거나 창을 숨겼을 때 패널의 `visibilitychange`가 오는지 | 옴 | 보임 판단을 "최근 30초 안에 포인터·키 입력이 있었는지"로 바꿈. 열림 판단(걸어 둔 요청)은 그대로(이 부분은 다음 줄 F7 결과로 무효: 열림도 소식으로 판단) | 다름(F3~F6): 수신 0건, 상태는 모두 `visible`(측정). 그동안 패널 문서가 7번 새로 시작했으나 조작별 원인은 가르지 못함. 4.1·8.2·8.5·9·15 고침 |
+| 패널을 닫았을 때 worker의 걸어 둔 요청 `signal`이 끊기는지 | 끊김 | 15초 소식 + 45초 받침만으로 판단 | 다름(F7): 끊기지 않음. 4.1·8.5·9·15 고침 |
+| 프레임 안에서 포인터 이벤트 드래그와 포인터 캡처가 정상인지 | 정상 | 메뉴·키보드 편집을 기본으로 하고 드래그는 보조로 | 같음(F8) |
+| worker의 `process.execPath`가 Orca 앱 실행 파일인지 | 맞음 | 실행 파일 후보 2번을 빼고 3·4번으로 | 같음(F9, worker 안에서 잼) |
+| `workspace.list`의 id와 `worktree ps`의 id가 같은지 | 모름 | 경로로 맞춤(기본 설계가 이미 경로 기준) | 다름(F13): 비교 필드에 따라 다름. `worktreeId`↔`id`는 폴더 6/6 같음·Git worktree 0/26, `address.worktree`↔`id`는 Git worktree 26/26·폴더 5/6 같음. 어느 쪽도 전부 맞지 않아 경로로 맞춤. 10 고침 |
+| 봇 홈 작업공간이 `workspace.list`에 나오고 `workspace.open`으로 열리는지 | 됨 | 봇 이동을 "봇 아래의 아무 작업공간 열기"로 바꾸거나 버튼을 숨김 | 같음(F11, F12) |
+| 프레임 안에서 `document.execCommand('copy')`가 되는지 | 됨(누를 때) | 번호를 선택 가능한 글자로만 보여 줌 | 같음(F14). 클립보드 API는 거절됨, 10에 적음 |
+| 결정 대기 항목의 `question` 실제 값 | 코드에서 본 모양과 같음 | `guards.ts`의 해석을 맞춤 | 같음(F15). `links.kind`의 `url`은 다름(F16, 5.1 고침) |
+| worker가 받은 환경 변수 이름 목록 | (목록을 적음) | 12.2절 자식 환경 규칙을 맞춤 | 같음(F10) |
