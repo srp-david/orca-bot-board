@@ -420,10 +420,34 @@ test('a bracket or parenthesis inside a path is part of it; one that closes from
   }
 })
 
+/**
+ * A path runs on to a space, a quote, `<`, `>` or the end of the text; only marks and unmatched
+ * `)`/`]` at its very end are left out. So an unmatched closer inside a folder name is part of
+ * the path, and so is any text joined to the path's end without a space.
+ */
+const PATH_END_CASES: [string, string, string][] = [
+  ['an unmatched ] inside a Windows folder name', 'C:\\demo\\part]two\\notes.txt', '~'],
+  ['an unmatched ) inside a POSIX folder name', '/home/example/part)two/notes.txt', '~'],
+  ['a path in parentheses before a full stop', '(see C:\\x\\a.txt).', '(see ~).'],
+  ['a Markdown link to a local path', '[파일](C:/x/y)', '[파일](~)'],
+  ['a second link joined to a local link', '[a](C:/x/y)[b](https://example.org/b)', '[a](~)'],
+]
+
+for (const [name, body, shown] of PATH_END_CASES) {
+  test(`${name}: a mail's first line becomes ${JSON.stringify(shown)}`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    const message = raw.inbox!.data!.messages[0]
+    message.body = body
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown)
+    assert.deepEqual(leaks(snap), [])
+  })
+}
+
 /** Made-up names in the generated paths; none may reach the Snapshot. */
 const PRIVATE_FOLDER = 'privdir'
 const FILE_NAME = 'billing'
-const INNER_FOLDERS = ['[slugid]', 'rev(1)', 'v1.2.3', 'my-dir', '문서함']
+const INNER_FOLDERS = ['[slugid]', 'rev(1)', 'v1.2.3', 'my-dir', '문서함', 'part)two', 'part]two']
 const PATH_FORMS: ((folder: string) => string)[] = [
   (f) => `C:\\Users\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
   (f) => `d:/data/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
@@ -435,7 +459,7 @@ const PATH_FORMS: ((folder: string) => string)[] = [
   (f) => `~/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
 ]
 const BEFORE_PATH = ['', '-I', '/I', '--include=', '=', ':', '(', '[', '"', 'x']
-const AFTER_PATH = ['', ':', ',', '.', '?', ')', ']']
+const AFTER_PATH = ['', ':', ',', '.', '?', ')', ']', ').', '.)', '])', ')]:', '!)?']
 
 test('a generated path is hidden whatever comes before it, whatever it holds and whatever punctuation follows it', () => {
   const { raw, baseTime } = loadRaw('hub')

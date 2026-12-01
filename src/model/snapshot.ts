@@ -69,42 +69,38 @@ const LIMIT = {
  */
 const PATH_START = String.raw`(?:[A-Za-z]:(?:\\|/(?!/))|(?:\\\\|(?<![A-Za-z][A-Za-z0-9+.\-]*:)//)[^\s\\/]+[\\/]|[\\/](?:Users|home|root)[\\/]|~[\\/])`
 
-/** A bare path runs from its start to a space, a quote, `<` or `>`; `pathLength` then cuts it. */
+/**
+ * A bare path's candidate: from its start to a space, a quote, `<`, `>` or the end of the text.
+ * Brackets, parentheses and marks inside it all stay in; `pathLength` then trims only its end.
+ */
 const BARE_PATH = String.raw`${PATH_START}[^\s"'${'`'}<>]*`
 
 /** Sentence marks that, at a path's end, belong to the sentence and not to the path. */
 const SENTENCE_MARKS = ',;:.!?'
 
-/**
- * How much of a bare path match is the path. Brackets and parentheses are part of a folder name
- * (`C:\p\[id]\b.ts`, `rev(1)`), but a `)` or `]` with no opener before it in the path closes
- * something outside (`[file](C:/x)`), so the path ends there. Sentence marks at its end are left
- * out too (`open C:\x.ts: denied`). The start itself ends in a slash, so it is never cut.
- */
-function pathLength(match: string): number {
-  const open = { '(': 0, '[': 0 }
-  let end = match.length
-  for (let i = 0; i < match.length; i++) {
-    const c = match[i]
-    if (c === '(' || c === '[') open[c]++
-    else if (c === ')' || c === ']') {
-      const opener = c === ')' ? '(' : '['
-      if (open[opener] === 0) {
-        end = i
-        break
-      }
-      open[opener]--
-    }
-  }
-  while (SENTENCE_MARKS.includes(match[end - 1])) end--
-  return end
-}
+const count = (text: string, c: string): number => text.split(c).length - 1
 
 /**
- * A bare path match shown as `~` and, after it, what `pathLength` left out, scanned again by
- * `hide` (it can hold another path: `[a](C:/x)[b](D:/y)`).
+ * How much of a bare path candidate is the path, trimmed from its end only, again and again:
+ * a sentence mark (`open C:\x.ts: denied`), or a `)` or `]` that has fewer openers than closers in
+ * what is left (`[file](C:/x)`). A bracket anywhere else is part of a folder name (`[id]`,
+ * `rev(1)`, `part]two`), and text joined to the path without a space goes with it. The start
+ * itself ends in a slash, so it is never cut.
  */
-const hideBare = (match: string, hide: (rest: string) => string): string => `~${hide(match.slice(pathLength(match)))}`
+function pathLength(match: string): number {
+  let end = match.length
+  for (;;) {
+    const kept = match.slice(0, end)
+    const c = kept[end - 1]
+    if (SENTENCE_MARKS.includes(c)) end--
+    else if (c === ')' && count(kept, ')') > count(kept, '(')) end--
+    else if (c === ']' && count(kept, ']') > count(kept, '[')) end--
+    else return end
+  }
+}
+
+/** A bare path candidate shown as `~`, followed by the marks and closers `pathLength` left out. */
+const hideBare = (match: string): string => `~${match.slice(pathLength(match))}`
 
 /**
  * The characters a URL in text may hold: RFC 3986's, less the quote `'`, `)` and `]`, since a
@@ -134,7 +130,7 @@ const PATH_OR_URL = new RegExp(
 
 const hidePaths = (text: string): string =>
   text.replace(PATH_OR_URL, (_match, url: string | undefined, quote: string | undefined, bare: string | undefined) =>
-    url !== undefined ? url : quote !== undefined ? `${quote}~${quote}` : bare !== undefined ? hideBare(bare, hidePaths) : '~',
+    url !== undefined ? url : quote !== undefined ? `${quote}~${quote}` : bare !== undefined ? hideBare(bare) : '~',
   )
 
 /** Every text bound for the panel goes through here: paths hidden first, then cut to `max`. */
@@ -727,8 +723,7 @@ function contentOf(snapshot: Snapshot): string {
  */
 const SWEEP = new RegExp(String.raw`(https?://[^\s"'${'`'})\]<>\\]*)|${BARE_PATH}`, 'gi')
 
-const sweepText = (text: string): string =>
-  text.replace(SWEEP, (match, url: string | undefined) => url ?? hideBare(match, sweepText))
+const sweepText = (text: string): string => text.replace(SWEEP, (match, url: string | undefined) => url ?? hideBare(match))
 
 /**
  * Every string in the built Snapshot once more (design 11, 12.4). Each text was already cleaned on
