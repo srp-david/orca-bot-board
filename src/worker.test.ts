@@ -289,6 +289,58 @@ test('deactivate saves an edit accepted while a reset backup was failing, then r
   }
 })
 
+test('deactivate reports both a lost reset backup and its own failed main key write', async () => {
+  // The backup write waits, then fails; the main key write of edit C (rev 3) fails too.
+  const rows = new Map<string, unknown>()
+  const backupStarted = Promise.withResolvers<void>()
+  const backupRelease = Promise.withResolvers<void>()
+  const results = {
+    'storage.get': ({ key }: { key: string }) => ({ value: rows.has(key) ? structuredClone(rows.get(key)) : null }),
+    'storage.set': async ({ key, value }: { key: string; value: unknown }) => {
+      if (key === LAYOUT_BACKUP_KEY) {
+        backupStarted.resolve()
+        await backupRelease.promise
+        throw hostError('unavailable', 'backup offline')
+      }
+      if ((value as Layout).rev === 3) throw hostError('unavailable', 'main offline')
+      rows.set(key, structuredClone(value))
+      return { ok: true }
+    },
+    'storage.delete': ({ key }: { key: string }) => {
+      rows.delete(key)
+      return { ok: true }
+    },
+  }
+
+  const worker = await mountWorker(main, { host: mockHost({ results }) })
+  await worker.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'A' } })
+  await worker.request('layout.apply', { baseRev: 1, op: { kind: 'reset' } })
+  await backupStarted.promise
+  assert.equal((rows.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+
+  const c = worker.request('layout.apply', {
+    baseRev: 2,
+    op: { kind: 'groupCreate', name: 'C' },
+  }) as Promise<{ layout: Layout }>
+  await new Promise((resolve) => setImmediate(resolve))
+  const stopping = main.deactivate()
+  await new Promise((resolve) => setImmediate(resolve))
+  backupRelease.resolve()
+  assert.equal((await c).layout.rev, 3, 'edit C was accepted')
+  await assert.rejects(stopping, (err: unknown) => {
+    assert.ok(err instanceof AggregateError, `expected AggregateError, got ${String(err)}`)
+    const messages = err.errors.map((e) => String((e as Error).message))
+    assert.equal(messages.length, 2, messages.join(', '))
+    assert.match(messages[0], /main offline/)
+    assert.match(messages[1], /backup offline/)
+    return true
+  })
+  // Reported once: a second deactivate has nothing left to report
+  await main.deactivate()
+  await worker.deactivate()
+  assert.equal((rows.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+})
+
 test('the bot context provider belongs to one activation: deactivate releases it', async () => {
   main.setLayoutContextProvider(() => ({
     knownBotIds: [BOT_1],

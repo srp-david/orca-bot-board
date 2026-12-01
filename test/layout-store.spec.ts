@@ -723,3 +723,99 @@ test('AC-5: a failed backup delete after restore does not stop saving an edit ac
   await reopened.close()
   assert.deepEqual(groupNames(fake.data.get(LAYOUT_STORAGE_KEY) as Layout), ['A', 'D'])
 })
+
+/** Matches an AggregateError whose `errors` messages match `patterns`, in order. */
+function aggregateOf(...patterns: RegExp[]) {
+  return (err: unknown): boolean => {
+    assert.ok(err instanceof AggregateError, `expected AggregateError, got ${String(err)}`)
+    assert.equal(err.errors.length, patterns.length, `errors: ${err.errors.map(String).join(', ')}`)
+    patterns.forEach((p, i) => assert.match(String((err.errors[i] as Error).message), p))
+    return true
+  }
+}
+
+/** Makes every backup-key set fail with a numbered error: backup-1, backup-2, ... */
+function failBackupSetsNumbered(storage: LayoutStorage) {
+  const realSet = storage.set.bind(storage)
+  let failures = 0
+  storage.set = async (key, value) => {
+    if (key === LAYOUT_BACKUP_KEY) throw new Error(`backup-${++failures}`)
+    await realSet(key, value)
+  }
+}
+
+test('AC-5: backups lost in two separate auto saves both reach the next flush, once', async () => {
+  const fake = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  failBackupSetsNumbered(fake.storage)
+
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2, 'first auto save wrote the reset')
+
+  assert.equal((await store.apply(2, { kind: 'groupCreate', name: 'C' }, CTX)).ok, true)
+  assert.equal((await store.apply(3, { kind: 'reset' }, CTX)).ok, true)
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 4, 'second auto save wrote the reset')
+
+  await assert.rejects(store.flush(), aggregateOf(/^backup-1$/, /^backup-2$/))
+  // Each error is reported once: the next explicit calls succeed
+  await store.flush()
+  await store.close()
+})
+
+test('AC-5: a backup delete that failed in the auto save reaches the next flush even if the retry works', async () => {
+  const { fake } = await storageAfterReset()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  const realDelete = fake.storage.delete.bind(fake.storage)
+  let failNextDelete = true
+  fake.storage.delete = async (key) => {
+    if (failNextDelete) {
+      failNextDelete = false
+      throw new Error(`${key} delete offline`)
+    }
+    await realDelete(key)
+  }
+
+  const restored = await store.apply(2, { kind: 'restoreBackup' }, CTX)
+  assert.equal(restored.ok && restored.layout.rev, 3)
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 3)
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), true, 'the auto save could not delete the backup')
+
+  await assert.rejects(store.flush(), /layout\.backup\.v1 delete offline/)
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false, 'the flush retried the delete')
+  await store.flush()
+  await store.close()
+})
+
+test('AC-5: close reports both a lost backup and its own failed main key write', async () => {
+  const fake = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+  const backupSets = holdBackupSets(fake.storage)
+  const failMain = failSets(fake.storage, LAYOUT_STORAGE_KEY)
+
+  // The auto save writes the reset (rev 2), then waits on the backup
+  await advance(SAVE_DEBOUNCE_MS)
+  await backupSets.started
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+
+  const c = await store.apply(2, { kind: 'groupCreate', name: 'C' }, CTX)
+  assert.equal(c.ok && c.layout.rev, 3)
+  failMain.on = true
+  const closing = store.close()
+  await tick()
+  backupSets.release()
+  // The main key error of this call comes first, then the lost backup
+  await assert.rejects(closing, aggregateOf(/^layout\.v1 offline$/, /^layout\.backup\.v1 offline$/))
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+})

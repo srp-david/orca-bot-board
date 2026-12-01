@@ -51,8 +51,9 @@ export type LayoutStore = {
   touch(botIds: readonly string[], now?: number): Promise<void>
   onChange(cb: (layout: Layout) => void): () => void
   isReadOnly(): boolean
-  /** Saves pending changes. Rejects if a save fails, or once with the error of a backup an
-   *  earlier save lost (reported after the main key writes still pending were tried). */
+  /** Saves pending changes, then rejects once with every error no caller has seen yet: this
+   *  call's main key error first, then backup write/delete errors in the order they happened.
+   *  One error is thrown as is; two or more as an AggregateError. */
   flush(): Promise<void>
   /** Stops taking edits, waits for accepted ones, saves, and disposes; rejects as flush does. */
   close(): Promise<void>
@@ -185,8 +186,10 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   let backupAction: BackupAction = { kind: 'none' }
   let timer: TimerHandle | null = null
   let writing: Promise<void> | null = null
-  // A lost backup's write error no flush or close has reported yet.
-  let unreported: { error: unknown } | null = null
+  // Backup write/delete errors no flush or close has reported yet, in the order they happened.
+  let unreported: unknown[] = []
+  // A delete that failed since the last writeAll call began; not retried until the next one.
+  let stalledDelete: BackupAction | null = null
   const listeners = new Set<(layout: Layout) => void>()
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
@@ -210,25 +213,26 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     timer = clock.setTimeout(() => {
       timer = null
       // A failed save keeps working from memory and retries on the next change (docs/design.md 11).
-      // A lost backup's error stays in `unreported` for the next flush or close.
+      // Backup errors stay in `unreported` for the next flush or close.
       writeAll().catch(() => undefined)
     }, SAVE_DEBOUNCE_MS)
   }
 
+  function backupDue(): boolean {
+    return backupAction.kind !== 'none' && backupAction !== stalledDelete
+  }
+
   function hasPendingWrites(): boolean {
-    return !readOnly && (dirty || backupAction.kind !== 'none')
+    return !readOnly && (dirty || backupDue())
   }
 
   /**
    * The only writer: writes the latest state, then again while changes arrived during the write.
-   * A failed backup write never holds up the main key writes after it: a lost backup goes to
-   * `unreported`, and a failed delete stays pending for the next flush and is thrown at the end.
+   * Throws only a main key error (the change stays pending and is retried). A failed backup write
+   * or delete never holds up the main key writes after it: its error goes to `unreported`; a lost
+   * backup is dropped and a failed delete stays pending for the next writeAll call.
    */
   async function writePending(): Promise<void> {
-    let failedDelete: BackupAction | null = null
-    let deleteError: { error: unknown } | null = null
-    const backupDue = (): boolean => backupAction.kind !== 'none' && backupAction !== failedDelete
-
     while (!readOnly && (dirty || backupDue())) {
       const snapshot = dirty ? cloneLayout(current) : null
       const pendingBackup: BackupAction = backupDue() ? backupAction : { kind: 'none' }
@@ -252,7 +256,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
         } catch (err) {
           // The reset is saved; its backup is lost, so restore answers no_backup. Not retried.
           if (backupAction.kind === 'none') backup = null
-          unreported ??= { error: err }
+          unreported.push(err)
         }
       } else if (pendingBackup.kind === 'delete') {
         try {
@@ -260,17 +264,18 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
         } catch (err) {
           if (backupAction.kind === 'none') {
             backupAction = pendingBackup
-            failedDelete = pendingBackup
+            stalledDelete = pendingBackup
           }
-          deleteError ??= { error: err }
+          unreported.push(err)
         }
       }
     }
-    if (deleteError !== null) throw deleteError.error
   }
 
-  /** Resolves once the write in progress and every write after it are done; rejects if one fails. */
+  /** Resolves once the write in progress and every write after it are done; rejects on a main key error. */
   async function writeAll(): Promise<void> {
+    // Each call retries a delete that failed before it, once.
+    stalledDelete = null
     for (;;) {
       if (writing === null) {
         if (!hasPendingWrites()) return
@@ -282,18 +287,23 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  /** Writes everything pending, then reports a lost backup no caller has seen yet, once. */
+  /** Writes everything pending, then reports this call's main key error and every backup error
+   *  no caller has seen yet, together and once. */
   async function flush(): Promise<void> {
     if (timer !== null) {
       clock.clearTimeout(timer)
       timer = null
     }
-    await writeAll()
-    if (unreported !== null) {
-      const { error } = unreported
-      unreported = null
-      throw error
+    const errors: unknown[] = []
+    try {
+      await writeAll()
+    } catch (err) {
+      errors.push(err)
     }
+    errors.push(...unreported)
+    unreported = []
+    if (errors.length === 1) throw errors[0]
+    if (errors.length > 1) throw new AggregateError(errors, 'layout save failed')
   }
 
   /** One shared first read; a failed read is retried by the next caller. */
