@@ -178,6 +178,23 @@ test('over 500 pairs, the smallest go first, and between equal ones the lower pa
   assert.notEqual(next.pairs[`${botId(50)}|${botId(51)}`], undefined)
 })
 
+test('over 500 pairs, two worth the same through decayed scores tie, and the lower pair key goes', () => {
+  // 40 to 42 and 41 to 42 start at 1; a day on, 4 more delegation, and 2 delegation and 2 questions:
+  // both are worth 1·d + 4, the least of 501 pairs.
+  const others: [number, number, number][] = []
+  for (let from = 1; from <= 30 && others.length < 499; from++) {
+    for (let to = 1; to <= 30 && others.length < 499; to++) if (from !== to) others.push([from, to, 5])
+  }
+  const first = ingest(emptyRelationsState(), handoffs([[40, 42, 1], [41, 42, 1]]), T0)
+  const more = handoffs([...others, [40, 42, 4], [41, 42, 2]], 3)
+  more.mails.push({ sequence: 1000, from: botId(41), to: botId(42), kind: 'asks', points: 2 })
+  more.lastSequence = 1000
+  const state = ingest(first, more, T0 + DAY)
+  assert.equal(Object.keys(state.pairs).length, 500)
+  assert.equal(state.pairs[`${botId(40)}|${botId(42)}`], undefined)
+  assert.notEqual(state.pairs[`${botId(41)}|${botId(42)}`], undefined)
+})
+
 test('the pair limit and dropping weigh scores decayed to now, not as stored', () => {
   const list: [number, number, number][] = []
   for (let to = 2; to <= 501; to++) list.push([1, to, 2])
@@ -194,21 +211,30 @@ test('the pair limit and dropping weigh scores decayed to now, not as stored', (
 
 // --- Choosing the main hierarchy (design 6.2) and the structure name (design 6.3) ------------------
 
-/** `infer` on fresh evidence, with each edge written `from->to kind[ mutual][ primary]` by bot number. */
-function inferNumbered(list: [from: number, to: number, points: number, kind?: 'asks'][], bots = 9) {
-  const evidence: Evidence = {
-    lastSequence: list.length,
-    mails: list.map(([from, to, points, kind], i) => ({ sequence: i + 1, from: botId(from), to: botId(to), kind: kind ?? 'delegates', points })),
-    items: [],
-  }
+type Points = [from: number, to: number, points: number, kind?: 'asks']
+
+/**
+ * `infer` at `now` on evidence that came in `steps`, each at its own time, with each edge written
+ * `from->to kind[ mutual][ primary]` by bot number.
+ */
+function inferSteps(steps: [at: number, list: Points[]][], now: number, bots = 9) {
   const ids = Array.from({ length: bots }, (_, i) => botId(i + 1))
-  const { edges, structure } = infer(ingest(emptyRelationsState(), evidence, T0), ids, T0)
+  let state = emptyRelationsState()
+  let sequence = 0
+  for (const [at, list] of steps) {
+    const mails = list.map(([from, to, points, kind]) => ({ sequence: ++sequence, from: botId(from), to: botId(to), kind: kind ?? 'delegates', points }))
+    state = ingest(state, { lastSequence: sequence, mails, items: [] }, at)
+  }
+  const { edges, structure } = infer(state, ids, now)
   const n = (id: string) => ids.indexOf(id) + 1
   return {
     edges: edges.map((e) => `${n(e.from)}->${n(e.to)} ${e.kind}${e.mutual ? ' mutual' : ''}${e.primary ? ' primary' : ''}`),
     structure,
   }
 }
+
+/** `infer` on fresh evidence. */
+const inferNumbered = (list: Points[], bots = 9) => inferSteps([[T0, list]], T0, bots)
 
 test('a bot whose two strongest delegators tie gets no parent', () => {
   assert.deepEqual(inferNumbered([[1, 3, 3], [2, 3, 3]]).edges, ['1->3 delegates', '2->3 delegates'])
@@ -230,6 +256,39 @@ test('both ways at least 2 and within 30% of the larger is mutual; otherwise the
   assert.deepEqual(inferNumbered([[1, 2, 4], [2, 1, 2]]).edges, ['1->2 delegates primary'])
   assert.deepEqual(inferNumbered([[1, 2, 1]]).edges, ['1->2 delegates'])
   assert.deepEqual(inferNumbered([[2, 1, 3], [1, 2, 3]]).edges, ['1->2 delegates mutual'])
+})
+
+// Scores are decayed and summed in floating point. A rule's boundary that holds in exact numbers
+// holds here too, and two scores decayed alike keep their verdict as time goes on.
+
+test('10 against 7 (exactly 30%) stays a mutual pair while both decay alike', () => {
+  for (const days of [0, 1, 2, 5]) {
+    assert.deepEqual(inferSteps([[T0, [[1, 2, 10], [2, 1, 7]]]], T0 + days * DAY).edges, ['1->2 delegates mutual'], `${days} days on`)
+  }
+})
+
+test('10 against 6.9 (just over 30%) is not mutual, and the net makes a parent', () => {
+  assert.deepEqual(inferNumbered([[1, 2, 10], [2, 1, 6.9]]).edges, ['1->2 delegates primary'])
+  assert.deepEqual(inferSteps([[T0, [[1, 2, 10], [2, 1, 6.9]]]], T0 + 2 * DAY).edges, ['1->2 delegates primary'])
+})
+
+test('a net of exactly 2 reached through decayed scores makes a parent', () => {
+  // 1 each way, then two days on 4 and 2 more: (1·d + 4) − (1·d + 2) = 2.
+  const steps: [number, Points[]][] = [[T0, [[1, 2, 1], [2, 1, 1]]], [T0 + 2 * DAY, [[1, 2, 4], [2, 1, 2]]]]
+  assert.deepEqual(inferSteps(steps, T0 + 2 * DAY).edges, ['1->2 delegates primary'])
+})
+
+test('two delegators whose nets are equal through decayed scores tie, and the bot gets no parent', () => {
+  // 1 to 3: (1·d + 4) − (1·d + 2) = 2; 2 to 3: 2.
+  const steps: [number, Points[]][] = [[T0, [[1, 3, 1], [3, 1, 1]]], [T0 + 2 * DAY, [[1, 3, 4], [3, 1, 2], [2, 3, 2]]]]
+  assert.deepEqual(inferSteps(steps, T0 + 2 * DAY).edges, ['1->3 delegates', '2->3 delegates'])
+})
+
+test('equal nets through decayed scores go into the hierarchy in bot id order, so the cycle breaks at the same place', () => {
+  // Each net is 3: 1 to 2, 2 to 3 as (1·d + 4) − (1·d + 1), 3 to 1. Taken child by child (1, 2, 3),
+  // 2 to 3 is the one that would close the cycle.
+  const steps: [number, Points[]][] = [[T0, [[2, 3, 1], [3, 2, 1]]], [T0 + DAY, [[1, 2, 3], [2, 3, 4], [3, 2, 1], [3, 1, 3]]]]
+  assert.deepEqual(inferSteps(steps, T0 + DAY).edges, ['1->2 delegates primary', '2->3 delegates', '3->1 delegates primary'])
 })
 
 test('questions are secondary lines only, however many', () => {

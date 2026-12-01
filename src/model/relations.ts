@@ -127,6 +127,36 @@ function decayed(p: PairScores, now: number): PairScores {
 const weight = (p: PairScores) => p.delegates + p.asks
 
 /**
+ * Scores are decayed and summed in floating point, so a value exactly on a rule's boundary can come
+ * out a rounding error either side, and two scores that are equal, or decayed alike, can stop
+ * comparing equal. Every rule compares scores with this relative slack: far above rounding, far
+ * below any difference evidence makes.
+ */
+const SLACK = 1e-9
+/** `x` is at least `min`, rounding aside. */
+const atLeast = (x: number, min: number) => x >= min * (1 - SLACK)
+/** `x` and `y` are equal, rounding aside. */
+const alike = (x: number, y: number) => Math.abs(x - y) <= SLACK * Math.max(Math.abs(x), Math.abs(y))
+
+/**
+ * Each of `list`'s places by `value`, smallest first. A value alike to the smallest of a run shares
+ * its place, so a sort by place and then by key breaks ties by key.
+ */
+function places<T>(list: readonly T[], value: (t: T) => number): Map<T, number> {
+  const place = new Map<T, number>()
+  let at = 0
+  let first = Number.NaN
+  for (const t of [...list].sort((x, y) => value(x) - value(y))) {
+    if (!alike(value(t), first)) {
+      at++
+      first = value(t)
+    }
+    place.set(t, at)
+  }
+  return place
+}
+
+/**
  * New evidence added to the stored scores at `now`. Mail counts once by `sequence` (only above
  * `lastSequence`), an item once by its key (`seenItems`), so the same read twice changes nothing.
  * A pair that gets evidence is decayed to `now` first; the others keep their scores as of their
@@ -154,9 +184,10 @@ export function ingest(state: RelationsState, evidence: Evidence, now: number): 
 
   const worth = new Map(Object.keys(pairs).map((key) => [key, weight(decayed(pairs[key], now))]))
   const kept = [...worth.keys()].filter((key) => worth.get(key)! >= DROP_BELOW)
+  const place = places(kept, (key) => worth.get(key)!)
   const dropped = new Set(
     kept
-      .sort((a, b) => worth.get(a)! - worth.get(b)! || byKey(a, b))
+      .sort((a, b) => place.get(a)! - place.get(b)! || byKey(a, b))
       .slice(0, Math.max(0, kept.length - MAX_PAIRS)),
   )
 
@@ -186,7 +217,7 @@ type Way = { score: number; lastAt: number }
 type Between = { a: string; b: string; ab: Way; ba: Way }
 
 const isMutual = (x: number, y: number) =>
-  Math.min(x, y) >= MUTUAL_MIN && Math.abs(x - y) <= MUTUAL_RATIO * Math.max(x, y)
+  atLeast(Math.min(x, y), MUTUAL_MIN) && Math.abs(x - y) <= MUTUAL_RATIO * Math.max(x, y) * (1 + SLACK)
 
 /** The relations among `botIds` as of `now`: the main hierarchy, the secondary lines, a structure name. */
 export function infer(state: RelationsState, botIds: readonly string[], now: number): { edges: Edge[]; structure: Structure } {
@@ -226,17 +257,19 @@ export function infer(state: RelationsState, botIds: readonly string[], now: num
 
   // Design 6.2: each bot's parent is its one strongest delegator, net at least 2; a tie at the top
   // leaves it without one. The strongest go in first; one that would close a cycle stays secondary.
-  const best = new Map<string, Line[]>()
+  const candidates = new Map<string, Line[]>()
   for (const line of lines) {
-    if (line.kind !== 'delegates' || line.mutual || line.net < PARENT_MIN) continue
-    const top = best.get(line.to)
-    if (top === undefined || line.net > top[0].net) best.set(line.to, [line])
-    else if (line.net === top[0].net) top.push(line)
+    if (line.kind !== 'delegates' || line.mutual || !atLeast(line.net, PARENT_MIN)) continue
+    candidates.set(line.to, [...(candidates.get(line.to) ?? []), line])
   }
-  const chosen = [...best.values()]
-    .filter((top) => top.length === 1)
-    .map((top) => top[0])
-    .sort((x, y) => y.net - x.net || byKey(x.to, y.to) || byKey(x.from, y.from))
+  const chosen: Line[] = []
+  for (const those of candidates.values()) {
+    const top = Math.max(...those.map((line) => line.net))
+    const best = those.filter((line) => alike(line.net, top))
+    if (best.length === 1) chosen.push(best[0])
+  }
+  const place = places(chosen, (line) => -line.net)
+  chosen.sort((x, y) => place.get(x)! - place.get(y)! || byKey(x.to, y.to) || byKey(x.from, y.from))
   const parent = new Map<string, string>()
   const closesCycle = (from: string, to: string) => {
     for (let at: string | undefined = from; at !== undefined; at = parent.get(at)) if (at === to) return true
