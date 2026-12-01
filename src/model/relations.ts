@@ -108,10 +108,29 @@ const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
 /** How many counted item keys `seenItems` keeps; the oldest go first. */
 export const SEEN_ITEMS_MAX = 2000
+/** Scores halve every 7 days (design 5.2). */
+export const HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000
+/** A pair worth less than this, both kinds together, is dropped. */
+export const DROP_BELOW = 0.25
+/** At most this many pairs are kept: over it, the weakest go, the lower pair key first on a tie. */
+export const MAX_PAIRS = 500
+
+/**
+ * A pair's scores as of `now`, halved for every `HALF_LIFE_MS` since its `lastAt` (and never grown
+ * when `now` is earlier). `ingest` and `infer` both decay through here.
+ */
+function decayed(p: PairScores, now: number): PairScores {
+  const factor = 2 ** (-Math.max(0, now - p.lastAt) / HALF_LIFE_MS)
+  return { delegates: p.delegates * factor, asks: p.asks * factor, lastAt: p.lastAt }
+}
+
+const weight = (p: PairScores) => p.delegates + p.asks
 
 /**
  * New evidence added to the stored scores at `now`. Mail counts once by `sequence` (only above
  * `lastSequence`), an item once by its key (`seenItems`), so the same read twice changes nothing.
+ * A pair that gets evidence is decayed to `now` first; the others keep their scores as of their
+ * `lastAt`. Then pairs worth less than `DROP_BELOW` at `now` go, and the weakest over `MAX_PAIRS`.
  */
 export function ingest(state: RelationsState, evidence: Evidence, now: number): RelationsState {
   const mails = new Map(evidence.mails.filter((m) => m.sequence > state.lastSequence).map((m) => [m.sequence, m]))
@@ -129,14 +148,22 @@ export function ingest(state: RelationsState, evidence: Evidence, now: number): 
 
   const pairs: Record<string, PairScores> = { ...state.pairs }
   for (const [key, sum] of added) {
-    const old = pairs[key] ?? { delegates: 0, asks: 0, lastAt: now }
+    const old = key in pairs ? decayed(pairs[key], now) : { delegates: 0, asks: 0 }
     pairs[key] = { delegates: old.delegates + sum.delegates, asks: old.asks + sum.asks, lastAt: now }
   }
+
+  const worth = new Map(Object.keys(pairs).map((key) => [key, weight(decayed(pairs[key], now))]))
+  const kept = [...worth.keys()].filter((key) => worth.get(key)! >= DROP_BELOW)
+  const dropped = new Set(
+    kept
+      .sort((a, b) => worth.get(a)! - worth.get(b)! || byKey(a, b))
+      .slice(0, Math.max(0, kept.length - MAX_PAIRS)),
+  )
 
   return {
     schema: 1,
     lastSequence: Math.max(state.lastSequence, evidence.lastSequence ?? -1),
-    pairs: Object.fromEntries(Object.keys(pairs).sort(byKey).map((k) => [k, pairs[k]])),
+    pairs: Object.fromEntries(kept.filter((k) => !dropped.has(k)).sort(byKey).map((k) => [k, pairs[k]])),
     seenItems: [...state.seenItems, ...newKeys].slice(-SEEN_ITEMS_MAX),
   }
 }
@@ -165,9 +192,10 @@ const isMutual = (x: number, y: number) =>
 export function infer(state: RelationsState, botIds: readonly string[], now: number): { edges: Edge[]; structure: Structure } {
   const known = new Set(botIds)
   const between: Record<Kind, Map<string, Between>> = { delegates: new Map(), asks: new Map() }
-  for (const [key, scores] of Object.entries(state.pairs)) {
+  for (const [key, stored] of Object.entries(state.pairs)) {
     const [from, to] = key.split('|')
-    if (!known.has(from) || !known.has(to)) continue
+    const scores = decayed(stored, now)
+    if (!known.has(from) || !known.has(to) || weight(scores) < DROP_BELOW) continue
     const [a, b] = from < to ? [from, to] : [to, from]
     for (const kind of ['delegates', 'asks'] as const) {
       if (scores[kind] <= 0) continue

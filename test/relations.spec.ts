@@ -126,3 +126,68 @@ test('an item made by another bot counts once, however often it is read', () => 
   assert.deepEqual(again.pairs, once.pairs)
   assert.equal(again.seenItems.length, 1)
 })
+
+// --- Decay, dropping and the pair limit (AC-7) ----------------------------------------------------
+
+/** Evidence of `points` delegation from bot `from` to bot `to`, as one mail each. */
+function handoffs(list: [from: number, to: number, points: number][], firstSequence = 1): Evidence {
+  return {
+    lastSequence: firstSequence + list.length - 1,
+    mails: list.map(([from, to, points], i) => ({ sequence: firstSequence + i, from: botId(from), to: botId(to), kind: 'delegates', points })),
+    items: [],
+  }
+}
+
+const NO_EVIDENCE: Evidence = { lastSequence: null, mails: [], items: [] }
+
+test('scores halve every 7 days, in what infer reports and in what new evidence adds to', () => {
+  const bots = [botId(1), botId(2)]
+  const state = ingest(emptyRelationsState(), handoffs([[1, 2, 4]]), T0)
+  assert.equal(infer(state, bots, T0 + 7 * DAY).edges[0].score, 2)
+  assert.equal(infer(state, bots, T0 + 14 * DAY).edges[0].score, 1)
+  const later = ingest(state, handoffs([[1, 2, 3]], 2), T0 + 7 * DAY)
+  assert.deepEqual(later.pairs[`${botId(1)}|${botId(2)}`], { delegates: 5, asks: 0, lastAt: T0 + 7 * DAY })
+  assert.equal(infer(later, bots, T0 + 14 * DAY).edges[0].score, 2.5)
+})
+
+test('a pair whose decayed score falls below 0.25 is dropped, and infer no longer shows it', () => {
+  // 3 points: 3 × 2^(−25/7) ≈ 0.252 stays, 3 × 2^(−26/7) ≈ 0.229 goes.
+  const bots = [botId(1), botId(2)]
+  const state = ingest(emptyRelationsState(), handoffs([[1, 2, 3]]), T0)
+  assert.equal(Object.keys(ingest(state, NO_EVIDENCE, T0 + 25 * DAY).pairs).length, 1)
+  assert.deepEqual(ingest(state, NO_EVIDENCE, T0 + 26 * DAY).pairs, {})
+  assert.equal(infer(state, bots, T0 + 25 * DAY).edges.length, 1)
+  assert.deepEqual(infer(state, bots, T0 + 26 * DAY), { edges: [], structure: 'flat' })
+})
+
+test('over 500 pairs, the smallest go first, and between equal ones the lower pair key goes first', () => {
+  const list: [number, number, number][] = []
+  for (let from = 1; from <= 30 && list.length < 499; from++) {
+    for (let to = 1; to <= 30 && list.length < 499; to++) if (from !== to) list.push([from, to, 5])
+  }
+  // Two weakest pairs with equal scores; the one with the lower key is dropped.
+  list.push([41, 42, 1], [40, 42, 1])
+  const state = ingest(emptyRelationsState(), handoffs(list), T0)
+  assert.equal(Object.keys(state.pairs).length, 500)
+  assert.equal(state.pairs[`${botId(40)}|${botId(42)}`], undefined)
+  assert.notEqual(state.pairs[`${botId(41)}|${botId(42)}`], undefined)
+  // A new, stronger pair pushes out the weakest that is left.
+  const next = ingest(state, handoffs([[50, 51, 2]], 600), T0)
+  assert.equal(Object.keys(next.pairs).length, 500)
+  assert.equal(next.pairs[`${botId(41)}|${botId(42)}`], undefined)
+  assert.notEqual(next.pairs[`${botId(50)}|${botId(51)}`], undefined)
+})
+
+test('the pair limit and dropping weigh scores decayed to now, not as stored', () => {
+  const list: [number, number, number][] = []
+  for (let to = 2; to <= 501; to++) list.push([1, to, 2])
+  const old = ingest(emptyRelationsState(), handoffs(list), T0)
+  assert.equal(Object.keys(old.pairs).length, 500)
+  // Stored, each old pair is 2 and outweighs a new 1; fourteen days later each is worth 0.5, so
+  // the new pair stays and the old pair with the lowest key goes.
+  const next = ingest(old, handoffs([[600, 601, 1]], 1000), T0 + 14 * DAY)
+  assert.equal(Object.keys(next.pairs).length, 500)
+  assert.notEqual(next.pairs[`${botId(600)}|${botId(601)}`], undefined)
+  assert.equal(next.pairs[`${botId(1)}|${botId(2)}`], undefined)
+  assert.notEqual(next.pairs[`${botId(1)}|${botId(3)}`], undefined)
+})
