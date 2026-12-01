@@ -101,16 +101,33 @@ const SHAPES: { [K in QueryKind]: Shape<Extract<Query, { kind: K }>> } = {
 const reject = (reason: string): ArgsResult => ({ ok: false, reason })
 
 /**
+ * A copy of `raw`'s own data fields, each read exactly once, or undefined when `raw` is not a
+ * plain object (an array, a class instance, an odd prototype) or has a getter or a symbol key.
+ * Checking the copy and building the arguments from it means the values that were checked are
+ * the values that run: nothing inherited, nothing that answers differently on a second read.
+ */
+function ownFields(raw: unknown): Record<string, unknown> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined
+  const proto: unknown = Object.getPrototypeOf(raw)
+  if (proto !== Object.prototype && proto !== null) return undefined
+  const copy: Record<string, unknown> = Object.create(null)
+  for (const key of Reflect.ownKeys(raw)) {
+    if (typeof key !== 'string') return undefined
+    const descriptor = Object.getOwnPropertyDescriptor(raw, key)
+    if (descriptor === undefined || !('value' in descriptor)) return undefined
+    copy[key] = descriptor.value
+  }
+  return copy
+}
+
+/**
  * The argument array for `query`, or why it is rejected. The query is checked field by field
  * even though it is typed: its values come from panel requests and CLI output. A reason names
  * the kind and field, never the value.
  */
 export function commandArgs(query: Query): ArgsResult {
-  const raw: unknown = query
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return reject('query is not an object')
-  }
-  const record = raw as Record<string, unknown>
+  const record = ownFields(query)
+  if (record === undefined) return reject('query is not a plain object of its own fields')
   const kind = record.kind
   if (typeof kind !== 'string' || !Object.hasOwn(SHAPES, kind)) {
     return reject('query kind is not allowed')
@@ -128,5 +145,5 @@ export function commandArgs(query: Query): ArgsResult {
       return reject(`${kind}: ${name} is not valid`)
     }
   }
-  return { ok: true, args: shape.args(query) }
+  return { ok: true, args: shape.args(record as Query) }
 }

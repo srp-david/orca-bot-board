@@ -157,6 +157,57 @@ test('rejects plugin keys outside the key pattern and any key with -- in it', ()
   }
 })
 
+test('a field whose value changes between reads never reaches the arguments', () => {
+  let reads = 0
+  const flipping = {
+    kind: 'bot.chats',
+    get bot() {
+      return reads++ === 0 ? BOT : '--all'
+    },
+  }
+  assert.ok(isRejected(flipping), 'a getter is not a plain field')
+  // A getter that always answers the same valid value is still not a plain field.
+  assert.ok(isRejected({ kind: 'bot.chats', get bot() { return BOT } }))
+  assert.ok(isRejected({ get kind() { return 'bot.list' } }))
+})
+
+test('fields inherited from a prototype are not the query\'s own and are rejected', () => {
+  assert.ok(isRejected(Object.create({ kind: 'bot.list' })))
+  assert.ok(isRejected(Object.assign(Object.create({ bot: BOT }), { kind: 'bot.chats' })))
+  assert.ok(isRejected(Object.assign(Object.create({ kind: 'bot.chats', bot: BOT }), {})))
+  // Optional fields too: an inherited cursor must not slip into the arguments.
+  assert.ok(isRejected(Object.assign(Object.create({ cursor: '--all' }), { kind: 'bot.item.list', bot: BOT })))
+})
+
+test('rejects objects that are not plain: class instances, odd prototypes, symbol keys', () => {
+  class Query { kind = 'bot.list' }
+  assert.ok(isRejected(new Query()))
+  assert.ok(isRejected(Object.assign(Object.create(Array.prototype), { kind: 'bot.list' })))
+  assert.ok(isRejected(Object.assign(new Date(0), { kind: 'bot.list' })))
+  assert.ok(isRejected({ kind: 'bot.list', [Symbol('extra')]: '--all' }))
+  const hidden = { kind: 'bot.list' }
+  Object.defineProperty(hidden, 'extra', { value: '--all', enumerable: false })
+  assert.ok(isRejected(hidden))
+  // A plain object without a prototype is still a plain query.
+  assert.deepEqual(argsOf(Object.assign(Object.create(null), { kind: 'bot.list' })), ['bot', 'list', '--json'])
+})
+
+test('the arguments are built from the values that were checked, read once', () => {
+  // A proxy that answers each field truthfully the first time and with '--all' after that.
+  const seen = new Set<PropertyKey>()
+  const target = { kind: 'bot.item.list', bot: BOT, cursor: 'c1' }
+  const sly = new Proxy(target, {
+    get(t, key) {
+      if (seen.has(key)) return '--all'
+      seen.add(key)
+      return Reflect.get(t, key)
+    },
+  })
+  const result = commandArgs(sly as unknown as Query)
+  assert.ok(result.ok)
+  assert.deepEqual(result.args, ['bot', 'item', 'list', '--bot', BOT, '--cursor', 'c1', '--json'])
+})
+
 test('a rejection names the problem without echoing the value', () => {
   const secret = 'secret value with spaces'
   const result = commandArgs({ kind: 'bot.item.list', bot: secret } as unknown as Query)

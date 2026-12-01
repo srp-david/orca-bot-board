@@ -102,6 +102,23 @@ test('a query not on the allowlist is rejected and the executor is never called'
   assert.deepEqual(calls, [])
 })
 
+test('a query with getters or inherited fields is rejected before the executor; a plain one is not', async () => {
+  const { calls, exec } = fakeExec()
+  const read = reader(exec).read
+  let reads = 0
+  const bad: unknown[] = [
+    { kind: 'bot.chats', get bot() { return reads++ === 0 ? BOT : '--all' } },
+    Object.create({ kind: 'bot.list' }),
+    Object.assign(Object.create({ bot: BOT }), { kind: 'bot.work.list' }),
+    Object.assign(Object.create({ kind: 'bot.item.list', bot: BOT }), { cursor: 'c1' }),
+  ]
+  for (const query of bad) assert.equal(errorOf(await read(query as Query)).code, 'rejected')
+  assert.deepEqual(calls, [])
+
+  assert.equal((await read({ kind: 'bot.chats', bot: BOT })).ok, true)
+  assert.deepEqual(calls.map((call) => call.args), [['bot', 'chats', '--bot', BOT, '--json']])
+})
+
 test('each allowed query passes one absolute path, its exact argument array and fixed options', async () => {
   const env = Object.freeze({ Path: 'C:\\Windows', ELECTRON_RUN_AS_NODE: '1' })
   const { calls, exec } = fakeExec(() => exited('{"ok":true}'))
