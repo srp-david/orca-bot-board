@@ -97,6 +97,39 @@ export type ApplyEditResult =
   | { ok: true; layout: Layout }
   | { ok: false; reason: LayoutErrorCode }
 
+export type BoardNode = {
+  botId: string
+  children: BoardNode[]
+}
+
+export type BoardGroupView = {
+  id: string
+  name: string
+  collapsed: boolean
+  roots: BoardNode[]
+}
+
+export type UnplacedBot = {
+  botId: string
+  suggestedParent: string | null
+}
+
+export type BoardView = {
+  readOnly: boolean
+  mode: LayoutMode
+  locked: boolean
+  groups: BoardGroupView[]
+  ungrouped: BoardNode[]
+  unplaced: UnplacedBot[]
+  edges: Edge[]
+}
+
+export type TouchLayoutResult = {
+  layout: Layout
+  changed: boolean
+  structuralChange: boolean
+}
+
 export function createEmptyLayout(): Layout {
   return {
     schema: LAYOUT_SCHEMA,
@@ -483,5 +516,262 @@ export function applyEdit(layout: Layout, op: LayoutOp, ctx: ApplyEditContext): 
       next.updatedAt = ctx.now
       return ok(next)
     }
+  }
+}
+
+function buildAutoRoots(graph: InferredGraph): BoardNode[] {
+  const parents = sanitizeInferredParents(graph)
+  const childrenMap = new Map<string, string[]>()
+  const rootIds: string[] = []
+
+  for (const id of graph.bots) {
+    const p = parents.get(id) ?? null
+    if (p === null) {
+      rootIds.push(id)
+    } else {
+      let list = childrenMap.get(p)
+      if (!list) {
+        list = []
+        childrenMap.set(p, list)
+      }
+      list.push(id)
+    }
+  }
+
+  const visited = new Set<string>()
+  const toNode = (id: string): BoardNode => {
+    visited.add(id)
+    const childIds = childrenMap.get(id) ?? []
+    const children: BoardNode[] = []
+    for (const cid of childIds) {
+      if (!visited.has(cid)) children.push(toNode(cid))
+    }
+    return { botId: id, children }
+  }
+
+  return rootIds.map(toNode)
+}
+
+type RootCandidate = { botId: string; promoted: boolean; order: number }
+
+function sortRootCandidates(list: RootCandidate[]): RootCandidate[] {
+  return list.sort((a, b) => {
+    const pDiff = (a.promoted ? 1 : 0) - (b.promoted ? 1 : 0)
+    if (pDiff !== 0) return pDiff
+    const oDiff = a.order - b.order
+    if (oDiff !== 0) return oDiff
+    return a.botId < b.botId ? -1 : a.botId > b.botId ? 1 : 0
+  })
+}
+
+/** Resolves the current graph and stored layout into a renderable BoardView (docs/design.md 5.3). */
+export function resolveBoard(graph: InferredGraph, layout: Layout, _now: number): BoardView {
+  if (layout.schema > LAYOUT_SCHEMA) {
+    return {
+      readOnly: true,
+      mode: 'auto',
+      locked: true,
+      groups: [],
+      ungrouped: buildAutoRoots(graph),
+      unplaced: [],
+      edges: graph.edges,
+    }
+  }
+
+  if (layout.mode === 'auto') {
+    return {
+      readOnly: false,
+      mode: 'auto',
+      locked: layout.locked,
+      groups: [],
+      ungrouped: buildAutoRoots(graph),
+      unplaced: [],
+      edges: graph.edges,
+    }
+  }
+
+  const presentSet = new Set(graph.bots)
+  const validGroupIds = new Set(layout.groups.map((g) => g.id))
+  const unplaced: UnplacedBot[] = []
+  const childrenByParent = new Map<string, string[]>()
+  const rootsByGroup = new Map<string, RootCandidate[]>()
+  for (const g of layout.groups) rootsByGroup.set(g.id, [])
+  const ungroupedRoots: RootCandidate[] = []
+
+  for (const id of graph.bots) {
+    if (!Object.hasOwn(layout.bots, id)) {
+      const candidate = graph.parent[id] ?? null
+      const suggestedParent =
+        candidate !== null && candidate !== id && presentSet.has(candidate) ? candidate : null
+      unplaced.push({ botId: id, suggestedParent })
+      continue
+    }
+
+    const entry = layout.bots[id]
+    const parentPresent =
+      entry.parent !== null &&
+      entry.parent !== id &&
+      presentSet.has(entry.parent) &&
+      Object.hasOwn(layout.bots, entry.parent)
+
+    if (parentPresent && entry.parent !== null) {
+      let list = childrenByParent.get(entry.parent)
+      if (!list) {
+        list = []
+        childrenByParent.set(entry.parent, list)
+      }
+      list.push(id)
+    } else {
+      const promoted = entry.parent !== null
+      const rawGroup = promoted ? rootGroupOf(layout.bots, id) : entry.group
+      const groupId = rawGroup !== null && validGroupIds.has(rawGroup) ? rawGroup : null
+      const item: RootCandidate = { botId: id, promoted, order: entry.order }
+      if (groupId !== null) {
+        rootsByGroup.get(groupId)!.push(item)
+      } else {
+        ungroupedRoots.push(item)
+      }
+    }
+  }
+
+  for (const list of childrenByParent.values()) {
+    list.sort((a, b) => compareByOrder(layout.bots, a, b))
+  }
+
+  const visited = new Set<string>()
+  const toNode = (id: string): BoardNode => {
+    visited.add(id)
+    const childIds = childrenByParent.get(id) ?? []
+    const children: BoardNode[] = []
+    for (const cid of childIds) {
+      if (!visited.has(cid)) children.push(toNode(cid))
+    }
+    return { botId: id, children }
+  }
+
+  const groups: BoardGroupView[] = layout.groups.map((g) => ({
+    id: g.id,
+    name: g.name,
+    collapsed: g.collapsed,
+    roots: sortRootCandidates(rootsByGroup.get(g.id)!).map((c) => toNode(c.botId)),
+  }))
+
+  const ungrouped = sortRootCandidates(ungroupedRoots).map((c) => toNode(c.botId))
+
+  return {
+    readOnly: false,
+    mode: 'manual',
+    locked: layout.locked,
+    groups,
+    ungrouped,
+    unplaced,
+    edges: graph.edges,
+  }
+}
+
+/** Updates `lastSeenAt` for present bots and prunes bots missing for >= 30 days. */
+export function touchLayout(
+  layout: Layout,
+  presentBotIds: readonly string[],
+  now: number,
+): TouchLayoutResult {
+  if (layout.schema > LAYOUT_SCHEMA || layout.mode === 'auto') {
+    return { layout, changed: false, structuralChange: false }
+  }
+
+  const presentSet = new Set(presentBotIds)
+  const validGroupIds = new Set(layout.groups.map((g) => g.id))
+  const expired = new Set<string>()
+
+  for (const [id, entry] of Object.entries(layout.bots)) {
+    if (!presentSet.has(id) && now - entry.lastSeenAt >= BOT_EXPIRE_MS) {
+      expired.add(id)
+    }
+  }
+
+  let changed = expired.size > 0
+  if (!changed) {
+    for (const id of presentSet) {
+      if (Object.hasOwn(layout.bots, id) && layout.bots[id].lastSeenAt !== now) {
+        changed = true
+        break
+      }
+    }
+  }
+  if (!changed) {
+    return { layout, changed: false, structuralChange: false }
+  }
+
+  const next = cloneLayout(layout)
+
+  // Compute target group for surviving children of expired parents before deletion.
+  const promotedGroup = new Map<string, string | null>()
+  if (expired.size > 0) {
+    for (const [id, entry] of Object.entries(layout.bots)) {
+      if (expired.has(id)) continue
+      if (entry.parent !== null && expired.has(entry.parent)) {
+        const g = rootGroupOf(layout.bots, id)
+        promotedGroup.set(id, g !== null && validGroupIds.has(g) ? g : null)
+      }
+    }
+    for (const id of expired) {
+      delete next.bots[id]
+    }
+  }
+
+  for (const id of presentSet) {
+    if (Object.hasOwn(next.bots, id)) {
+      next.bots[id].lastSeenAt = now
+    }
+  }
+
+  const affectedRootGroups = new Set<string | null>()
+  for (const [id, targetGroup] of promotedGroup) {
+    next.bots[id].parent = null
+    next.bots[id].group = targetGroup
+    affectedRootGroups.add(targetGroup)
+  }
+
+  if (expired.size > 0) {
+    // Renumber any root buckets that received promoted bots (real roots first, then promoted).
+    for (const groupId of affectedRootGroups) {
+      const candidates: RootCandidate[] = []
+      for (const [id, entry] of Object.entries(next.bots)) {
+        if (entry.parent === null && entry.group === groupId) {
+          candidates.push({ botId: id, promoted: promotedGroup.has(id), order: entry.order })
+        }
+      }
+      renumber(
+        next.bots,
+        sortRootCandidates(candidates).map((c) => c.botId),
+      )
+    }
+    // Also compact sibling orders in buckets that lost expired bots.
+    const seenParents = new Set<string | null>()
+    const seenGroups = new Set<string | null>()
+    for (const id of expired) {
+      const old = layout.bots[id]
+      if (old.parent !== null) {
+        if (!expired.has(old.parent) && Object.hasOwn(next.bots, old.parent)) {
+          seenParents.add(old.parent)
+        }
+      } else {
+        seenGroups.add(old.group)
+      }
+    }
+    for (const p of seenParents) {
+      renumber(next.bots, siblingsInBucket(next.bots, p, null))
+    }
+    for (const g of seenGroups) {
+      if (!affectedRootGroups.has(g)) {
+        renumber(next.bots, siblingsInBucket(next.bots, null, g))
+      }
+    }
+  }
+
+  return {
+    layout: next,
+    changed: true,
+    structuralChange: expired.size > 0,
   }
 }

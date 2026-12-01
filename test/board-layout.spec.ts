@@ -2,10 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   applyEdit,
+  BOT_EXPIRE_MS,
   createEmptyLayout,
   LAYOUT_ERROR_CODES,
   LAYOUT_SCHEMA,
+  resolveBoard,
+  touchLayout,
   type ApplyEditContext,
+  type Edge,
   type InferredGraph,
   type Layout,
   type LayoutOp,
@@ -405,3 +409,113 @@ test('AC-1: 1000 seeded random valid and invalid edits preserve all layout invar
   assert.ok(appliedCount > 200, `expected many valid edits, got ${appliedCount}`)
   assert.ok(rejectedCount > 200, `expected many rejected edits, got ${rejectedCount}`)
 })
+
+test('AC-3: resolveBoard surfaces unplaced bots with suggestedParent and promotes children of missing parents', () => {
+  const edge: Edge = {
+    from: BOT_1,
+    to: BOT_2,
+    kind: 'delegates',
+    score: 5,
+    mutual: false,
+    lastAt: NOW,
+  }
+  const initialBots = [BOT_1, BOT_2, BOT_3]
+  const initialGraph: InferredGraph = {
+    bots: initialBots,
+    parent: { [BOT_1]: null, [BOT_2]: BOT_1, [BOT_3]: BOT_2 },
+    edges: [edge],
+  }
+
+  // Create group 'Ops' and put BOT_1 (with subtree BOT_2 -> BOT_3) into it
+  let layout = createEmptyLayout()
+  const r1 = applyEdit(layout, { kind: 'groupCreate', name: 'Ops' }, {
+    knownBotIds: initialBots,
+    graph: initialGraph,
+    now: NOW,
+  })
+  assert.equal(r1.ok, true)
+  const g1 = r1.layout.groups[0].id
+  const r2 = applyEdit(r1.layout, { kind: 'setGroup', botId: BOT_1, groupId: g1 }, {
+    knownBotIds: initialBots,
+    graph: initialGraph,
+    now: NOW,
+  })
+  assert.equal(r2.ok, true)
+  layout = r2.layout
+
+  // 1) New bot BOT_4 arrives (inferred parent BOT_1); BOT_1 disappears temporarily (< 30 days)
+  const day10 = NOW + 10 * 24 * 60 * 60 * 1000
+  const graphMissingParent: InferredGraph = {
+    bots: [BOT_2, BOT_3, BOT_4],
+    parent: { [BOT_2]: null, [BOT_3]: BOT_2, [BOT_4]: BOT_2 },
+    edges: [edge],
+  }
+  const viewMissing = resolveBoard(graphMissingParent, layout, day10)
+  assert.equal(viewMissing.readOnly, false)
+  assert.equal(viewMissing.mode, 'manual')
+  assert.deepEqual(viewMissing.unplaced, [{ botId: BOT_4, suggestedParent: BOT_2 }])
+  assert.deepEqual(viewMissing.ungrouped, [])
+  assert.equal(viewMissing.groups.length, 1)
+  // BOT_2's parent (BOT_1) disappeared -> BOT_2 appears as root of BOT_1's group (g1), keeping child BOT_3
+  assert.deepEqual(viewMissing.groups[0].roots, [
+    { botId: BOT_2, children: [{ botId: BOT_3, children: [] }] },
+  ])
+  // Stored layout must remain unmodified
+  assert.equal(layout.bots[BOT_2].parent, BOT_1)
+  assert.equal(layout.bots[BOT_2].group, null)
+
+  // 2) Before 30 days, BOT_1 reappears -> returns to original place with BOT_2 under it
+  const day29 = NOW + 29 * 24 * 60 * 60 * 1000
+  const touchedBefore30 = touchLayout(layout, [BOT_2, BOT_3], day29)
+  assert.equal(touchedBefore30.structuralChange, false)
+  assert.ok(Object.hasOwn(touchedBefore30.layout.bots, BOT_1), 'BOT_1 kept before 30 days')
+
+  const graphReturned: InferredGraph = {
+    bots: [BOT_1, BOT_2, BOT_3],
+    parent: { [BOT_1]: null, [BOT_2]: BOT_1, [BOT_3]: BOT_2 },
+    edges: [edge],
+  }
+  const viewReturned = resolveBoard(graphReturned, touchedBefore30.layout, day29)
+  assert.deepEqual(viewReturned.groups[0].roots, [
+    {
+      botId: BOT_1,
+      children: [{ botId: BOT_2, children: [{ botId: BOT_3, children: [] }] }],
+    },
+  ])
+
+  // 3) At 30 days absent, touchLayout deletes BOT_1 and promotes BOT_2 to root of g1 cleanly
+  const day30 = NOW + BOT_EXPIRE_MS
+  const pruned = touchLayout(touchedBefore30.layout, [BOT_2, BOT_3], day30)
+  assert.equal(pruned.changed, true)
+  assert.equal(pruned.structuralChange, true)
+  assert.equal(Object.hasOwn(pruned.layout.bots, BOT_1), false)
+  assert.equal(pruned.layout.bots[BOT_2].parent, null)
+  assert.equal(pruned.layout.bots[BOT_2].group, g1)
+  assertLayoutInvariants(pruned.layout)
+
+  // If BOT_1 reappears after being pruned, it is now unplaced
+  const viewAfterPrune = resolveBoard(graphReturned, pruned.layout, day30 + 1000)
+  assert.deepEqual(viewAfterPrune.unplaced, [{ botId: BOT_1, suggestedParent: null }])
+})
+
+test('AC-6 (pure): resolveBoard shows readOnly auto layout when schema is newer', () => {
+  const graph = makeGraph([BOT_1, BOT_2], { [BOT_1]: null, [BOT_2]: BOT_1 })
+  const futureLayout: Layout = {
+    ...createEmptyLayout(),
+    schema: LAYOUT_SCHEMA + 2,
+    mode: 'manual',
+    locked: false,
+    groups: [{ id: 'g-1', name: 'Ignored', collapsed: false }],
+    bots: {},
+  }
+  const view = resolveBoard(graph, futureLayout, NOW)
+  assert.equal(view.readOnly, true)
+  assert.equal(view.mode, 'auto')
+  assert.equal(view.locked, true)
+  assert.deepEqual(view.groups, [])
+  assert.deepEqual(view.unplaced, [])
+  assert.deepEqual(view.ungrouped, [
+    { botId: BOT_1, children: [{ botId: BOT_2, children: [] }] },
+  ])
+})
+
