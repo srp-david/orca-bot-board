@@ -1,0 +1,407 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import {
+  applyEdit,
+  createEmptyLayout,
+  LAYOUT_ERROR_CODES,
+  LAYOUT_SCHEMA,
+  type ApplyEditContext,
+  type InferredGraph,
+  type Layout,
+  type LayoutOp,
+} from '../src/board/layout.ts'
+
+// Demo-shaped UUIDs (docs/design.md 12.4)
+const botId = (n: number): string =>
+  `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+
+const BOT_1 = botId(1)
+const BOT_2 = botId(2)
+const BOT_3 = botId(3)
+const BOT_4 = botId(4)
+const BOT_5 = botId(5)
+
+const NOW = 1_790_000_000_000
+
+function makeGraph(
+  bots: string[],
+  parent: Record<string, string | null> = {},
+): InferredGraph {
+  return { bots, parent, edges: [] }
+}
+
+function makeCtx(
+  bots: string[],
+  parent: Record<string, string | null> = {},
+  extra: Partial<ApplyEditContext> = {},
+): ApplyEditContext {
+  return {
+    knownBotIds: bots,
+    graph: makeGraph(bots, parent),
+    now: NOW,
+    ...extra,
+  }
+}
+
+/** Checks every design 5.3 invariant on a Layout. */
+function assertLayoutInvariants(layout: Layout): void {
+  const groupIds = new Set<string>()
+  for (const g of layout.groups) {
+    assert.match(g.id, /^g-[0-9]{1,6}$/, `valid group id: ${g.id}`)
+    assert.ok(!groupIds.has(g.id), `unique group id: ${g.id}`)
+    groupIds.add(g.id)
+    assert.ok(g.name.trim().length >= 1 && g.name.length <= 40, `valid group name: ${g.name}`)
+  }
+  assert.ok(layout.groups.length <= 50, 'group count <= 50')
+
+  const botIds = new Set(Object.keys(layout.bots))
+  const siblingOrders = new Map<string, Set<number>>()
+
+  for (const [id, entry] of Object.entries(layout.bots)) {
+    // Valid parent reference or null
+    if (entry.parent !== null) {
+      assert.ok(botIds.has(entry.parent), `parent exists: ${id} -> ${entry.parent}`)
+      // Child bots must not have a group (docs/design.md 5.3)
+      assert.equal(entry.group, null, `child bot ${id} must have group: null`)
+    } else if (entry.group !== null) {
+      assert.ok(groupIds.has(entry.group), `root group exists: ${id} -> ${entry.group}`)
+    }
+
+    // No cycles in primary hierarchy
+    const seen = new Set<string>([id])
+    let cur = entry.parent
+    while (cur !== null) {
+      assert.ok(!seen.has(cur), `cycle detected involving ${id} -> ${cur}`)
+      seen.add(cur)
+      cur = layout.bots[cur]?.parent ?? null
+    }
+
+    // No duplicate sibling order within same parent or same root group
+    assert.ok(Number.isInteger(entry.order) && entry.order >= 0, `valid order for ${id}`)
+    const bucketKey = entry.parent !== null ? `p:${entry.parent}` : `g:${entry.group ?? ''}`
+    let orders = siblingOrders.get(bucketKey)
+    if (!orders) {
+      orders = new Set<number>()
+      siblingOrders.set(bucketKey, orders)
+    }
+    assert.ok(!orders.has(entry.order), `duplicate order ${entry.order} in bucket ${bucketKey}`)
+    orders.add(entry.order)
+  }
+}
+
+test('AC-2: first edit in auto mode materializes inferred layout without moving other bots', () => {
+  // Auto graph: BOT_1 -> BOT_2, BOT_1 -> BOT_3; BOT_4 is another root; BOT_5 is under BOT_4
+  const bots = [BOT_1, BOT_2, BOT_3, BOT_4, BOT_5]
+  const parent: Record<string, string | null> = {
+    [BOT_1]: null,
+    [BOT_2]: BOT_1,
+    [BOT_3]: BOT_1,
+    [BOT_4]: null,
+    [BOT_5]: BOT_4,
+  }
+  const initial = createEmptyLayout()
+  assert.equal(initial.mode, 'auto')
+  assert.equal(initial.locked, true)
+
+  // setLocked in auto mode must NOT switch to manual
+  const unlocked = applyEdit(initial, { kind: 'setLocked', locked: false }, makeCtx(bots, parent))
+  assert.equal(unlocked.ok, true)
+  assert.equal(unlocked.layout.mode, 'auto')
+  assert.deepEqual(unlocked.layout.bots, {})
+
+  // First structural edit: move BOT_5 under BOT_1
+  const edited = applyEdit(
+    unlocked.layout,
+    { kind: 'setParent', botId: BOT_5, parentId: BOT_1 },
+    makeCtx(bots, parent),
+  )
+  assert.equal(edited.ok, true)
+  const next = edited.layout
+  assert.equal(next.mode, 'manual')
+  assertLayoutInvariants(next)
+
+  // Unedited bots kept their exact parent, group, and relative sibling order
+  assert.equal(next.bots[BOT_1].parent, null)
+  assert.equal(next.bots[BOT_4].parent, null)
+  assert.ok(next.bots[BOT_1].order < next.bots[BOT_4].order, 'root relative order preserved')
+  assert.equal(next.bots[BOT_2].parent, BOT_1)
+  assert.equal(next.bots[BOT_3].parent, BOT_1)
+  assert.ok(next.bots[BOT_2].order < next.bots[BOT_3].order, 'child relative order preserved')
+
+  // Edited bot moved to end of BOT_1's children
+  assert.equal(next.bots[BOT_5].parent, BOT_1)
+  assert.equal(next.bots[BOT_5].group, null)
+  assert.ok(next.bots[BOT_3].order < next.bots[BOT_5].order)
+})
+
+test('AC-2: groupCreate in auto mode materializes auto layout into manual mode', () => {
+  const bots = [BOT_1, BOT_2]
+  const parent = { [BOT_1]: null, [BOT_2]: BOT_1 }
+  const res = applyEdit(
+    createEmptyLayout(),
+    { kind: 'groupCreate', name: 'Ops' },
+    makeCtx(bots, parent),
+  )
+  assert.equal(res.ok, true)
+  assert.equal(res.layout.mode, 'manual')
+  assert.equal(res.layout.groups.length, 1)
+  assert.equal(res.layout.groups[0].id, 'g-1')
+  assert.equal(res.layout.groups[0].name, 'Ops')
+  assert.equal(res.layout.bots[BOT_1].parent, null)
+  assert.equal(res.layout.bots[BOT_2].parent, BOT_1)
+  assertLayoutInvariants(res.layout)
+})
+
+test('setGroup accepts child bots and moves them with their subtree to root of target group', () => {
+  const bots = [BOT_1, BOT_2, BOT_3]
+  const parent = { [BOT_1]: null, [BOT_2]: BOT_1, [BOT_3]: BOT_2 }
+  const ctx = makeCtx(bots, parent)
+
+  const g = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: 'Team' }, ctx)
+  assert.equal(g.ok, true)
+  const groupId = g.layout.groups[0].id
+
+  const moved = applyEdit(g.layout, { kind: 'setGroup', botId: BOT_2, groupId }, ctx)
+  assert.equal(moved.ok, true)
+  assert.equal(moved.layout.bots[BOT_2].parent, null)
+  assert.equal(moved.layout.bots[BOT_2].group, groupId)
+  // BOT_3 remains under BOT_2 with group: null
+  assert.equal(moved.layout.bots[BOT_3].parent, BOT_2)
+  assert.equal(moved.layout.bots[BOT_3].group, null)
+  assertLayoutInvariants(moved.layout)
+})
+
+test('AC-7: rejects invalid UUIDs, unknown bots/groups, invalid group names, and >50 groups', () => {
+  const bots = [BOT_1, BOT_2]
+  const ctx = makeCtx(bots, { [BOT_1]: null, [BOT_2]: null })
+
+  // Materialize first with a group
+  const g1 = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: 'Alpha' }, ctx)
+  assert.equal(g1.ok, true)
+  let layout = g1.layout
+
+  // Invalid UUID
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setParent', botId: 'not-a-uuid', parentId: null }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_bot_id },
+  )
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setParent', botId: BOT_1, parentId: 'bad-id' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_bot_id },
+  )
+
+  // Unknown bot (valid UUID, not in knownBotIds)
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setParent', botId: BOT_3, parentId: null }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.unknown_bot },
+  )
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setParent', botId: BOT_1, parentId: BOT_3 }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.unknown_bot },
+  )
+
+  // Invalid group id format & unknown group
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setGroup', botId: BOT_1, groupId: 'group-1' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_id },
+  )
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'setGroup', botId: BOT_1, groupId: 'g-999' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.unknown_group },
+  )
+
+  // Group name length: 0, whitespace-only, 41 chars rejected; 1 and 40 accepted
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'groupCreate', name: '' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_name },
+  )
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'groupCreate', name: '   ' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_name },
+  )
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'groupCreate', name: 'a'.repeat(41) }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.invalid_group_name },
+  )
+  const ok1 = applyEdit(layout, { kind: 'groupCreate', name: 'x' }, ctx)
+  assert.equal(ok1.ok, true)
+  const ok40 = applyEdit(ok1.layout, { kind: 'groupCreate', name: 'b'.repeat(40) }, ctx)
+  assert.equal(ok40.ok, true)
+  layout = ok40.layout
+
+  // Fill up to 50 groups, then 51st must be rejected
+  for (let i = layout.groups.length; i < 50; i++) {
+    const r = applyEdit(layout, { kind: 'groupCreate', name: `G${i}` }, ctx)
+    assert.equal(r.ok, true)
+    layout = r.layout
+  }
+  assert.equal(layout.groups.length, 50)
+  assert.deepEqual(
+    applyEdit(layout, { kind: 'groupCreate', name: 'Overflow' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.group_limit },
+  )
+
+  // Cycle rejection (self and descendant)
+  const c1 = applyEdit(layout, { kind: 'setParent', botId: BOT_2, parentId: BOT_1 }, ctx)
+  assert.equal(c1.ok, true)
+  assert.deepEqual(
+    applyEdit(c1.layout, { kind: 'setParent', botId: BOT_1, parentId: BOT_1 }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.cycle },
+  )
+  assert.deepEqual(
+    applyEdit(c1.layout, { kind: 'setParent', botId: BOT_1, parentId: BOT_2 }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.cycle },
+  )
+})
+
+test('AC-6 (pure): applyEdit rejects all ops when schema is newer than supported', () => {
+  const futureLayout: Layout = {
+    ...createEmptyLayout(),
+    schema: LAYOUT_SCHEMA + 1,
+  }
+  const ctx = makeCtx([BOT_1], { [BOT_1]: null })
+  assert.deepEqual(
+    applyEdit(futureLayout, { kind: 'setLocked', locked: false }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.read_only },
+  )
+  assert.deepEqual(
+    applyEdit(futureLayout, { kind: 'groupCreate', name: 'Ops' }, ctx),
+    { ok: false, reason: LAYOUT_ERROR_CODES.read_only },
+  )
+})
+
+test('AC-1: 1000 seeded random valid and invalid edits preserve all layout invariants', () => {
+  // Deterministic Mulberry32 PRNG
+  let seed = 0x11_2026
+  const nextRand = (): number => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const randInt = (max: number): number => Math.floor(nextRand() * max)
+  const pick = <T>(arr: readonly T[]): T => arr[randInt(arr.length)]
+
+  const knownBots = Array.from({ length: 12 }, (_, i) => botId(i + 1))
+  const unknownBot = botId(999)
+  const initialGraph = makeGraph(knownBots.slice(0, 8), {
+    [knownBots[0]]: null,
+    [knownBots[1]]: knownBots[0],
+    [knownBots[2]]: knownBots[0],
+    [knownBots[3]]: knownBots[1],
+    [knownBots[4]]: null,
+    [knownBots[5]]: knownBots[4],
+    [knownBots[6]]: null,
+    [knownBots[7]]: null,
+  })
+
+  let layout = createEmptyLayout()
+  let backup: Layout | null = null
+  let appliedCount = 0
+  let rejectedCount = 0
+
+  for (let step = 0; step < 1000; step++) {
+    const botPool = [...knownBots, unknownBot, 'bad-uuid']
+    const groupPool: (string | null)[] = [
+      null,
+      ...layout.groups.map((g) => g.id),
+      'g-999999',
+      'invalid-group',
+    ]
+
+    const opKind = randInt(11)
+    let op: LayoutOp
+    switch (opKind) {
+      case 0:
+        op = {
+          kind: 'setParent',
+          botId: pick(botPool),
+          parentId: nextRand() < 0.25 ? null : pick(botPool),
+          ...(nextRand() < 0.5 ? { index: randInt(15) - 1 } : {}),
+        }
+        break
+      case 1:
+        op = {
+          kind: 'setGroup',
+          botId: pick(botPool),
+          groupId: pick(groupPool),
+          ...(nextRand() < 0.5 ? { index: randInt(10) - 1 } : {}),
+        }
+        break
+      case 2:
+        op = {
+          kind: 'place',
+          botId: pick(botPool),
+          target:
+            nextRand() < 0.5
+              ? { kind: 'parent', parentId: pick(botPool) }
+              : { kind: 'group', groupId: pick(groupPool) },
+          ...(nextRand() < 0.5 ? { index: randInt(10) } : {}),
+        }
+        break
+      case 3:
+        op = {
+          kind: 'groupCreate',
+          name: nextRand() < 0.15 ? '' : nextRand() < 0.15 ? 'x'.repeat(45) : `Group ${step}`,
+        }
+        break
+      case 4:
+        op = {
+          kind: 'groupRename',
+          groupId: pick(groupPool.filter((g): g is string => g !== null)),
+          name: nextRand() < 0.2 ? '   ' : `Renamed ${step}`,
+        }
+        break
+      case 5:
+        op = {
+          kind: 'groupDelete',
+          groupId: pick(groupPool.filter((g): g is string => g !== null)),
+        }
+        break
+      case 6:
+        op = {
+          kind: 'groupMove',
+          groupId: pick(groupPool.filter((g): g is string => g !== null)),
+          index: randInt(12) - 1,
+        }
+        break
+      case 7:
+        op = {
+          kind: 'groupCollapse',
+          groupId: pick(groupPool.filter((g): g is string => g !== null)),
+          collapsed: nextRand() < 0.5,
+        }
+        break
+      case 8:
+        op = { kind: 'setLocked', locked: nextRand() < 0.5 }
+        break
+      case 9:
+        op = { kind: 'reset' }
+        break
+      default:
+        op = { kind: 'restoreBackup' }
+        break
+    }
+
+    const res = applyEdit(layout, op, {
+      knownBotIds: knownBots,
+      graph: initialGraph,
+      now: NOW + step * 1000,
+      backup,
+    })
+
+    if (res.ok) {
+      appliedCount++
+      if (op.kind === 'reset') backup = layout
+      if (op.kind === 'restoreBackup') backup = null
+      layout = res.layout
+    } else {
+      rejectedCount++
+    }
+
+    assertLayoutInvariants(layout)
+  }
+
+  assert.ok(appliedCount > 200, `expected many valid edits, got ${appliedCount}`)
+  assert.ok(rejectedCount > 200, `expected many rejected edits, got ${rejectedCount}`)
+})
