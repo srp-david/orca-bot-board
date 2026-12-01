@@ -401,3 +401,103 @@ test('AC-4: overlapping saves never move the stored rev backwards and flush wait
   }
   store.dispose()
 })
+
+/** Storage holding a manual layout (rev 1, group A) that was then reset (rev 2) and saved. */
+async function storageAfterReset() {
+  const fake = makeFakeStorage()
+  const { clock } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  await store.load()
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+  await store.flush()
+  store.dispose()
+  return { fake, clock }
+}
+
+test('AC-5: of two concurrent restoreBackup requests only one succeeds', async () => {
+  const { fake, clock } = await storageAfterReset()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  const reads = holdCalls(fake.storage, 'get')
+
+  const first = store.apply(2, { kind: 'restoreBackup' }, CTX)
+  const second = store.apply(2, { kind: 'restoreBackup' }, CTX)
+  await reads.pump(Promise.all([first, second]))
+  const results = [await first, await second]
+
+  const restored = results.filter((r) => r.ok)
+  assert.equal(restored.length, 1, 'exactly one restore succeeds')
+  assert.deepEqual(groupNames(restored[0].ok ? restored[0].layout : undefined), ['A'])
+  assert.deepEqual(results.filter((r) => !r.ok), [{ ok: false, reason: 'conflict' }])
+
+  // A later request at the new rev finds no backup either
+  const again = await store.apply(3, { kind: 'restoreBackup' }, CTX)
+  assert.deepEqual(again, { ok: false, reason: LAYOUT_ERROR_CODES.no_backup })
+  await store.flush()
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false)
+  store.dispose()
+})
+
+test('AC-5: a restored backup whose delete failed is not restored again after restart', async () => {
+  const { fake, clock } = await storageAfterReset()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+
+  const realDelete = fake.storage.delete.bind(fake.storage)
+  let failNextDelete = true
+  fake.storage.delete = async (key) => {
+    if (failNextDelete) {
+      failNextDelete = false
+      throw new Error('temporary failure')
+    }
+    await realDelete(key)
+  }
+
+  const restored = await store.apply(2, { kind: 'restoreBackup' }, CTX)
+  assert.equal(restored.ok && restored.layout.rev, 3)
+  await assert.rejects(store.flush(), /temporary failure/)
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 3, 'main key saved first')
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), true, 'backup left behind by the failed delete')
+  store.dispose()
+
+  // Restart: the leftover backup counts as consumed
+  const restarted = createLayoutStore({ storage: fake.storage, clock })
+  const loaded = await restarted.load()
+  assert.equal(loaded.rev, 3)
+  assert.deepEqual(groupNames(loaded), ['A'])
+  const second = await restarted.apply(3, { kind: 'restoreBackup' }, CTX)
+  assert.deepEqual(second, { ok: false, reason: LAYOUT_ERROR_CODES.no_backup })
+  await restarted.flush()
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false, 'consumed backup removed')
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 3, 'stored layout unchanged')
+  restarted.dispose()
+})
+
+test('AC-5: restore works right after reset (lastSeenAt-only touch keeps it) but not after another edit', async () => {
+  const { fake, clock } = await storageAfterReset()
+
+  // reset -> touch that only refreshes lastSeenAt -> restore succeeds
+  const touched = createLayoutStore({ storage: fake.storage, clock })
+  await touched.touch([BOT_1, BOT_2], clock.now() + 1000)
+  assert.equal((await touched.load()).rev, 2, 'touch without structural change keeps rev')
+  const ok = await touched.apply(2, { kind: 'restoreBackup' }, CTX)
+  assert.equal(ok.ok, true)
+  assert.deepEqual(groupNames(ok.ok ? ok.layout : undefined), ['A'])
+  touched.dispose()
+
+  // reset -> any edit that raises rev -> restore is no longer offered, also after restart
+  const { fake: fake2, clock: clock2 } = await storageAfterReset()
+  const edited = createLayoutStore({ storage: fake2.storage, clock: clock2 })
+  assert.equal((await edited.apply(2, { kind: 'setLocked', locked: false }, CTX)).ok, true)
+  assert.deepEqual(await edited.apply(3, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  await edited.flush()
+  edited.dispose()
+  const reopened = createLayoutStore({ storage: fake2.storage, clock: clock2 })
+  assert.deepEqual(await reopened.apply(3, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  reopened.dispose()
+})

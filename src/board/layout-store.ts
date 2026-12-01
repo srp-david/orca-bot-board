@@ -198,9 +198,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   }
 
   function scheduleSave(): void {
-    if (readOnly) return
-    dirty = true
-    if (timer !== null) return
+    if (readOnly || timer !== null) return
     timer = clock.setTimeout(() => {
       timer = null
       // A failed save keeps working from memory and retries on the next change (docs/design.md 11).
@@ -273,16 +271,24 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     return cloneLayout(current)
   }
 
-  async function ensureBackupLoaded(): Promise<void> {
-    if (backupLoaded) return
-    const raw = await storage.get(LAYOUT_BACKUP_KEY)
-    if (raw !== null && raw !== undefined) {
-      const record = loadStoredRecord(raw)
-      backup = record.readOnly ? null : record.layout
-    } else {
-      backup = null
+  /**
+   * The backup is live only right after a reset (docs/design.md 7.4): reset stores it with
+   * rev = (main rev after reset) + 1. Once the main rev reaches it (a restore, or any later change
+   * that raises rev), it is consumed and removed, even when an earlier delete failed.
+   */
+  async function liveBackup(): Promise<Layout | null> {
+    if (!backupLoaded) {
+      const raw = await storage.get(LAYOUT_BACKUP_KEY)
+      const record = raw === null || raw === undefined ? null : loadStoredRecord(raw)
+      backup = record === null || record.readOnly ? null : record.layout
+      backupLoaded = true
     }
-    backupLoaded = true
+    if (backup !== null && backup.rev <= current.rev) {
+      backup = null
+      backupAction = { kind: 'delete' }
+      scheduleSave()
+    }
+    return backup
   }
 
   function apply(baseRev: number, op: LayoutOp, ctx: StoreContext): Promise<StoreApplyResult> {
@@ -298,30 +304,27 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     if (baseRev !== current.rev) {
       return { ok: false, reason: 'conflict' }
     }
-    if (op.kind === 'restoreBackup' && !readOnly) {
-      await ensureBackupLoaded()
-    }
-
     const res = applyEdit(current, op, {
       knownBotIds: ctx.knownBotIds,
       graph: ctx.graph,
       now: clock.now(),
-      backup,
+      backup: op.kind === 'restoreBackup' && !readOnly ? await liveBackup() : null,
     })
     if (!res.ok) return res
 
-    const previous = current
+    const nextRev = current.rev + 1
     if (op.kind === 'reset') {
-      backup = cloneLayout(previous)
+      backup = { ...cloneLayout(current), rev: nextRev + 1 }
       backupLoaded = true
-      backupAction = { kind: 'set', layout: cloneLayout(previous) }
+      backupAction = { kind: 'set', layout: cloneLayout(backup) }
     } else if (op.kind === 'restoreBackup') {
+      // Main key is written before the backup is deleted; the restored rev marks it consumed.
       backup = null
-      backupLoaded = true
       backupAction = { kind: 'delete' }
     }
 
-    current = { ...res.layout, rev: current.rev + 1 }
+    current = { ...res.layout, rev: nextRev }
+    dirty = true
     scheduleSave()
     notify(current)
     return { ok: true, layout: cloneLayout(current) }
@@ -338,14 +341,11 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     const res = touchLayout(current, botIds, now ?? clock.now())
     if (!res.changed) return
 
-    if (res.structuralChange) {
-      current = { ...res.layout, rev: current.rev + 1 }
-      scheduleSave()
-      notify(current)
-    } else {
-      current = res.layout
-      scheduleSave()
-    }
+    // rev rises only when the layout itself changes (docs/design.md 5.3), not for lastSeenAt.
+    current = res.structuralChange ? { ...res.layout, rev: current.rev + 1 } : res.layout
+    dirty = true
+    scheduleSave()
+    if (res.structuralChange) notify(current)
   }
 
   function onChange(cb: (layout: Layout) => void): () => void {
