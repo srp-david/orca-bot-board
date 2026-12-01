@@ -6,6 +6,7 @@ import {
   createEmptyLayout,
   LAYOUT_ERROR_CODES,
   LAYOUT_SCHEMA,
+  parseLayoutApplyInput,
   resolveBoard,
   touchLayout,
   type ApplyEditContext,
@@ -518,4 +519,94 @@ test('AC-6 (pure): resolveBoard shows readOnly auto layout when schema is newer'
     { botId: BOT_1, children: [{ botId: BOT_2, children: [] }] },
   ])
 })
+
+test('place, groupRename, groupMove, groupCollapse, and groupDelete maintain expected board view', () => {
+  const ctx = makeCtx([BOT_1, BOT_2, BOT_3], { [BOT_1]: null, [BOT_2]: null })
+  // Initial graph only has BOT_1 and BOT_2; BOT_3 is a newly discovered unplaced bot.
+  const ctxWithUnplaced: ApplyEditContext = {
+    knownBotIds: [BOT_1, BOT_2, BOT_3],
+    graph: makeGraph([BOT_1, BOT_2], { [BOT_1]: null, [BOT_2]: null }),
+    now: NOW,
+  }
+
+  let res = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: 'Alpha' }, ctxWithUnplaced)
+  assert.equal(res.ok, true)
+  res = applyEdit(res.layout, { kind: 'groupCreate', name: 'Beta' }, ctxWithUnplaced)
+  assert.equal(res.ok, true)
+
+  // Move BOT_1 into Alpha (g-1), place unplaced BOT_3 under BOT_1, rename & collapse & reorder groups
+  res = applyEdit(res.layout, { kind: 'setGroup', botId: BOT_1, groupId: 'g-1' }, ctxWithUnplaced)
+  assert.equal(res.ok, true)
+  res = applyEdit(
+    res.layout,
+    { kind: 'place', botId: BOT_3, target: { kind: 'parent', parentId: BOT_1 }, index: 0 },
+    ctxWithUnplaced,
+  )
+  assert.equal(res.ok, true)
+  // Placing an already placed bot is rejected
+  assert.deepEqual(
+    applyEdit(
+      res.layout,
+      { kind: 'place', botId: BOT_3, target: { kind: 'group', groupId: null } },
+      ctxWithUnplaced,
+    ),
+    { ok: false, reason: LAYOUT_ERROR_CODES.bot_already_placed },
+  )
+
+  res = applyEdit(res.layout, { kind: 'groupRename', groupId: 'g-1', name: 'Operations' }, ctx)
+  assert.equal(res.ok, true)
+  res = applyEdit(res.layout, { kind: 'groupCollapse', groupId: 'g-1', collapsed: true }, ctx)
+  assert.equal(res.ok, true)
+  res = applyEdit(res.layout, { kind: 'groupMove', groupId: 'g-2', index: 0 }, ctx)
+  assert.equal(res.ok, true)
+  assert.deepEqual(
+    res.layout.groups.map((g) => ({ id: g.id, name: g.name, collapsed: g.collapsed })),
+    [
+      { id: 'g-2', name: 'Beta', collapsed: false },
+      { id: 'g-1', name: 'Operations', collapsed: true },
+    ],
+  )
+
+  // Delete g-1 -> BOT_1 moves to ungrouped (bots are not deleted), BOT_3 stays child of BOT_1
+  res = applyEdit(res.layout, { kind: 'groupDelete', groupId: 'g-1' }, ctx)
+  assert.equal(res.ok, true)
+  assert.equal(res.layout.groups.length, 1)
+  assert.equal(res.layout.bots[BOT_1].group, null)
+  assert.equal(res.layout.bots[BOT_3].parent, BOT_1)
+  assert.equal(res.layout.bots[BOT_3].group, null)
+  assertLayoutInvariants(res.layout)
+})
+
+test('parseLayoutApplyInput rejects malformed boundary payloads and accepts valid shapes', () => {
+  assert.equal(parseLayoutApplyInput(null).ok, false)
+  assert.equal(parseLayoutApplyInput({ baseRev: -1, op: { kind: 'reset' } }).ok, false)
+  assert.equal(parseLayoutApplyInput({ baseRev: 1.5, op: { kind: 'reset' } }).ok, false)
+  assert.equal(parseLayoutApplyInput({ baseRev: 0, op: { kind: 'nope' } }).ok, false)
+  assert.equal(
+    parseLayoutApplyInput({ baseRev: 0, op: { kind: 'setLocked', locked: 'yes' } }).ok,
+    false,
+  )
+  assert.equal(
+    parseLayoutApplyInput({ baseRev: 0, op: { kind: 'groupCreate', name: 'a'.repeat(300) } }).ok,
+    false,
+  )
+  assert.equal(
+    parseLayoutApplyInput({
+      baseRev: 0,
+      op: { kind: 'place', botId: BOT_1, target: { kind: 'both' } },
+    }).ok,
+    false,
+  )
+
+  const parsed = parseLayoutApplyInput({
+    baseRev: 2,
+    op: { kind: 'place', botId: BOT_1, target: { kind: 'group', groupId: null }, index: 0 },
+  })
+  assert.equal(parsed.ok, true)
+  assert.deepEqual(parsed.value, {
+    baseRev: 2,
+    op: { kind: 'place', botId: BOT_1, target: { kind: 'group', groupId: null }, index: 0 },
+  })
+})
+
 

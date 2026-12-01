@@ -130,6 +130,15 @@ export type TouchLayoutResult = {
   structuralChange: boolean
 }
 
+export type LayoutApplyInput = {
+  baseRev: number
+  op: LayoutOp
+}
+
+export type ParseLayoutApplyResult =
+  | { ok: true; value: LayoutApplyInput }
+  | { ok: false; detail: string }
+
 export function createEmptyLayout(): Layout {
   return {
     schema: LAYOUT_SCHEMA,
@@ -774,4 +783,117 @@ export function touchLayout(
     changed: true,
     structuralChange: expired.size > 0,
   }
+}
+
+const MAX_RAW_STRING_LEN = 256
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isNonNegSafeInt(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function isBoundedString(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= MAX_RAW_STRING_LEN
+}
+
+function parseOptionalIndex(value: unknown): { ok: true; index?: number } | { ok: false } {
+  if (value === undefined) return { ok: true }
+  if (!isNonNegSafeInt(value)) return { ok: false }
+  return { ok: true, index: value }
+}
+
+function parseLayoutOp(raw: unknown): LayoutOp | null {
+  if (!isPlainRecord(raw) || typeof raw.kind !== 'string') return null
+
+  switch (raw.kind) {
+    case 'setParent': {
+      if (!isBoundedString(raw.botId)) return null
+      if (raw.parentId !== null && !isBoundedString(raw.parentId)) return null
+      const idx = parseOptionalIndex(raw.index)
+      if (!idx.ok) return null
+      return idx.index === undefined
+        ? { kind: 'setParent', botId: raw.botId, parentId: raw.parentId }
+        : { kind: 'setParent', botId: raw.botId, parentId: raw.parentId, index: idx.index }
+    }
+
+    case 'setGroup': {
+      if (!isBoundedString(raw.botId)) return null
+      if (raw.groupId !== null && !isBoundedString(raw.groupId)) return null
+      const idx = parseOptionalIndex(raw.index)
+      if (!idx.ok) return null
+      return idx.index === undefined
+        ? { kind: 'setGroup', botId: raw.botId, groupId: raw.groupId }
+        : { kind: 'setGroup', botId: raw.botId, groupId: raw.groupId, index: idx.index }
+    }
+
+    case 'place': {
+      if (!isBoundedString(raw.botId) || !isPlainRecord(raw.target)) return null
+      const idx = parseOptionalIndex(raw.index)
+      if (!idx.ok) return null
+      let target: PlaceTarget
+      if (raw.target.kind === 'parent') {
+        if (!isBoundedString(raw.target.parentId)) return null
+        target = { kind: 'parent', parentId: raw.target.parentId }
+      } else if (raw.target.kind === 'group') {
+        if (raw.target.groupId !== null && !isBoundedString(raw.target.groupId)) return null
+        target = { kind: 'group', groupId: raw.target.groupId }
+      } else {
+        return null
+      }
+      return idx.index === undefined
+        ? { kind: 'place', botId: raw.botId, target }
+        : { kind: 'place', botId: raw.botId, target, index: idx.index }
+    }
+
+    case 'groupCreate': {
+      if (!isBoundedString(raw.name)) return null
+      return { kind: 'groupCreate', name: raw.name }
+    }
+
+    case 'groupRename': {
+      if (!isBoundedString(raw.groupId) || !isBoundedString(raw.name)) return null
+      return { kind: 'groupRename', groupId: raw.groupId, name: raw.name }
+    }
+
+    case 'groupDelete': {
+      if (!isBoundedString(raw.groupId)) return null
+      return { kind: 'groupDelete', groupId: raw.groupId }
+    }
+
+    case 'groupMove': {
+      if (!isBoundedString(raw.groupId) || !isNonNegSafeInt(raw.index)) return null
+      return { kind: 'groupMove', groupId: raw.groupId, index: raw.index }
+    }
+
+    case 'groupCollapse': {
+      if (!isBoundedString(raw.groupId) || typeof raw.collapsed !== 'boolean') return null
+      return { kind: 'groupCollapse', groupId: raw.groupId, collapsed: raw.collapsed }
+    }
+
+    case 'setLocked': {
+      if (typeof raw.locked !== 'boolean') return null
+      return { kind: 'setLocked', locked: raw.locked }
+    }
+
+    case 'reset':
+      return { kind: 'reset' }
+
+    case 'restoreBackup':
+      return { kind: 'restoreBackup' }
+
+    default:
+      return null
+  }
+}
+
+/** Boundary parser for `layout.apply` RPC payloads (docs/design.md 7.5, 9). */
+export function parseLayoutApplyInput(raw: unknown): ParseLayoutApplyResult {
+  if (!isPlainRecord(raw)) return { ok: false, detail: 'payload must be an object' }
+  if (!isNonNegSafeInt(raw.baseRev)) return { ok: false, detail: 'baseRev must be a non-negative integer' }
+  const op = parseLayoutOp(raw.op)
+  if (!op) return { ok: false, detail: 'invalid op shape' }
+  return { ok: true, value: { baseRev: raw.baseRev, op } }
 }

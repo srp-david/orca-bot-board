@@ -1,6 +1,11 @@
 // Runs src/worker.ts's activate(orca) over Orca's mock host (orca plugin test).
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
+import { LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import * as main from './worker'
+
+const BOT_1 = '00000000-0000-4000-8000-000000000001'
+const BOT_2 = '00000000-0000-4000-8000-000000000002'
 
 test('the worker activates and deactivates without asking the host for anything', async () => {
   const host = mockHost()
@@ -10,4 +15,144 @@ test('the worker activates and deactivates without asking the host for anything'
   assert.deepEqual(host.data().storage, {})
   await worker.deactivate()
   assert.deepEqual(host.calls, [])
+})
+
+test('AC-8: layout.get returns layout, layout.apply succeeds and posts layout.changed, conflict rejects', async () => {
+  main.setLayoutContextProvider(() => ({
+    knownBotIds: [BOT_1, BOT_2],
+    graph: {
+      bots: [BOT_1, BOT_2],
+      parent: { [BOT_1]: null, [BOT_2]: BOT_1 },
+      edges: [],
+    },
+  }))
+
+  const host = mockHost()
+  const worker = await mountWorker(main, { host })
+  try {
+    const initial = (await worker.request('layout.get')) as Layout
+    assert.equal(initial.schema, LAYOUT_SCHEMA)
+    assert.equal(initial.rev, 0)
+    assert.equal(initial.mode, 'auto')
+    assert.equal(initial.locked, true)
+
+    // Valid edit -> succeeds, rev becomes 1, layout.changed { rev: 1 } posted
+    const applied = (await worker.request('layout.apply', {
+      baseRev: 0,
+      op: { kind: 'groupCreate', name: 'Ops' },
+    })) as { layout: Layout }
+    assert.equal(applied.layout.rev, 1)
+    assert.equal(applied.layout.mode, 'manual')
+    assert.equal(applied.layout.groups[0].name, 'Ops')
+    assert.deepEqual(worker.posts, [{ event: 'layout.changed', payload: { rev: 1 } }])
+
+    // Conflict (stale baseRev 0) -> rejects with code 'conflict' and posts nothing new
+    await assert.rejects(
+      worker.request('layout.apply', {
+        baseRev: 0,
+        op: { kind: 'setLocked', locked: false },
+      }),
+      (err: unknown) => {
+        const e = err as { code?: string }
+        return e.code === 'conflict'
+      },
+    )
+    assert.equal(worker.posts.length, 1)
+
+    // Shape error -> rejects with code 'invalid_params'
+    await assert.rejects(
+      worker.request('layout.apply', {
+        baseRev: 1,
+        op: { kind: 'unknownOp' },
+      }),
+      (err: unknown) => {
+        const e = err as { code?: string }
+        return e.code === 'invalid_params'
+      },
+    )
+
+    // Semantic error (cycle) -> rejects with code 'invalid_params' and reason prefix in message
+    await assert.rejects(
+      worker.request('layout.apply', {
+        baseRev: 1,
+        op: { kind: 'setParent', botId: BOT_1, parentId: BOT_2 },
+      }),
+      (err: unknown) => {
+        const e = err as { code?: string; message?: string }
+        return (
+          e.code === 'invalid_params' &&
+          typeof e.message === 'string' &&
+          e.message.startsWith(`${LAYOUT_ERROR_CODES.cycle}:`)
+        )
+      },
+    )
+
+    // Semantic error (invalid group name) must NOT echo user input in error message
+    const secretLikeName = 'X'.repeat(41)
+    await assert.rejects(
+      worker.request('layout.apply', {
+        baseRev: 1,
+        op: { kind: 'groupCreate', name: secretLikeName },
+      }),
+      (err: unknown) => {
+        const e = err as { code?: string; message?: string }
+        return (
+          e.code === 'invalid_params' &&
+          typeof e.message === 'string' &&
+          e.message.startsWith(`${LAYOUT_ERROR_CODES.invalid_group_name}:`) &&
+          !e.message.includes(secretLikeName)
+        )
+      },
+    )
+
+    // layout.get reflects updated layout; deactivate flushes to storage with no refusals
+    const current = (await worker.request('layout.get')) as Layout
+    assert.equal(current.rev, 1)
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+    main.setLayoutContextProvider(null)
+  }
+
+  assert.equal((host.data().storage[LAYOUT_STORAGE_KEY] as Layout).rev, 1)
+})
+
+test('AC-8 + AC-6: worker refuses edits on unknown newer schema without overwriting storage', async () => {
+  const futureLayout = {
+    schema: LAYOUT_SCHEMA + 3,
+    rev: 4,
+    updatedAt: 1_790_000_000_000,
+    mode: 'manual',
+    locked: false,
+    groups: [],
+    bots: {},
+  }
+  const host = mockHost({
+    storage: { [LAYOUT_STORAGE_KEY]: futureLayout },
+  })
+  const worker = await mountWorker(main, { host })
+  try {
+    const loaded = (await worker.request('layout.get')) as Layout
+    assert.equal(loaded.schema, LAYOUT_SCHEMA + 3)
+
+    await assert.rejects(
+      worker.request('layout.apply', {
+        baseRev: 4,
+        op: { kind: 'setLocked', locked: true },
+      }),
+      (err: unknown) => {
+        const e = err as { code?: string; message?: string }
+        return (
+          e.code === 'invalid_params' &&
+          typeof e.message === 'string' &&
+          e.message.startsWith(`${LAYOUT_ERROR_CODES.read_only}:`)
+        )
+      },
+    )
+    assert.deepEqual(worker.posts, [])
+  } finally {
+    await worker.deactivate()
+  }
+
+  assert.deepEqual(host.data().storage[LAYOUT_STORAGE_KEY], futureLayout)
 })
