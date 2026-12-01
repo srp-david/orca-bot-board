@@ -38,13 +38,18 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
   const path = windows ? win32 : posix
   const exeName = windows ? 'orca.exe' : 'orca'
 
+  /**
+   * Whether `p` is absolute: under `/`, or on Windows under a drive or whole UNC root. Checked
+   * after normalizing, which can turn an incomplete `\\server` into a bare `\server`.
+   */
+  const absolute = (p: string): boolean =>
+    windows ? WINDOWS_ROOT.test(path.parse(path.normalize(p)).root) : p.startsWith('/')
+
   /** `candidate` normalized when it is absolute and named orca(.exe), otherwise undefined. */
   const accept = (candidate: string): string | undefined => {
-    if (!windows && !candidate.startsWith('/')) return undefined
+    if (!absolute(candidate)) return undefined
     const normalized = path.normalize(candidate)
-    const { root, base } = path.parse(normalized)
-    // Checked after normalizing, which can turn an incomplete `\\server` into a bare `\server`.
-    if (windows && !WINDOWS_ROOT.test(root)) return undefined
+    const { base } = path.parse(normalized)
     return (windows ? base.toLowerCase() : base) === exeName ? normalized : undefined
   }
 
@@ -62,7 +67,10 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
       ? path.join(path.dirname(execPath), 'resources', 'bin', exeName)
       : path.join(path.dirname(execPath), '..', 'Resources', 'bin', exeName),
     ...defaultInstall(platform, env, home),
-    ...pathFolders(platform, env).map((folder) => path.join(folder, exeName)),
+    // The folder itself is checked: joining a name onto a drive-relative `Q:` makes `Q:\orca.exe`.
+    ...pathFolders(platform, env)
+      .filter(absolute)
+      .map((folder) => path.join(folder, exeName)),
   ]
   for (const candidate of candidates) {
     const accepted = accept(candidate)

@@ -116,6 +116,22 @@ test('Windows: only a path under a drive root or a whole \\\\server\\share root 
   assert.deepEqual(run({ env: { Path: '\\\\server\\share' } }), { ok: true, path: '\\\\server\\share\\orca.exe' })
 })
 
+test('Windows: a PATH folder that is not itself under a drive or UNC root is never looked in', () => {
+  // execPath and home are relative, so only PATH folders can reach the file check.
+  const asked = (Path: string) => {
+    const fs = fakeFiles([])
+    findOrcaExe({ platform: 'win32', env: { Path }, home: '', execPath: 'Orca.exe', isFile: fs.isFile })
+    return fs.asked
+  }
+  // A drive-relative `Q:` means "the current folder on Q:", not the root of Q:.
+  assert.deepEqual(asked('Q:'), [])
+  assert.deepEqual(asked('Q:\\'), ['Q:\\orca.exe'])
+  for (const folder of ['Q:', 'q:', 'Q:.', '\\\\server', '\\\\server\\', '.', '..\\bin']) {
+    assert.deepEqual(asked(folder), [], folder)
+  }
+  assert.deepEqual(asked('Q:;Q:\\tools;\\\\server;\\\\server\\share'), ['Q:\\tools\\orca.exe', '\\\\server\\share\\orca.exe'])
+})
+
 test('Windows: the file name is matched without letter case and the path comes back normalized', () => {
   const orcaCli = 'E:/Tools/./CLI/../ORCA.EXE'
   assert.deepEqual(win(['E:\\Tools\\ORCA.EXE'], { orcaCli }).result, { ok: true, path: 'E:\\Tools\\ORCA.EXE' })
