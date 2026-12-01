@@ -18,7 +18,7 @@ orca plugin dev load tools/probe           # 출력된 --approve <지문>을 붙
 orca plugin open local.bot-board-probe --panel probe
 # 패널을 연 채로 사람이 사이드바 접기·창 숨기기·다른 탭·드래그·복사·패널 닫기를 한 뒤
 orca plugin logs local.bot-board-probe --json > logs.json
-node tools/probe/summarize-logs.mjs logs.json   # ADR 근거 줄(F1~F14)을 이 출력에서 옮김
+node tools/probe/summarize-logs.mjs logs.json   # ADR 근거 줄(F1~F10, F12, F14)을 이 출력에서 옮김. 세기만 하고 원인은 적지 않음
 orca plugin dev request local.bot-board-probe probe.env --json
 orca plugin dev request local.bot-board-probe probe.workspaces --json
 # 화면이 그 작업공간으로 바뀝니다. id는 probe.workspaces 결과의 것

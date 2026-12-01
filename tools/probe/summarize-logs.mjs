@@ -28,7 +28,8 @@ for (const l of has(/ vis=/)) {
   vis[`${v[1]}/${v[2]}`] = (vis[`${v[1]}/${v[2]}`] ?? 0) + 1
 }
 console.log(`F3-F6 visibilitychange=${count(/visibilitychange/)} pagehide=${count(/pagehide/)} resize=${count(/ resize /)} visibilityStates=${JSON.stringify(vis)}`)
-// Frame lifetimes: each boot starts a new document; last panel line shows when it was last heard.
+// Per boot line: its time, the last panel line after it, and the hb lines in between. Counts only; the log
+// cannot say which operation started a document or whether an earlier one was dropped.
 const frames = []
 for (const l of panel) {
   if (/boot inline-script/.test(l.line)) frames.push({ boot: l, last: l, hb: 0 })
@@ -38,7 +39,7 @@ for (const l of panel) {
   }
 }
 frames.forEach((f, i) => console.log(`F3-F6 frame${i + 1} boot=${t(f.boot)} lastHeard=${t(f.last)} hb=${f.hb}`))
-console.log(`F3-F6 frames=${frames.length} (a new document every time the panel came back)`)
+console.log(`F3-F6 boot=${frames.length} at ${frames.map((f) => t(f.boot)).join(', ')}`)
 
 // F7: held requests
 console.log(`F7 holdStart=${count(/hold start/)} holdAnswer=${count(/hold answer/)} holdAbort=${count(/hold abort/)} panelHoldResolved=${count(/hold resolved/)} panelHoldRejected=${count(/hold rejected/)}`)
