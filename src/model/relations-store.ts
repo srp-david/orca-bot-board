@@ -45,10 +45,17 @@ const ITEM_KEY = /^[0-9a-f]{16}$/
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 const isScore = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+/** Exactly these keys, no more: a key the store never writes means the value is not one it wrote. */
+const hasKeys = (v: Record<string, unknown>, keys: readonly string[]) =>
+  Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k))
 
-/** A stored value as a state, or null when it is not schema 1 in the shape `relations.ts` writes. */
+/**
+ * A stored value as a state, or null when it is not schema 1 in exactly the shape `relations.ts`
+ * writes: one key it does not write, at the top or in a pair, and none of the value is used.
+ */
 function parseState(value: unknown): RelationsState | null {
   if (!isRecord(value) || value.schema !== 1) return null
+  if (!hasKeys(value, ['schema', 'lastSequence', 'pairs', 'seenItems'])) return null
   const { lastSequence, pairs, seenItems } = value
   if (typeof lastSequence !== 'number' || !Number.isSafeInteger(lastSequence) || lastSequence < -1) return null
   if (!isRecord(pairs) || Object.keys(pairs).length > MAX_PAIRS) return null
@@ -59,7 +66,7 @@ function parseState(value: unknown): RelationsState | null {
   for (const key of Object.keys(pairs).sort()) {
     const ids = key.match(PAIR_KEY)
     const p = pairs[key]
-    if (ids === null || ids[1] === ids[2] || !isRecord(p)) return null
+    if (ids === null || ids[1] === ids[2] || !isRecord(p) || !hasKeys(p, ['delegates', 'asks', 'lastAt'])) return null
     if (!isScore(p.delegates) || !isScore(p.asks) || typeof p.lastAt !== 'number' || !Number.isFinite(p.lastAt)) return null
     parsed[key] = { delegates: p.delegates, asks: p.asks, lastAt: p.lastAt }
   }

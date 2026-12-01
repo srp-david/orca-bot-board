@@ -133,7 +133,41 @@ const unusable: [string, unknown][] = [
   ['a score that is not a number', { ...good, pairs: { [`${BOT_A}|${BOT_B}`]: { ...goodPair, delegates: '3' } } }],
   ['a pair without lastAt', { ...good, pairs: { [`${BOT_A}|${BOT_B}`]: { delegates: 3, asks: 0 } } }],
   ['a seen item that is not a hash', { ...good, seenItems: ['00000000-0000-4000-8000-00000000aa01'] }],
+  ['a seen item that is not text', { ...good, seenItems: [{ key: '0123456789abcdef' }] }],
 ]
+
+// Keys the store never writes mean the value is not ours, or carries text relations.v1 must not
+// hold: none of it is trusted, the mail cursor included.
+const foreign: [string, unknown][] = [
+  ['a key the store does not write at the top level', { ...good, lastSequence: 50, body: 'synthetic' }],
+  ['a key the store does not write in a pair', { ...good, lastSequence: 50, pairs: { [`${BOT_A}|${BOT_B}`]: { ...goodPair, payload: 'synthetic' } } }],
+]
+
+for (const [what, value] of foreign) {
+  test(`a stored value with ${what} is reset: its cursor is not used, and the first change is saved over it`, async () => {
+    const { storage, writes, data } = fakeStorage({ [RELATIONS_STORAGE_KEY]: value })
+    const clock = fakeClock()
+    const store = createRelationsStore({ storage, clock })
+    await store.load()
+    assert.equal(store.current().restored, 'reset')
+    assert.deepEqual(store.current().state, { schema: 1, lastSequence: -1, pairs: {}, seenItems: [] })
+
+    await store.update({}, T0)
+    await store.flush()
+    assert.equal(relationsWrites(writes), 0)
+    assert.deepEqual(data.get(RELATIONS_STORAGE_KEY), value)
+
+    // The hub demo's mail is numbered at or below the stored cursor of 50, and is counted all the same.
+    const reads = hubReads()
+    assert.ok(reads.inbox!.data!.messages.every((m) => m.sequence <= 50))
+    clock.at = T0 + SECOND
+    await store.update(reads, clock.at)
+    assert.equal(store.current().relations?.structure, 'hub')
+    assert.ok(Object.keys(store.current().state.pairs).length > 0)
+    assert.equal(relationsWrites(writes), 1)
+    assert.deepEqual(data.get(RELATIONS_STORAGE_KEY), store.current().state)
+  })
+}
 
 for (const [what, value] of unusable) {
   test(`a stored value with ${what} is not used: the store starts empty and keeps the value until it has a change to save`, async () => {
