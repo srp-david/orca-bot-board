@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "result": {
+    "pluginKey": "local.bot-board-probe",
+    "lines": [
+      { "ts": 1000, "level": "info", "line": "1970-01-01T00:00:01.000Z +1ms [panel p1] 1970-01-01T00:00:01.000Z boot inline-script protocol=orca-plugin-frame:" },
+      { "ts": 4000, "level": "info", "line": "1970-01-01T00:00:04.000Z +3001ms [panel p1] 1970-01-01T00:00:04.000Z main.ts NOT loaded after 3s" }
+    ],
+    "cursor": 2
+  }
+}

@@ -19,7 +19,9 @@ console.log(`lines=${lines.length} panelLines=${panel.length} window=${new Date(
 
 // F1, F2
 console.log(`F1F2 boot=${count(/boot inline-script/)} mainLoaded=${count(/main\.ts loaded outside=/)} notLoaded=${count(/main\.ts NOT loaded/)} windowError=${count(/window error/)}`)
-console.log(`F1F2 quote: ${anon(has(/main\.ts loaded outside=/)[0].line.replace(/^.*\] \S+ /, ''))}`)
+// Quote the first success line; without one, the first failure line, so the other facts still print.
+const f1f2 = has(/main\.ts loaded outside=/)[0] ?? has(/main\.ts NOT loaded|window error/)[0]
+console.log(`F1F2 quote: ${f1f2 ? anon(f1f2.line.replace(/^.*\] \S+ /, '')) : '관측 없음'}`)
 
 // F3-F6: visibility
 const vis = {}
