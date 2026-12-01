@@ -17,6 +17,7 @@ import type {
   RawWorktree,
   RawWorktreePs,
 } from './guards.ts'
+import { truncate } from '../shared/text.ts'
 
 // --- Input ----------------------------------------------------------------------------------
 
@@ -61,8 +62,8 @@ const LIMIT = {
 } as const
 
 /** Every text bound for the panel goes through here. */
-function clean(text: string, _max: number): string {
-  return text
+function clean(text: string, max: number): string {
+  return truncate(text, max)
 }
 
 /** Ids are not cut, but they still must not carry a local path. */
