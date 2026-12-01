@@ -68,11 +68,32 @@ const ARRAY_COMMANDS: Record<string, string[]> = {
 /** Banned wherever they appear, even inside a longer word (`prefix_worker-stop`, `navigate-`). */
 const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
 
-/** Rule name, then its pattern: the name and its bracket or colon, any whitespace between. */
+/**
+ * A character that can go on a TypeScript name (ECMAScript IdentifierPart): letters and digits of
+ * any script, `_`, `$`, and the two zero-width joiners.
+ */
+const NAME_CHAR = '[\\p{ID_Continue}$\\u200C\\u200D]'
+
+/** `word` with no name character right before it, then `after` (by default: none right after it). */
+const wholeName = (word: string, after = `(?!${NAME_CHAR})`) =>
+  new RegExp(`(?<!${NAME_CHAR})${word}${after}`, 'gu')
+
+/**
+ * Rule name, then its pattern: the name and its bracket or colon, any whitespace between. The
+ * named APIs and the module itself count wherever they appear as a whole name, called or only
+ * imported; a longer name that contains one (`respawn(`, `child_process_count`, `$child_process`,
+ * `모형execFile`) does not.
+ */
 const PROCESS_SPAWNERS: [string, RegExp][] = [
-  ['exec(', /exec\s*\(/g],
-  ['spawn(', /spawn\s*\(/g],
-  ['shell:', /shell\s*:/g],
+  ['exec(', wholeName('exec', '\\s*\\(')],
+  ['spawn(', wholeName('spawn', '\\s*\\(')],
+  ['shell:', wholeName('shell', '\\s*:')],
+  ['execFile', wholeName('execFile')],
+  ['execFileSync', wholeName('execFileSync')],
+  ['execSync', wholeName('execSync')],
+  ['spawnSync', wholeName('spawnSync')],
+  ['fork(', wholeName('fork', '\\s*\\(')],
+  ['child_process', wholeName('child_process')],
 ]
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
