@@ -189,7 +189,7 @@ Orca 봇들의 상태를 오른쪽 사이드바 패널 하나에서 보는 **읽
 | **OrcaReader** | `read(query) → Result` (`query`는 정해진 종류 9개 중 하나) | 실행 파일 찾기, 환경 만들기, 허용목록, shell 없는 실행, 시간 제한, JSON 해석, 오류 분류 | 프로세스 실행기(진짜 / 가짜) |
 | **SnapshotBuilder** | `build(raw, relations, now) → Snapshot` (순수 함수) | 정규화, 주소 풀기, 관계 근거 수집, 이상 신호, 스코어보드, 글 자르기 | 없음(입력이 곧 테스트 자료) |
 | **Scheduler** | `setPresence(p)`, `refreshNow()`, `onRaw(cb)`, `stop()` | 토큰 버킷, 단계별 간격, 돌아가며 읽기, 급한 봇 우선, 실패 시 물러서기, 한가할 때 늘리기 | 시계(진짜 / 가짜), OrcaReader |
-| **Presence** | `report(panelId, active)`, `state()` | 패널 소식 시각, 시간 초과 판정, 패널 여러 개 합치기 | 시계 |
+| **Presence** | `report(panelId)`, `state()` | 패널 소식 시각, 시간 초과 판정, 패널 여러 개 합치기 | 시계 |
 | **BoardLayout** | `applyEdit(layout, op) → layout`, `resolveBoard(graph, layout) → BoardView` (둘 다 순수 함수) | 순환 방지, 미배치 판정, 사라진 봇 처리, 자동 배치의 구체화 | 없음 |
 | **BoardLayoutStore** | `load()`, `apply(baseRev, op)`, `onChange(cb)` | 저장, 버전 올리기, 이전 형식 옮기기, 되돌리기용 사본 | 저장소(Orca / 메모리) |
 | **Navigator** | `go(target) → { how }` | id 찾기, 경로 맞추기, 터미널 포커스 후 작업공간 열기 순서 | 호스트 호출 |
@@ -680,7 +680,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 - **앞당겨 읽기**: `bot list`의 채팅 수가 바뀐 봇은 `bot chats`를, 풀리지 않는 주소가 나온 경우에는 채팅 목록을 넓은 칸에서 먼저 읽습니다.
 - **이벤트**: `agent.status.changed`, `workspace.created/removed`가 오면 `worktree ps`를 다음 바퀴의 넓은 칸 맨 앞에 넣습니다. 이벤트가 몰려도 한 번으로 합칩니다.
 
-안 보일 때 한 바퀴(6회): 메일 1 + 항목 3(급한 봇 먼저) + 넓은 칸 2. 목적은 상태바 뱃지를 대략 맞게 유지하는 것입니다.
+안 보일 때 한 바퀴(6회): 메일 1 + 항목 3(급한 봇 먼저) + 넓은 칸 2. 목적은 상태바 뱃지를 대략 맞게 유지하는 것입니다. 넓은 칸 2개는 60초마다 읽는 세 가지(`bot list`·`worktree ps`·`orchestration worker-list`)가 차지하므로, 돌아가며 읽는 넓은 칸 자료(`automations list`·봇별 `bot work list`·봇별 `bot chats`)는 보일 때만 돕니다.
 
 **새로 고쳐지는 주기** (보일 때, 20초 바퀴)
 
