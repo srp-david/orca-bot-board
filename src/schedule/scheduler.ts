@@ -149,7 +149,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let settings = DEFAULT_SETTINGS
   /** The latest tier: it times the next turn, and off stops reading at once. */
   let tier: Tier = currentTier()
-  /** The tier the current (or last) turn started in: its plan and its bucket rate, to its end. */
+  /**
+   * The tier the current (or last) turn started in: its plan, to its end. The bucket takes this tier
+   * when the turn starts, but a refresh started later may change it for the turn's remaining reads.
+   */
   let turnTier: ReadingTier = tier === 'visible' ? 'visible' : 'hidden'
   // Made full on first use, in the tier of that moment: presence and settings are set by then.
   let bucketOrUndefined: TokenBucket | undefined
@@ -252,7 +255,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   /**
    * Notes the latest tier. The bucket's rate changes only when the next batch of reads starts, a
-   * turn or a refresh: a turn already going ends in the tier it started in.
+   * turn or a refresh; there is one bucket, so a turn already going then takes its remaining reads
+   * at the new rate too.
    */
   function syncTier() {
     const next = currentTier()
