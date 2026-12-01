@@ -68,8 +68,12 @@ const LIMIT = {
  */
 const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?:\\\\|(?<![\w:/])//)[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
 
-/** The characters a URL may hold (RFC 3986); a backslash is not one, so a Windows path ends it. */
-const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*`
+/**
+ * The characters a URL in text may hold: RFC 3986's, less the quote `'`, `)` and `]`, since a
+ * quote, a Markdown link or a bracket that closes ends the URL there (`<`, `>`, `"`, a space and a
+ * backslash are not URL characters at all). So a local path right after a URL is still found.
+ */
+const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#[@!$&(*+,;=%]*`
 
 /**
  * Scanned left to right, the first that matches at a place wins:

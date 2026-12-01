@@ -291,3 +291,56 @@ test('a link whose ref is a forward-slash UNC path is dropped, while the // of h
   assert.deepEqual(snap.items.find((i) => i.number === 7)!.links.map((l) => l.ref), ['https://example.org/docs//guide', 'http://example.org/a'])
   assert.equal(snap.bots[0].specialty, 'see https://example.org/docs//guide and http://example.org/a')
 })
+
+/**
+ * A URL in text ends at a space, a quote, `)`, `]`, `>` or `<`, so a Markdown link, a bracket or a
+ * quote that closes it also ends it, and a local path right after it is still hidden.
+ */
+const AFTER_URL: [string, string, string][] = [
+  ['a local link alone', '[파일](C:/Users/example/private/brief.txt)', '[파일](~)'],
+  [
+    'a local link right after an https link',
+    '[guide](https://example.org/guide)[file](C:/Users/example/private/brief.txt)',
+    '[guide](https://example.org/guide)[file](~)',
+  ],
+  [
+    'a quoted local path right after a quoted https URL',
+    "'https://example.org/guide','C:/Users/example/private/brief.txt'",
+    "'https://example.org/guide','~'",
+  ],
+  [
+    'Korean link labels around an https link and a local link',
+    '[도움말](https://example.org/guide)[첨부](C:/Users/example/private/brief.txt)',
+    '[도움말](https://example.org/guide)[첨부](~)',
+  ],
+  [
+    'a Markdown image linking to a local path',
+    '[![status](https://example.org/status.svg)](C:/Users/example/private/brief.txt)',
+    '[![status](https://example.org/status.svg)](~)',
+  ],
+]
+
+for (const [name, message, shown] of AFTER_URL) {
+  test(`${name}: the https target stays and the local path after it becomes ~`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    raw.inbox!.error = { code: 'io', message }
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.sources.find((s) => s.source === 'inbox')?.error?.message, shown)
+    assert.deepEqual(leaks(snap), [])
+  })
+}
+
+test('a URL ends at <, > and ], so a path after them is hidden too', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  raw.bots!.data!.bots[0].specialty = '<https://example.org/a>/home/example/x [https://example.org/b]C:\\Users\\example\\y'
+  assert.equal(build(raw, null, baseTime, null).bots[0].specialty, '<https://example.org/a>~ [https://example.org/b]~')
+})
+
+test('a link whose ref is an https URL followed by a local path is dropped', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const hubItem = raw.items![raw.bots!.data!.bots[0].id]!.data!.items.find((i) => i.number === 7)!
+  const link = (ref: string) => ({ kind: 'url', ref, state: null, title: null, active: null })
+  hubItem.links = [link('https://example.org/guide)[file](C:/Users/example/private/brief.txt)'), link('https://example.org/guide')]
+  const snap = build(raw, null, baseTime, null)
+  assert.deepEqual(snap.items.find((i) => i.number === 7)!.links.map((l) => l.ref), ['https://example.org/guide'])
+})
