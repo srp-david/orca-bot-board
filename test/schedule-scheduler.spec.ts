@@ -297,6 +297,27 @@ test('refreshNow skips data that is backing off, and reads the rest', async () =
   assert.deepEqual(secondsOf(reader.calls.filter(isKind('orchestration.inbox'))), [0, 20, 60])
 })
 
+for (const failingCount of [1, 2]) {
+  test(`50 bots, 5 urgent, ${failingCount} of them failing: the healthy urgent bots are read no less than when all are healthy`, async () => {
+    /** Item reads in an hour per urgent bot, with the first `bad` urgent bots always failing. */
+    const urgentHour = async (bad: number) => {
+      const fails = (q: Query) => q.kind === 'bot.item.list' && bots(bad).includes(q.bot)
+      const { clock, reader, scheduler, input } = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5], respond: failingWhere(fails).respond })
+      await clock.advance(HOUR)
+      await scheduler.stop()
+      const { counts } = itemReads(reader.calls.filter((c) => c.at < START + HOUR))
+      return input.urgentBotIds.map((id) => counts.get(id) ?? 0)
+    }
+    const healthy = await urgentHour(0)
+    const withFailing = await urgentHour(failingCount)
+    for (let i = failingCount; i < 5; i++) {
+      assert.ok(withFailing[i]! >= healthy[i]!, `all healthy ${healthy}, with ${failingCount} failing ${withFailing}`)
+    }
+    // the failing ones back off: 0, 20, 60, 140, 300 s, then every 5 minutes
+    for (let i = 0; i < failingCount; i++) assert.ok(withFailing[i]! <= 16, `${withFailing}`)
+  })
+}
+
 // --- AC-5: Presence decides the tier from the next turn ------------------------------------------
 
 /** Runs the clock in 15-second steps, calling `each` at the start of every step. */

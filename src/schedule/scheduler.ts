@@ -305,7 +305,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     // Items: up to two urgent bots, then the others in turn; urgent ones again if others run out.
     const urgentIds = new Set(input.urgentBotIds)
-    const urgent = oldestFirst(input.urgentBotIds.map(itemQuery))
+    // The urgent slots go to urgent bots that can be read now, not to ones backing off.
+    const urgent = oldestFirst(input.urgentBotIds.map(itemQuery).filter((q) => !backingOff(q)))
     const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
     const itemsEnd = plan.length + ITEM_SLOTS
     for (const query of [...urgent.slice(0, URGENT_SLOTS), ...others, ...urgent]) add(query, itemsEnd)
