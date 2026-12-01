@@ -15,10 +15,13 @@ const FORBIDDEN_KEYS = new Set([
   'orcaSessionId', 'address', 'conversationName', 'terminal',
 ])
 
-/** Local path shapes: drive letter, UNC, under a home folder, and `~/`. */
+/**
+ * Local path shapes: drive letter, UNC (`\\server\` or `//server/`, but not the `//` after a URL
+ * scheme's colon), under a home folder, and `~/`.
+ */
 const PATH_SHAPES: [string, RegExp][] = [
   ['drive', /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/],
-  ['unc', /\\\\[^\s\\]+\\/],
+  ['unc', /(?:\\\\|(?<![\w:/])\/\/)[^\s\\/]+[\\/]/],
   ['home', /(?<![\w.%-])[\\/](?:Users|home)[\\/][^\s\\/]+/i],
   ['tilde', /(?<![\w.~-])~[\\/]/],
 ]
@@ -27,6 +30,7 @@ const SAMPLE_PATHS = [
   'C:\\Users\\example\\work\\repo',
   'd:/data/example/notes.txt',
   '\\\\fileserver\\share\\example',
+  '//fileserver/share/example',
   '/home/example/project/src',
   '/Users/example/Documents/plan.md',
   '~/example/notes',
@@ -260,4 +264,30 @@ test('a URL inside text is kept whole, while a file:// URL in text is hidden', (
   const { raw, baseTime } = loadRaw('hub')
   raw.bots!.data!.bots[0].specialty = 'guide at https://example.org/~/guide, local copy file:///home/example/guide.html end'
   assert.equal(build(raw, null, baseTime, null).bots[0].specialty, 'guide at https://example.org/~/guide, local copy ~ end')
+})
+
+test('a UNC path written with forward slashes is hidden like one with backslashes, in quotes or not', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  raw.inbox!.error = { code: 'io', message: 'cannot open "//fileserver/share/example/brief.txt"' }
+  raw.bots!.data!.bots[0].specialty = 'logs at //fileserver/share/example/logs, done'
+  const snap = build(raw, null, baseTime, null)
+  assert.equal(snap.sources.find((s) => s.source === 'inbox')?.error?.message, 'cannot open "~"')
+  assert.equal(snap.bots[0].specialty, 'logs at ~, done')
+  const all = JSON.stringify(snap)
+  for (const part of ['fileserver', 'share/example', 'brief']) assert.ok(!all.includes(part), `${part} is not in the snapshot`)
+})
+
+test('a link whose ref is a forward-slash UNC path is dropped, while the // of http and https URLs is kept', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const hubItem = raw.items![raw.bots!.data!.bots[0].id]!.data!.items.find((i) => i.number === 7)!
+  const link = (ref: string) => ({ kind: 'url', ref, state: null, title: null, active: null })
+  hubItem.links = [
+    link('//fileserver/share/example/brief.txt'),
+    link('https://example.org/docs//guide'),
+    link('http://example.org/a'),
+  ]
+  raw.bots!.data!.bots[0].specialty = 'see https://example.org/docs//guide and http://example.org/a'
+  const snap = build(raw, null, baseTime, null)
+  assert.deepEqual(snap.items.find((i) => i.number === 7)!.links.map((l) => l.ref), ['https://example.org/docs//guide', 'http://example.org/a'])
+  assert.equal(snap.bots[0].specialty, 'see https://example.org/docs//guide and http://example.org/a')
 })

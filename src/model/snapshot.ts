@@ -61,8 +61,12 @@ const LIMIT = {
   other: 160,
 } as const
 
-/** Where a local path starts: a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`), a folder under a home (`/Users/`, `/home/`, `/root/`) or `~/`. */
-const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|\\\\[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
+/**
+ * Where a local path starts: a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`, or
+ * `//server/` as Windows also takes it, but not the `//` after a URL scheme's colon), a folder
+ * under a home (`/Users/`, `/home/`, `/root/`) or `~/`.
+ */
+const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?:\\\\|(?<![\w:/])//)[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
 
 /** The characters a URL may hold (RFC 3986); a backslash is not one, so a Windows path ends it. */
 const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]*`
