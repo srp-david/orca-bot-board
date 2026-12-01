@@ -158,6 +158,12 @@ test('a pair whose decayed score falls below 0.25 is dropped, and infer no longe
   assert.deepEqual(ingest(state, NO_EVIDENCE, T0 + 26 * DAY).pairs, {})
   assert.equal(infer(state, bots, T0 + 25 * DAY).edges.length, 1)
   assert.deepEqual(infer(state, bots, T0 + 26 * DAY), { edges: [], structure: 'flat' })
+  // 4 points are exactly 0.25 after 28 days and stay; a millisecond later they are below it and go.
+  const four = ingest(emptyRelationsState(), handoffs([[1, 2, 4]]), T0)
+  assert.equal(Object.keys(ingest(four, NO_EVIDENCE, T0 + 28 * DAY).pairs).length, 1)
+  assert.deepEqual(ingest(four, NO_EVIDENCE, T0 + 28 * DAY + 1).pairs, {})
+  assert.equal(infer(four, bots, T0 + 28 * DAY).edges[0].score, 0.25)
+  assert.deepEqual(infer(four, bots, T0 + 28 * DAY + 1).edges, [])
 })
 
 test('over 500 pairs, the smallest go first, and between equal ones the lower pair key goes first', () => {
@@ -289,6 +295,55 @@ test('equal nets through decayed scores go into the hierarchy in bot id order, s
   // 2 to 3 is the one that would close the cycle.
   const steps: [number, Points[]][] = [[T0, [[2, 3, 1], [3, 2, 1]]], [T0 + DAY, [[1, 2, 3], [2, 3, 4], [3, 2, 1], [3, 1, 3]]]]
   assert.deepEqual(inferSteps(steps, T0 + DAY).edges, ['1->2 delegates primary', '2->3 delegates', '3->1 delegates primary'])
+})
+
+/**
+ * Which end each `kind` line between demo bots `bot-a` and `bot-b` starts from, `low` or `high` by
+ * bot id, every day from the last mail's day to day 14. Mail is read on its `day` through
+ * evidenceFrom and ingest, as the worker reads it.
+ */
+function lineSources(steps: [day: number, list: [type: string, from: 'low' | 'high', to: 'low' | 'high'][]][], kind: 'delegates' | 'asks') {
+  const { raw, id, handle } = hubReads()
+  const [low, high] = ['bot-a', 'bot-b'].sort((x, y) => (id(x) < id(y) ? -1 : 1))
+  const end = { low, high }
+  let state = emptyRelationsState()
+  let sequence = 0
+  for (const [day, list] of steps) {
+    const mails = list.map(([type, from, to]) => mail(++sequence, type, handle(end[from]), handle(end[to])))
+    state = ingest(state, evidenceFrom(withInbox(raw, mails)), T0 + day * DAY)
+  }
+  const bots = raw.bots!.data!.bots.map((b) => b.id)
+  const sources: string[] = []
+  for (let day = steps.at(-1)![0]; day <= 14; day++) {
+    const line = infer(state, bots, T0 + day * DAY).edges.find((e) => e.kind === kind)!
+    sources.push(`day ${day}: ${line.from === id(low) ? 'low' : 'high'}`)
+  }
+  return sources
+}
+
+/** `day ${from}: low` to `day 14: low`. */
+const lowEvery = (from: number) => Array.from({ length: 15 - from }, (_, i) => `day ${from + i}: low`)
+
+// One handoff each way is a tie, and the line starts from the lower bot id (design 6.2) every day.
+// A question one way later decays that way's delegation in two steps instead of one, which can put
+// it a rounding error either side of the other way's.
+
+test('a delegation tie starts from the lower bot id every day after a question the higher one asks', () => {
+  assert.deepEqual(lineSources([[0, [['handoff', 'low', 'high'], ['handoff', 'high', 'low']]], [1, [['question', 'high', 'low']]]], 'delegates'), lowEvery(1))
+})
+
+test('a delegation tie starts from the lower bot id every day after a question the lower one asks', () => {
+  assert.deepEqual(lineSources([[0, [['handoff', 'low', 'high'], ['handoff', 'high', 'low']]], [1, [['question', 'low', 'high']]]], 'delegates'), lowEvery(1))
+})
+
+test('a delegation tie starts from the lower bot id every day after questions on two days', () => {
+  const tie: [number, [string, 'low' | 'high', 'low' | 'high'][]] = [0, [['handoff', 'low', 'high'], ['handoff', 'high', 'low']]]
+  assert.deepEqual(lineSources([tie, [1, [['question', 'high', 'low']]], [2, [['question', 'high', 'low']]]], 'delegates'), lowEvery(2))
+  assert.deepEqual(lineSources([tie, [1, [['question', 'high', 'low']]], [2, [['question', 'low', 'high']]]], 'delegates'), lowEvery(2))
+})
+
+test('a question tie starts from the lower bot id every day after a handoff one way', () => {
+  assert.deepEqual(lineSources([[0, [['question', 'low', 'high'], ['question', 'high', 'low']]], [1, [['handoff', 'high', 'low']]]], 'asks'), lowEvery(1))
 })
 
 test('questions are secondary lines only, however many', () => {

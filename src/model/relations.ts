@@ -128,26 +128,30 @@ const weight = (p: PairScores) => p.delegates + p.asks
 
 /**
  * Scores are decayed and summed in floating point, so a value exactly on a rule's boundary can come
- * out a rounding error either side, and two scores that are equal, or decayed alike, can stop
- * comparing equal. Every rule compares scores with this relative slack: far above rounding, far
- * below any difference evidence makes.
+ * out a rounding error either side, and two scores that are equal, or decayed along different paths
+ * (one way decayed again when it took other evidence), can stop comparing equal. Every rule
+ * compares scores through `compareScore`, with this relative slack: far above rounding, far below
+ * any difference evidence makes, and below one millisecond of decay (about 1.15e-9).
  */
 const SLACK = 1e-9
-/** `x` is at least `min`, rounding aside. */
-const atLeast = (x: number, min: number) => x >= min * (1 - SLACK)
-/** `x` and `y` are equal, rounding aside. */
-const alike = (x: number, y: number) => Math.abs(x - y) <= SLACK * Math.max(Math.abs(x), Math.abs(y))
+
+/** -1, 0 or 1 as score `x` is below, equal to or above `y` (a score or a threshold), rounding aside. */
+function compareScore(x: number, y: number): -1 | 0 | 1 {
+  if (Math.abs(x - y) <= SLACK * Math.max(Math.abs(x), Math.abs(y))) return 0
+  return x < y ? -1 : 1
+}
 
 /**
- * Each of `list`'s places by `value`, smallest first. A value alike to the smallest of a run shares
- * its place, so a sort by place and then by key breaks ties by key.
+ * Each of `list`'s places by `value`, smallest first. A value equal to the smallest of a run, by
+ * `compareScore`, shares its place, so a sort by place and then by key breaks ties by key.
  */
 function places<T>(list: readonly T[], value: (t: T) => number): Map<T, number> {
   const place = new Map<T, number>()
   let at = 0
   let first = Number.NaN
+  // Ordered exactly, then grouped by compareScore: it is not transitive, so it cannot sort.
   for (const t of [...list].sort((x, y) => value(x) - value(y))) {
-    if (!alike(value(t), first)) {
+    if (Number.isNaN(first) || compareScore(value(t), first) !== 0) {
       at++
       first = value(t)
     }
@@ -183,7 +187,7 @@ export function ingest(state: RelationsState, evidence: Evidence, now: number): 
   }
 
   const worth = new Map(Object.keys(pairs).map((key) => [key, weight(decayed(pairs[key], now))]))
-  const kept = [...worth.keys()].filter((key) => worth.get(key)! >= DROP_BELOW)
+  const kept = [...worth.keys()].filter((key) => compareScore(worth.get(key)!, DROP_BELOW) >= 0)
   const place = places(kept, (key) => worth.get(key)!)
   const dropped = new Set(
     kept
@@ -217,7 +221,7 @@ type Way = { score: number; lastAt: number }
 type Between = { a: string; b: string; ab: Way; ba: Way }
 
 const isMutual = (x: number, y: number) =>
-  atLeast(Math.min(x, y), MUTUAL_MIN) && Math.abs(x - y) <= MUTUAL_RATIO * Math.max(x, y) * (1 + SLACK)
+  compareScore(Math.min(x, y), MUTUAL_MIN) >= 0 && compareScore(Math.abs(x - y), MUTUAL_RATIO * Math.max(x, y)) <= 0
 
 /** The relations among `botIds` as of `now`: the main hierarchy, the secondary lines, a structure name. */
 export function infer(state: RelationsState, botIds: readonly string[], now: number): { edges: Edge[]; structure: Structure } {
@@ -226,31 +230,32 @@ export function infer(state: RelationsState, botIds: readonly string[], now: num
   for (const [key, stored] of Object.entries(state.pairs)) {
     const [from, to] = key.split('|')
     const scores = decayed(stored, now)
-    if (!known.has(from) || !known.has(to) || weight(scores) < DROP_BELOW) continue
+    if (!known.has(from) || !known.has(to) || compareScore(weight(scores), DROP_BELOW) < 0) continue
     const [a, b] = from < to ? [from, to] : [to, from]
     for (const kind of ['delegates', 'asks'] as const) {
-      if (scores[kind] <= 0) continue
+      if (compareScore(scores[kind], 0) <= 0) continue
       const pair = between[kind].get(pairKey(a, b)) ?? { a, b, ab: { score: 0, lastAt: 0 }, ba: { score: 0, lastAt: 0 } }
       pair[from === a ? 'ab' : 'ba'] = { score: scores[kind], lastAt: scores.lastAt }
       between[kind].set(pairKey(a, b), pair)
     }
   }
 
-  // Each kind's edge points the stronger way (the lower id on a tie); mutual says both ways are alike.
+  // Each kind's edge points the stronger way, from the lower id `a` on a tie, and carries the larger
+  // score and the difference as they are; mutual says both ways are alike.
   type Line = Edge & { net: number }
   const lines: Line[] = []
   for (const kind of ['delegates', 'asks'] as const) {
     for (const { a, b, ab, ba } of between[kind].values()) {
-      const [from, to, fwd, back] = ab.score >= ba.score ? [a, b, ab, ba] : [b, a, ba, ab]
+      const [from, to] = compareScore(ab.score, ba.score) >= 0 ? [a, b] : [b, a]
       lines.push({
         from,
         to,
         kind,
-        score: round2(fwd.score),
-        mutual: isMutual(fwd.score, back.score),
+        score: round2(Math.max(ab.score, ba.score)),
+        mutual: isMutual(ab.score, ba.score),
         primary: false,
-        lastAt: Math.max(fwd.lastAt, back.score > 0 ? back.lastAt : 0),
-        net: fwd.score - back.score,
+        lastAt: Math.max(...[ab, ba].filter((way) => compareScore(way.score, 0) > 0).map((way) => way.lastAt)),
+        net: Math.abs(ab.score - ba.score),
       })
     }
   }
@@ -259,13 +264,13 @@ export function infer(state: RelationsState, botIds: readonly string[], now: num
   // leaves it without one. The strongest go in first; one that would close a cycle stays secondary.
   const candidates = new Map<string, Line[]>()
   for (const line of lines) {
-    if (line.kind !== 'delegates' || line.mutual || !atLeast(line.net, PARENT_MIN)) continue
+    if (line.kind !== 'delegates' || line.mutual || compareScore(line.net, PARENT_MIN) < 0) continue
     candidates.set(line.to, [...(candidates.get(line.to) ?? []), line])
   }
   const chosen: Line[] = []
   for (const those of candidates.values()) {
     const top = Math.max(...those.map((line) => line.net))
-    const best = those.filter((line) => alike(line.net, top))
+    const best = those.filter((line) => compareScore(line.net, top) === 0)
     if (best.length === 1) chosen.push(best[0])
   }
   const place = places(chosen, (line) => -line.net)
