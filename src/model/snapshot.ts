@@ -578,6 +578,27 @@ function fitToSize(snapshot: Snapshot): Snapshot {
   return state.snapshot
 }
 
+// --- Revision -------------------------------------------------------------------------------
+
+/** JSON with every object's keys sorted, so key order never makes two contents differ. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>
+    return `{${Object.keys(record).sort().map((k) => `${JSON.stringify(k)}:${canonical(record[k])}`).join(',')}}`
+  }
+  return JSON.stringify(value)
+}
+
+/**
+ * What `rev` compares: all but `rev`, `builtAt`, and the read time of sources that are ok. A
+ * failing source's last good read time stays in, since the panel shows how long it has failed.
+ */
+function contentOf(snapshot: Snapshot): string {
+  const { rev: _rev, builtAt: _builtAt, ...content } = snapshot
+  return canonical({ ...content, sources: content.sources.map((s) => (s.ok ? { ...s, lastOkAt: null } : s)) })
+}
+
 // --- Build ----------------------------------------------------------------------------------
 
 /**
@@ -595,7 +616,8 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, lastAt: e.lastAt }))
 
-  return fitToSize({
+  // Sized with the larger of the two possible revs, so keeping prev's rev never makes it bigger.
+  const snapshot = fitToSize({
     rev: prev === null ? 1 : prev.rev + 1,
     builtAt: now,
     sources: buildSources(raw, index, items),
@@ -609,4 +631,5 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     score: buildScore(items, agents, automations),
     truncated: { items: false, flows: false, agents: false },
   })
+  return prev !== null && contentOf(snapshot) === contentOf(prev) ? { ...snapshot, rev: prev.rev } : snapshot
 }
