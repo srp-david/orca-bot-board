@@ -25,7 +25,8 @@ export type Snapshot = {
   graph: { edges: Edge[] } // inferred relations
   signals: Signal[] // stale or unusual states
   score: Score
-  truncated: { items: boolean; flows: boolean; agents: boolean }
+  // what was cut to fit 800 KiB; `questions`: some needs-you questions were cut to 400 characters
+  truncated: { items: boolean; flows: boolean; agents: boolean; questions: boolean }
 }
 
 export type Bot = {
@@ -53,7 +54,7 @@ export type Item = {
   madeByBotId: string | null
   question: null | {
     eventId: string
-    text: string // the whole question: up to 4000 characters, marked when cut
+    text: string // the whole question: up to 4000 characters, marked when cut (400 when truncated.questions)
     gist: string
     decisions: { question: string; replies: { label: string; detail?: string; recommended: boolean }[]; multi: boolean }[]
   }

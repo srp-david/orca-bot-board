@@ -1,7 +1,8 @@
 // AC-4: a Snapshot over 800 KiB (UTF-8 JSON) is cut down: oldest flows first, then agents (idle
 // before working, oldest first), then non-needs-you items (oldest first). Needs-you items all stay,
-// each with its whole question (up to 4000 code points). The large demo is far below the limit,
-// so these tests grow it.
+// each with its whole question (up to 4000 code points), unless they alone are too big: then their
+// questions are cut to 400 code points, oldest first, and `truncated.questions` is set. The large
+// demo is far below the limit, so these tests grow it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RawInput } from '../src/model/snapshot.ts'
@@ -82,7 +83,7 @@ test('the large demo is under 800 KiB and nothing is cut', () => {
   const { raw, baseTime } = loadRaw('large')
   const snap = build(raw, null, baseTime, null)
   assert.ok(bytesOf(snap) < LIMIT, `large demo is ${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: false, agents: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: false, agents: false, questions: false })
 })
 
 test('over the limit, the oldest flows go first and only flows are cut when that is enough', () => {
@@ -91,7 +92,7 @@ test('over the limit, the oldest flows go first and only flows are cut when that
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: false, questions: false })
   assert.equal(snap.agents.length, full.agents.length, 'agents untouched')
   assert.equal(snap.items.length, full.items.length, 'items untouched')
   assert.ok(snap.flows.length > 38 && snap.flows.length < 38 + 1200, `kept ${snap.flows.length} flows`)
@@ -107,7 +108,7 @@ test('when cutting all flows is not enough, agents go next: idle ones first, old
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, questions: false })
   assert.equal(snap.flows.length, 0, 'all flows go before any agent')
   assert.equal(snap.items.length, 23, 'items untouched')
 
@@ -136,7 +137,7 @@ test('when cutting flows and agents is not enough, non-needs-you items go oldest
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: true, flows: true, agents: true })
+  assert.deepEqual(snap.truncated, { items: true, flows: true, agents: true, questions: false })
   assert.equal(snap.flows.length, 0)
   assert.equal(snap.agents.length, 0)
 
@@ -165,4 +166,79 @@ test('cutting is deterministic: the same input gives the same snapshot', () => {
   const a = grownLarge(growth)
   const b = grownLarge(growth)
   assert.equal(JSON.stringify(build(a.raw, null, a.baseTime, null)), JSON.stringify(build(b.raw, null, b.baseTime, null)))
+})
+
+/**
+ * The hub demo with its open items replaced by `count` needs-you items spread over its six bots,
+ * item 1 the oldest, each asking a question of 4000 Hangul code points (12,000 bytes).
+ */
+function manyQuestions(count: number): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = loadRaw('hub')
+  const reads = Object.values(raw.items!).map((r) => r!.data!)
+  const seed = reads.flatMap((r) => r.items).find((i) => i.status === 'needs_you')!
+  for (const read of reads) {
+    read.items = []
+    read.counts = { needs_you: 0 }
+  }
+  for (let n = 1; n <= count; n++) {
+    const read = reads[(n - 1) % reads.length]
+    read.items.push({
+      ...structuredClone(seed),
+      uid: `00000000-0000-4000-8000-7${String(n).padStart(11, '0')}`,
+      number: n,
+      question: { ...structuredClone(seed.question!), eventId: `ev_q_${n}`, text: hangul(4000, n) },
+      lastActivityAt: baseTime - (count + 1 - n) * MIN,
+    })
+    read.counts.needs_you++
+  }
+  return { raw, baseTime }
+}
+
+test('when only needs-you items are left, their questions shrink to 400 code points, oldest first, and every item stays', () => {
+  const { raw, baseTime } = manyQuestions(90)
+  const snap = build(raw, null, baseTime, null)
+
+  assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, questions: true })
+  assert.deepEqual(snap.items.map((i) => i.number), Array.from({ length: 90 }, (_, i) => i + 1), 'all 90 needs-you items stay, oldest first')
+
+  const short = snap.items.filter((i) => [...i.question!.text].length === 400)
+  const whole = snap.items.filter((i) => [...i.question!.text].length === 4000)
+  assert.equal(short.length + whole.length, 90, 'a question is either whole or cut to 400')
+  assert.ok(short.length > 0 && whole.length > 0, `${short.length} cut, ${whole.length} whole`)
+  for (const item of short) assert.equal(item.question!.text, hangul(399, item.number) + '…')
+  for (const item of whole) assert.equal(item.question!.text, hangul(4000, item.number))
+  assert.ok(Math.max(...short.map((i) => i.number)) < Math.min(...whole.map((i) => i.number)), 'the oldest questions are cut first')
+
+  const seed = build(loadRaw('hub').raw, null, baseTime, null).items.find((i) => i.status === 'needs_you')!.question!
+  for (const item of snap.items) {
+    assert.equal(item.question!.gist, seed.gist)
+    assert.deepEqual(item.question!.decisions, seed.decisions)
+  }
+})
+
+test('a snapshot that fits keeps every question whole and questions unflagged', () => {
+  const { raw, baseTime } = manyQuestions(20)
+  const snap = build(raw, null, baseTime, null)
+  assert.equal(snap.truncated.questions, false)
+  assert.ok(snap.items.every((i) => i.question!.text === hangul(4000, i.number)))
+})
+
+// Measured: with the hub's needs-you item (one decision, three replies) and 4000-code-point
+// questions, 438 items fit in 800 KiB once their questions are cut. Past that the needs-you items
+// alone are too big; the snapshot comes back over the limit with nothing hidden.
+test('up to 438 needs-you items of the hub shape fit; 439 come back over the limit, every item and its cut question kept', () => {
+  const fits = (() => {
+    const { raw, baseTime } = manyQuestions(438)
+    return build(raw, null, baseTime, null)
+  })()
+  assert.ok(bytesOf(fits) <= LIMIT, `438 items: ${bytesOf(fits)} bytes`)
+  assert.equal(fits.items.length, 438)
+
+  const { raw, baseTime } = manyQuestions(439)
+  const over = build(raw, null, baseTime, null)
+  assert.ok(bytesOf(over) > LIMIT, `439 items: ${bytesOf(over)} bytes`)
+  assert.equal(over.items.length, 439, 'no needs-you item is dropped')
+  assert.ok(over.items.every((i) => i.question!.text === hangul(399, i.number) + '…'), 'every question is cut to 400')
+  assert.deepEqual(over.truncated, { items: false, flows: true, agents: true, questions: true })
 })

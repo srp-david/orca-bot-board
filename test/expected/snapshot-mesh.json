@@ -472,6 +472,7 @@
   "truncated": {
     "items": false,
     "flows": false,
-    "agents": false
+    "agents": false,
+    "questions": false
   }
 }

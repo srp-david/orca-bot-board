@@ -566,7 +566,7 @@ export const MAX_SNAPSHOT_BYTES = 800 * 1024
 
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length
 
-type Cuttable = keyof Snapshot['truncated']
+type Cuttable = 'items' | 'flows' | 'agents'
 
 /**
  * Drops `snapshot[key]` entries in `order` (indices) until the JSON fits. An entry's share of the
@@ -598,9 +598,41 @@ function dropOrder<T>(list: readonly T[], compare: (a: T, b: T) => number, keep:
   return [...list.keys()].filter((i) => !keep(list[i])).sort((a, b) => compare(list[a], list[b]) || a - b)
 }
 
+/** The length a needs-you question is cut to when nothing else is left to drop. */
+const SHORT_QUESTION = 400
+
+/**
+ * Cuts needs-you questions longer than `SHORT_QUESTION` to that length, oldest item first, until
+ * the JSON fits. The item, its gist and its choices stay; the panel reads the whole question from
+ * the item's history. A question's share of the JSON is its own string, and the flag going from
+ * `false` to `true` saves one byte, so `size` stays exact without serializing again.
+ */
+function shortenQuestions(snapshot: Snapshot, size: number): { snapshot: Snapshot; size: number } {
+  const order = dropOrder(snapshot.items, (a, b) => a.lastActivityAt - b.lastActivityAt,
+    (i) => i.question === null || [...i.question.text].length <= SHORT_QUESTION)
+  const items = [...snapshot.items]
+  let flagged = snapshot.truncated.questions
+  for (const i of order) {
+    if (size <= MAX_SNAPSHOT_BYTES) break
+    const item = items[i]
+    const question = item.question!
+    const text = truncate(question.text, SHORT_QUESTION)
+    size -= utf8Length(JSON.stringify(question.text)) - utf8Length(JSON.stringify(text))
+    items[i] = { ...item, question: { ...question, text } }
+    if (!flagged) {
+      size -= 1
+      flagged = true
+    }
+  }
+  if (flagged === snapshot.truncated.questions) return { snapshot, size }
+  return { snapshot: { ...snapshot, items, truncated: { ...snapshot.truncated, questions: true } }, size }
+}
+
 /**
  * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
- * first), then items that do not need you (oldest first). Needs-you items are never dropped.
+ * first), then items that do not need you (oldest first). Needs-you items are never dropped: when
+ * only they are left, their questions are cut to 400 code points, oldest first. A snapshot whose
+ * needs-you items alone are still too big is returned as it is, over the limit.
  */
 function fitToSize(snapshot: Snapshot): Snapshot {
   let state = { snapshot, size: utf8Length(JSON.stringify(snapshot)) }
@@ -611,6 +643,7 @@ function fitToSize(snapshot: Snapshot): Snapshot {
     Number(a.state === 'working') - Number(b.state === 'working') || since(a) - since(b)))
   state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
     a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
+  state = shortenQuestions(state.snapshot, state.size)
   return state.snapshot
 }
 
@@ -665,7 +698,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     graph: { edges },
     signals: [],
     score: buildScore(items, agents, automations),
-    truncated: { items: false, flows: false, agents: false },
+    truncated: { items: false, flows: false, agents: false, questions: false },
   })
   return prev !== null && contentOf(snapshot) === contentOf(prev) ? { ...snapshot, rev: prev.rev } : snapshot
 }
