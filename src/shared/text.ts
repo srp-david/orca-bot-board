@@ -1,7 +1,11 @@
 // Text helpers shared by the panel and the worker (docs/design.md 4.2).
 
-/** Characters that cannot be part of a folder name in a message: separators, space, quotes. */
-const NAME = '[^\\\\/\\s"\'`<>|:*?,;()\\[\\]{}]+'
+/**
+ * A user name in a message: everything up to the next slash, quote or line end. A name may
+ * have spaces, so with nothing to end it the words after it are masked too: better than
+ * leaving part of a name behind.
+ */
+const NAME = '[^\\\\/"\'`\\r\\n]+'
 
 /** Any user folder in the usual places, up to the user name: `C:\Users\<name>`, `/home/<name>`. */
 const USER_FOLDER = new RegExp(`(?:[A-Za-z]:)?[\\\\/](?:Users|home)[\\\\/]${NAME}`, 'gi')
@@ -13,13 +17,14 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&
  * other user folder written as `~`. A folder whose name only starts with the home's is left.
  */
 export function maskHome(text: string, home: string): string {
-  let out = text
+  // User folders first: a home `/Users/Pat` must not cut `/Users/Pat Example` short.
+  let out = text.replace(USER_FOLDER, '~')
   const root = home.replace(/[\\/]+$/, '')
   if (root !== '' && !/^[A-Za-z]:$/.test(root)) {
     const pattern = root.split(/[\\/]+/).map(escapeRegExp).join('[\\\\/]+')
     out = out.replace(new RegExp(`${pattern}(?![^\\\\/\\s"'\`<>|:*?,;()\\[\\]{}])`, 'gi'), '~')
   }
-  return out.replace(USER_FOLDER, '~')
+  return out
 }
 
 /** The first `max` characters of `text`, counting a character outside the BMP as one. */

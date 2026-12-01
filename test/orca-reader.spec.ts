@@ -278,6 +278,11 @@ test('error messages carry the CLI\'s reason with the home folder masked, cut to
   assert.equal(missing.code, 'not_found')
   assert.ok(!missing.message.includes('사용자'), missing.message)
   assert.ok(missing.message.includes('~'))
+
+  // Another user's folder with a space in the name is masked whole, not up to the space.
+  const other = fakeExec(() => exited('', 1, 'open "' + 'D:' + '\\Users\\' + 'Pat Example\\repo" failed'))
+  const masked = errorOf(await reader(other.exec).read({ kind: 'bot.list' }))
+  assert.equal(masked.message, 'open "~\\repo" failed')
 })
 
 // The real executor against a real child process (Node itself), so the failure shapes the

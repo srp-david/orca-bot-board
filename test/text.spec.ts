@@ -24,9 +24,36 @@ test('masks any user folder in the usual places, up to the user name', () => {
     ['in ' + 'e:' + '/users/' + 'bob/repo', 'in ~/repo'],
     ['in ' + '/' + 'Users/' + 'bob/repo', 'in ~/repo'],
     ['in ' + '/' + 'home/' + 'bob/.config', 'in ~/.config'],
-    ['two: ' + '/' + 'home/' + 'a and ' + '/' + 'home/' + 'b', 'two: ~ and ~'],
+    ['two: ' + '/' + 'home/' + 'a/x and ' + '/' + 'home/' + 'b', 'two: ~/x and ~'],
+    // A name may have spaces, so without a separator after it the words up to the next user
+    // folder go too: more is masked than needed, but no piece of a name is left.
+    ['two: ' + '/' + 'home/' + 'a and ' + '/' + 'home/' + 'b', 'two: ~~'],
   ]
   for (const [text, masked] of cases) assert.equal(maskHome(text, '/nowhere'), masked, text)
+})
+
+test('masks another user\'s folder whose name has spaces, up to the next separator, quote or line end', () => {
+  const name = 'Pat Example'
+  const cases: [string, string][] = [
+    ['open "' + 'E:' + '\\Users\\' + name + '\\repo" failed', 'open "~\\repo" failed'],
+    ['open "' + 'e:' + '/Users/' + name + '/repo" failed', 'open "~/repo" failed'],
+    ["open '" + '/' + 'Users/' + name + "/repo' failed", "open '~/repo' failed"],
+    ['open `' + '/' + 'home/' + name + '/.config` failed', 'open `~/.config` failed'],
+    ['cannot read ' + '/' + 'home/' + name + '\nnext line', 'cannot read ~\nnext line'],
+    ['cannot read ' + 'E:' + '\\Users\\' + name + '\r\nnext line', 'cannot read ~\r\nnext line'],
+    ['cannot read ' + '/' + 'Users/' + name, 'cannot read ~'],
+  ]
+  for (const [text, masked] of cases) {
+    // This computer's home is a different user under the same folder, so only the general rule applies.
+    for (const home of ['/nowhere', 'E:' + '\\Users\\' + 'Pat', '/' + 'Users/' + 'Pat']) {
+      const out = maskHome(text, home)
+      assert.equal(out, masked, `${text} (home ${home})`)
+      assert.ok(!out.includes('Pat') && !out.includes('Example'), out)
+    }
+  }
+  // Masked before cutting, so no piece of the name survives at the 160-character edge.
+  const message = errorMessage('w'.repeat(150) + ' ' + '/' + 'home/' + name + '/file', '/nowhere')
+  assert.equal(message, 'w'.repeat(150) + ' ~/file')
 })
 
 test('truncates to 160 characters, counting a character outside the BMP as one', () => {
