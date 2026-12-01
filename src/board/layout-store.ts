@@ -52,6 +52,8 @@ export type LayoutStore = {
   onChange(cb: (layout: Layout) => void): () => void
   isReadOnly(): boolean
   flush(): Promise<void>
+  /** Stops taking edits, waits for accepted ones, saves, and disposes; rejects if the save fails. */
+  close(): Promise<void>
   dispose(): void
 }
 
@@ -184,8 +186,10 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   const listeners = new Set<(layout: Layout) => void>()
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
+  let closed = false
 
   function serialize<T>(task: () => Promise<T>): Promise<T> {
+    if (closed) return Promise.reject(new Error('layout store is closed'))
     const run = queue.then(task)
     queue = run.catch(() => undefined)
     return run
@@ -367,5 +371,15 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     listeners.clear()
   }
 
-  return { load, apply, touch, onChange, isReadOnly, flush, dispose }
+  async function close(): Promise<void> {
+    closed = true
+    try {
+      await queue
+      await flush()
+    } finally {
+      dispose()
+    }
+  }
+
+  return { load, apply, touch, onChange, isReadOnly, flush, close, dispose }
 }

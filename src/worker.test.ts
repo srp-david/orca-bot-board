@@ -1,5 +1,5 @@
 // Runs src/worker.ts's activate(orca) over Orca's mock host (orca plugin test).
-import { assert, mockHost, mountWorker, test } from 'orca/testing'
+import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
 import { LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import * as main from './worker'
@@ -111,7 +111,6 @@ test('AC-8: layout.get returns layout, layout.apply succeeds and posts layout.ch
     assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
-    main.setLayoutContextProvider(null)
   }
 
   assert.equal((host.data().storage[LAYOUT_STORAGE_KEY] as Layout).rev, 1)
@@ -184,5 +183,80 @@ test('layout.apply rejects unknown keys as invalid_params before checking baseRe
     assert.deepEqual(worker.posts, [])
   } finally {
     await worker.deactivate()
+  }
+})
+
+test('deactivate finishes an accepted edit, saves it, and refuses requests that arrive after it starts', async () => {
+  const firstRead = Promise.withResolvers<{ value: null }>()
+  const host = mockHost({ results: { 'storage.get': () => firstRead.promise } })
+  const worker = await mountWorker(main, { host })
+
+  const accepted = worker.request('layout.apply', {
+    baseRev: 0,
+    op: { kind: 'groupCreate', name: 'A' },
+  }) as Promise<{ layout: Layout }>
+  // The module's own deactivate: the mock's worker.deactivate() drops handlers before calling it,
+  // which would hide how the worker answers a request that still reaches it while stopping.
+  let deactivated = false
+  const stopping = main.deactivate().then(() => (deactivated = true))
+
+  await assert.rejects(
+    worker.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Late' } }),
+    (err: unknown) => (err as { code?: string }).code === 'unavailable',
+  )
+  assert.equal(deactivated, false, 'deactivate waits for the accepted edit')
+
+  firstRead.resolve({ value: null })
+  const reply = await accepted
+  assert.equal(reply.layout.rev, 1)
+  await stopping
+  await worker.deactivate()
+
+  const stored = host.data().storage[LAYOUT_STORAGE_KEY] as Layout
+  assert.equal(stored.rev, 1, 'the accepted edit is saved before deactivate returns')
+  assert.deepEqual(stored.groups.map((g) => g.name), ['A'])
+})
+
+test('deactivate rejects when the final save fails', async () => {
+  const host = mockHost({
+    results: {
+      'storage.set': () => {
+        throw hostError('unavailable', 'storage offline')
+      },
+    },
+  })
+  const worker = await mountWorker(main, { host })
+  const applied = (await worker.request('layout.apply', {
+    baseRev: 0,
+    op: { kind: 'groupCreate', name: 'A' },
+  })) as { layout: Layout }
+  assert.equal(applied.layout.rev, 1)
+
+  await assert.rejects(worker.deactivate(), /storage offline/)
+})
+
+test('the bot context provider belongs to one activation: deactivate releases it', async () => {
+  main.setLayoutContextProvider(() => ({
+    knownBotIds: [BOT_1],
+    graph: { bots: [BOT_1], parent: { [BOT_1]: null }, edges: [] },
+  }))
+  const first = await mountWorker(main, { host: mockHost() })
+  const withProvider = (await first.request('layout.apply', {
+    baseRev: 0,
+    op: { kind: 'groupCreate', name: 'A' },
+  })) as { layout: Layout }
+  assert.deepEqual(Object.keys(withProvider.layout.bots), [BOT_1])
+  await first.deactivate()
+
+  // Reactivated without setting a provider: back to the empty bot list
+  const second = await mountWorker(main, { host: mockHost() })
+  try {
+    const reactivated = (await second.request('layout.apply', {
+      baseRev: 0,
+      op: { kind: 'groupCreate', name: 'B' },
+    })) as { layout: Layout }
+    assert.deepEqual(reactivated.layout.bots, {})
+  } finally {
+    await second.deactivate()
   }
 })
