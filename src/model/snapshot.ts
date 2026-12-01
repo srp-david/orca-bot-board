@@ -137,7 +137,8 @@ type Index = {
   /** Bot ids in bot-list order; without a bot list, the ids the per-bot reads are keyed by. */
   botIds: string[]
   botByNameOrId: Map<string, string>
-  botOfChat: Map<string, string>
+  /** The bot whose chat list holds the chat id; `null` when more than one bot lists it. */
+  botOfChat: Map<string, string | null>
   botOfDispatch: Map<string, string>
   workOfDispatch: Map<string, RawWorkItem>
   worktrees: RawWorktree[]
@@ -156,11 +157,14 @@ function indexReads(raw: RawInput): Index {
     if (!botByNameOrId.has(bot.name)) botByNameOrId.set(bot.name, bot.id)
   }
 
-  const botOfChat = new Map<string, string>()
+  const botOfChat = new Map<string, string | null>()
   const botOfDispatch = new Map<string, string>()
   const workOfDispatch = new Map<string, RawWorkItem>()
   for (const botId of botIds) {
-    for (const chat of data(raw.chats?.[botId])?.chats ?? []) botOfChat.set(chat.id, botId)
+    for (const chat of data(raw.chats?.[botId])?.chats ?? []) {
+      const seen = botOfChat.get(chat.id)
+      botOfChat.set(chat.id, seen === undefined || seen === botId ? botId : null)
+    }
     for (const work of data(raw.work?.[botId])?.items ?? []) {
       if (work.dispatchId === null) continue
       botOfDispatch.set(work.dispatchId, botId)
@@ -287,6 +291,7 @@ function buildAgents(raw: RawInput, index: Index): Agent[] {
   for (const worktree of index.worktrees) {
     for (const a of worktree.agents) {
       const state = agentState(a.state)
+      // A session that two bots list falls back to the worktree's bot, as one with no session does.
       const botId = (a.orcaSessionId === null ? undefined : index.botOfChat.get(a.orcaSessionId)) ?? botOfWorktree(worktree, index)
       agents.push({
         key: agentKey('agent', a.paneKey),
@@ -373,11 +378,14 @@ function buildAutomations(raw: RawInput): Automation[] {
 
 const SESSION_PREFIX = 'orca_session_id:'
 
-/** Design 6.2: a bot's chat session resolves to that bot; other mailboxes keep their kind. */
+/**
+ * Design 6.2: a bot's chat session resolves to that bot; other mailboxes keep their kind. A chat
+ * id that two bots list says nothing about which bot it is, so it stays unknown.
+ */
 function partyOf(handle: string, index: Index): Party {
   if (handle.startsWith(SESSION_PREFIX)) {
     const botId = index.botOfChat.get(handle.slice(SESSION_PREFIX.length))
-    return botId === undefined ? { kind: 'unknown' } : { kind: 'bot', botId: cleanId(botId) }
+    return botId === undefined || botId === null ? { kind: 'unknown' } : { kind: 'bot', botId: cleanId(botId) }
   }
   if (/^run[_:]/.test(handle)) return { kind: 'run' }
   if (handle.startsWith('structworker:')) return { kind: 'worker' }

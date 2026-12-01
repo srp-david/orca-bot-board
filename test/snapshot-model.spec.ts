@@ -52,3 +52,30 @@ test('agent keys are short, stable, and never the same for an agent and a worker
   assert.ok(keys.includes(agentKey('agent', paneKey)), 'the Navigator can find an agent again from its paneKey')
   assert.ok(keys.includes(agentKey('worker', dispatchId)), 'and a worker from its dispatchId')
 })
+
+test('a chat id two bots both list resolves to no bot, whatever the bot order', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const [a, b] = raw.bots!.data!.bots
+  const chat = raw.chats![a.id]!.data!.chats[0]
+  raw.chats![b.id]!.data!.chats.push({ ...chat })
+  const message = raw.inbox!.data!.messages[0]
+  message.from_handle = `orca_session_id:${chat.id}`
+  const fromOf = () => build(raw, null, baseTime, null).flows.find((f) => f.id === message.id)!.from
+  const forward = fromOf()
+  raw.bots!.data!.bots.reverse()
+  assert.deepEqual(forward, { kind: 'unknown' })
+  assert.deepEqual(fromOf(), { kind: 'unknown' })
+})
+
+test('a chat id one bot lists twice still resolves to that bot', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const a = raw.bots!.data!.bots[0]
+  const chats = raw.chats![a.id]!.data!.chats
+  chats.push({ ...chats[0] })
+  const message = raw.inbox!.data!.messages[0]
+  message.from_handle = `orca_session_id:${chats[0].id}`
+  const fromOf = () => build(raw, null, baseTime, null).flows.find((f) => f.id === message.id)!.from
+  assert.deepEqual(fromOf(), { kind: 'bot', botId: a.id })
+  raw.bots!.data!.bots.reverse()
+  assert.deepEqual(fromOf(), { kind: 'bot', botId: a.id })
+})
