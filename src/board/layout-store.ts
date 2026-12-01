@@ -172,7 +172,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   const { storage } = options
   const clock = options.clock ?? defaultClock
 
-  let loaded = false
+  let loading: Promise<void> | null = null
   let readOnly = false
   let current: Layout = createEmptyLayout()
   let backup: Layout | null = null
@@ -181,6 +181,14 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   let backupAction: BackupAction = { kind: 'none' }
   let timer: TimerHandle | null = null
   const listeners = new Set<(layout: Layout) => void>()
+  // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
+  let queue: Promise<unknown> = Promise.resolve()
+
+  function serialize<T>(task: () => Promise<T>): Promise<T> {
+    const run = queue.then(task)
+    queue = run.catch(() => undefined)
+    return run
+  }
 
   function notify(layout: Layout): void {
     for (const cb of listeners) {
@@ -227,14 +235,21 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  async function load(): Promise<Layout> {
-    if (!loaded) {
-      const raw = await storage.get(LAYOUT_STORAGE_KEY)
-      const record = loadStoredRecord(raw)
+  /** One shared first read; a failed read is retried by the next caller. */
+  function ensureLoaded(): Promise<void> {
+    loading ??= (async () => {
+      const record = loadStoredRecord(await storage.get(LAYOUT_STORAGE_KEY))
       current = record.layout
       readOnly = record.readOnly
-      loaded = true
-    }
+    })().catch((err: unknown) => {
+      loading = null
+      throw err
+    })
+    return loading
+  }
+
+  async function load(): Promise<Layout> {
+    await ensureLoaded()
     return cloneLayout(current)
   }
 
@@ -250,12 +265,16 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     backupLoaded = true
   }
 
-  async function apply(
+  function apply(baseRev: number, op: LayoutOp, ctx: StoreContext): Promise<StoreApplyResult> {
+    return serialize(() => applyNow(baseRev, op, ctx))
+  }
+
+  async function applyNow(
     baseRev: number,
     op: LayoutOp,
     ctx: StoreContext,
   ): Promise<StoreApplyResult> {
-    if (!loaded) await load()
+    await ensureLoaded()
     if (baseRev !== current.rev) {
       return { ok: false, reason: 'conflict' }
     }
@@ -288,8 +307,12 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     return { ok: true, layout: cloneLayout(current) }
   }
 
-  async function touch(botIds: readonly string[], now?: number): Promise<void> {
-    if (!loaded) await load()
+  function touch(botIds: readonly string[], now?: number): Promise<void> {
+    return serialize(() => touchNow(botIds, now))
+  }
+
+  async function touchNow(botIds: readonly string[], now?: number): Promise<void> {
+    await ensureLoaded()
     if (readOnly) return
 
     const res = touchLayout(current, botIds, now ?? clock.now())

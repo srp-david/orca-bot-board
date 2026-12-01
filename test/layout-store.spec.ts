@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate as tick } from 'node:timers/promises'
 import {
   createLayoutStore,
   LAYOUT_BACKUP_KEY,
@@ -76,6 +77,35 @@ function makeFakeClock(start = 1_790_000_000_000) {
 
   return { clock, advance, pendingTimers: () => timers.size }
 }
+
+/** Makes every storage call of `kind` wait until the test releases it, in call order. */
+function holdCalls(storage: LayoutStorage, kind: 'get' | 'set' | 'delete') {
+  const held: PromiseWithResolvers<void>[] = []
+  const real = storage[kind].bind(storage) as (...args: unknown[]) => Promise<unknown>
+  ;(storage as Record<string, unknown>)[kind] = async (...args: unknown[]) => {
+    const gate = Promise.withResolvers<void>()
+    held.push(gate)
+    await gate.promise
+    return real(...args)
+  }
+  return {
+    held,
+    /** Releases held calls one by one (each after a macrotask) until `until` settles. */
+    async pump(until: Promise<unknown>): Promise<void> {
+      let settled = false
+      void until.then(
+        () => (settled = true),
+        () => (settled = true),
+      )
+      while (!settled) {
+        await tick()
+        held.shift()?.resolve()
+      }
+    },
+  }
+}
+
+const groupNames = (layout: Layout | undefined) => (layout?.groups ?? []).map((g) => g.name)
 
 const GRAPH: InferredGraph = {
   bots: [BOT_1, BOT_2],
@@ -305,3 +335,27 @@ test('AC-3 (store): touch updates lastSeenAt silently and prunes bots missing mo
   store.dispose()
 })
 
+
+test('AC-4: two edits with the same baseRev during the first load: one succeeds, the other conflicts', async () => {
+  const fake = makeFakeStorage()
+  const { clock } = makeFakeClock()
+  const reads = holdCalls(fake.storage, 'get')
+  const store = createLayoutStore({ storage: fake.storage, clock })
+
+  const a = store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)
+  const b = store.apply(0, { kind: 'groupCreate', name: 'B' }, CTX)
+  await reads.pump(Promise.all([a, b]))
+  const results = [await a, await b]
+
+  const winners = results.filter((r) => r.ok)
+  assert.equal(winners.length, 1, 'exactly one edit succeeds')
+  assert.deepEqual(results.filter((r) => !r.ok), [{ ok: false, reason: 'conflict' }])
+  const winner = winners[0]
+  assert.equal(winner.ok && winner.layout.rev, 1)
+
+  await store.flush()
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 1)
+  assert.deepEqual(groupNames(stored), groupNames(winner.ok ? winner.layout : undefined))
+  store.dispose()
+})
