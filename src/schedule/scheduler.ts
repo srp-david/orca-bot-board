@@ -147,7 +147,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
   let presence: PresenceSource | undefined
   let settings = DEFAULT_SETTINGS
+  /** The latest tier: it times the next turn, and off stops reading at once. */
   let tier: Tier = currentTier()
+  /** The tier the current (or last) turn started in: its plan and its bucket rate, to its end. */
+  let turnTier: ReadingTier = tier === 'visible' ? 'visible' : 'hidden'
   // Made full on first use, in the tier of that moment: presence and settings are set by then.
   let bucketOrUndefined: TokenBucket | undefined
   const bucket = () => (bucketOrUndefined ??= createBucket(clock, BUCKETS[tier === 'visible' ? 'visible' : 'hidden']))
@@ -222,6 +225,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
    */
   async function readWithToken(query: Query, planned: number): Promise<'read' | 'skipped' | 'stopped'> {
     for (;;) {
+      syncTier() // a panel's report can expire while waiting: off stops the turn's remaining reads
       if (stopped || tier === 'off') return 'stopped'
       if (backingOff(query)) return 'skipped'
       const wait = bucket().msUntilToken()
@@ -247,11 +251,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return settings.backgroundSeconds === 0 ? 'off' : 'hidden'
   }
 
+  /** Notes the latest tier. The bucket's rate changes only when the next turn starts. */
   function syncTier() {
     const next = currentTier()
     if (next === tier) return
     tier = next
-    if (tier !== 'off') bucketOrUndefined?.setRate(BUCKETS[tier])
     if (tier === 'visible') somethingNew()
   }
 
@@ -268,7 +272,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   function endTurn() {
-    if (tier === 'visible' && !idle.newSinceTurn && ++idle.turns >= IDLE_TURNS) {
+    if (turnTier === 'visible' && !idle.newSinceTurn && ++idle.turns >= IDLE_TURNS) {
       idle.turns = 0
       if (visibleIntervalMs() < Math.max(settings.visibleSeconds * 1_000, STRETCH_LIMIT_MS)) idle.steps++
     }
@@ -324,7 +328,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     worktreeSoon = false
     const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - plannedAt(q) >= PERIODIC_MS))
     // The rotation is read only while visible: hidden turns keep the status bar's numbers (8.3).
-    const rotating = tier === 'visible'
+    const rotating = turnTier === 'visible'
     const rotation = rotating
       ? oldestFirst([
           AUTOMATIONS,
@@ -359,6 +363,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         continue
       }
       turnStartedAt = now
+      turnTier = tier === 'visible' ? 'visible' : 'hidden' // not off: an off tier has no next turn
+      bucket().setRate(BUCKETS[turnTier])
       for (const query of planTurn(now)) {
         if ((await readWithToken(query, now)) === 'stopped') break
       }

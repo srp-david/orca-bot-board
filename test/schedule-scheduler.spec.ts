@@ -118,6 +118,38 @@ test('a tier change applies from the next turn: its interval and its bucket', as
   assert.equal(visibleTurns.length, 18, 'three visible turns of six')
 })
 
+test('a panel reporting during a hidden turn leaves that turn on the hidden bucket', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 50, presence: 'hidden' })
+  const presence = createPresence(clock)
+  scheduler.setPresence(presence)
+  // The refresh takes all six hidden tokens at 0 s; the first turn, also at 0 s, waits for one,
+  // and the hidden bucket gives the next one at 10 s.
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(SECOND)
+  presence.report('panel-a')
+  scheduler.setPresence(presence)
+  await clock.advance(15 * SECOND)
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), [0, 10])
+})
+
+test('turning off or to demo data in the middle of a turn stops its remaining reads at once', async () => {
+  const hidden = setup({ botCount: 50, presence: 'hidden' })
+  hidden.scheduler.refreshNow() // all six tokens; the first turn waits for the next
+  await hidden.clock.advance(SECOND)
+  hidden.scheduler.setSettings({ ...DEFAULTS, backgroundSeconds: 0 })
+  await hidden.clock.advance(10 * MINUTE)
+  await hidden.scheduler.stop()
+  assert.equal(hidden.reader.calls.length, 6, 'only the refresh')
+
+  const slow = setup({ botCount: 50, delayMs: 5_000 })
+  await slow.clock.advance(SECOND) // the turn's first read is in the Reader until 5 s
+  slow.scheduler.setSettings({ ...DEFAULTS, demoData: true })
+  await slow.clock.advance(10 * MINUTE)
+  await slow.scheduler.stop()
+  assert.equal(slow.reader.calls.length, 1, 'only the read that was in the Reader')
+})
+
 test('leaving demo data starts reading again at once', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7, settings: { ...DEFAULTS, demoData: true } })
   await clock.advance(10 * MINUTE)
