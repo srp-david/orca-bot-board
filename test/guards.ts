@@ -70,18 +70,19 @@ const UNIQUE_WORDS = ['worker-start', 'worker-stop', 'task-create', 'gate-']
 
 /**
  * Rule name, then its pattern: the name and its bracket or colon, any whitespace between. The
- * named APIs and the module itself count wherever they appear, called or only imported.
+ * named APIs and the module itself count wherever they appear as a whole word, called or only
+ * imported; a longer name that contains one (`respawn(`, `child_process_count`) does not.
  */
 const PROCESS_SPAWNERS: [string, RegExp][] = [
-  ['exec(', /exec\s*\(/g],
-  ['spawn(', /spawn\s*\(/g],
-  ['shell:', /shell\s*:/g],
+  ['exec(', /\bexec\s*\(/g],
+  ['spawn(', /\bspawn\s*\(/g],
+  ['shell:', /\bshell\s*:/g],
   ['execFile', /\bexecFile\b/g],
   ['execFileSync', /\bexecFileSync\b/g],
   ['execSync', /\bexecSync\b/g],
   ['spawnSync', /\bspawnSync\b/g],
   ['fork(', /\bfork\s*\(/g],
-  ['child_process', /child_process/g],
+  ['child_process', /\bchild_process\b/g],
 ]
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

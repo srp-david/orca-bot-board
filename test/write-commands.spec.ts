@@ -75,6 +75,22 @@ test('catches every other way to start a process, outside src/reader/orca-reader
   ])
 })
 
+test('process rules match whole words: a longer name that only contains one passes', () => {
+  // Each unrelated name is paired with the real use it resembles, which is still caught.
+  const pairs: [string, string, string][] = [
+    ['const child_process_count = 0', `import { execFile as run } from 'node:child_process'`, 'child_process'],
+    ['let my_child_process = null', `const cp = require('node:child_process')`, 'child_process'],
+    ['respawn(worker)', 'spawn(exe)', 'spawn('],
+    ['codec.reexec(task)', 'cp.exec(command)', 'exec('],
+    ['const o = { subshell: true }', 'const o = { shell: true }', 'shell:'],
+    ['const execFiles = []', 'execFile(exe, args)', 'execFile'],
+  ]
+  for (const [unrelated, real, rule] of pairs) {
+    assert.deepEqual(rulesOf('src/worker.ts', unrelated), [], unrelated)
+    assert.ok(rulesOf('src/worker.ts', real).includes(rule), real)
+  }
+})
+
 test('allows exec( spawn( shell: only in src/reader/orca-reader.ts', () => {
   const code = `exec(a)\nspawn(b)\nconst o = { shell: false }`
   assert.deepEqual(checkWriteCommands('src/worker.ts', code), [
