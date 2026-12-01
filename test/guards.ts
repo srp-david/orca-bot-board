@@ -174,8 +174,236 @@ const ANONYMITY_RULES: Rule[] = [
   },
 ]
 
+const DEMO_BOT_STEM = '(?:hub|bot-[a-z]{1,3}|lead-[0-9]+|worker-[0-9]+)'
+const DEMO_WORD_STEM = '(?:home|chat|thread|ws|worktree|branch|repo|env|auto|agent|conv|host|line|demo|group)'
+export const DEMO_BOT_NAME = new RegExp(`^${DEMO_BOT_STEM}$`)
+export const DEMO_ENTITY_NAME = new RegExp(`^(?:${DEMO_BOT_STEM}|${DEMO_WORD_STEM})-[0-9]+$`)
+/** Under /demo, and no `.` or `..` component, so the path cannot step outside it. */
+export const DEMO_PATH = /^\/demo(?:\/(?!\.\.?(?:\/|$))[a-z0-9._-]+)+$/
+export const DEMO_UUID = /^00000000-0000-4000-8000-[0-9a-f]{12}$/
+
+const asObj = (v: unknown): Record<string, unknown> | null =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
+
+/** Line of `"key": "value"`, or of the bare `"value"` (an array element) when `key` is null. */
+function lineOfJsonPair(content: string, key: string | null, value: string): number {
+  const keyPart = key === null ? '' : `${escapeRegExp(JSON.stringify(key))}\\s*:\\s*`
+  const match = new RegExp(`${keyPart}${escapeRegExp(JSON.stringify(value))}`).exec(content)
+  return match ? lineAt(content, match.index) : 1
+}
+
+function checkDemoFixtureJson(file: string, content: string): Violation[] {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(content)
+  } catch {
+    return [{ file, line: 1, rule: 'demo-json' }]
+  }
+  const found: Violation[] = []
+  const check = (key: string | null, value: unknown, pattern: RegExp, rule: string, allowEmpty = false) => {
+    if (typeof value !== 'string') return
+    if (allowEmpty && value === '') return
+    if (!pattern.test(value)) found.push({ file, line: lineOfJsonPair(content, key, value), rule })
+  }
+  const checkBot = (key: string, value: unknown) => check(key, value, DEMO_BOT_NAME, 'demo-bot-name')
+  const checkName = (key: string | null, value: unknown, allowEmpty = false) =>
+    check(key, value, DEMO_ENTITY_NAME, 'demo-name', allowEmpty)
+  /** An id-like value: a fake UUID or a demo name. */
+  const checkId = (key: string | null, value: unknown) => {
+    if (typeof value === 'string' && DEMO_UUID.test(value)) return
+    checkName(key, value)
+  }
+  const checkIdList = (value: unknown) => {
+    if (Array.isArray(value)) for (const id of value) checkId(null, id)
+  }
+  /** `environment: { id, name }` and `address: { environment, line, worktree }` of a worktree or its parent. */
+  const checkPlacement = (obj: Record<string, unknown>) => {
+    const env = asObj(obj.environment)
+    if (env) {
+      checkName('id', env.id)
+      checkName('name', env.name)
+    }
+    const addr = asObj(obj.address)
+    if (addr) {
+      checkName('environment', addr.environment)
+      checkName('line', addr.line)
+      checkName('worktree', addr.worktree)
+    }
+  }
+  const checkPath = (key: string, value: unknown) => check(key, value, DEMO_PATH, 'demo-path')
+  const checkWorkerHandle = (key: string, value: unknown) => {
+    if (typeof value !== 'string') return
+    const stripped = value.startsWith('structworker:') ? value.slice('structworker:'.length) : value
+    if (!DEMO_BOT_NAME.test(stripped) && !DEMO_ENTITY_NAME.test(stripped)) {
+      found.push({ file, line: lineOfJsonPair(content, key, value), rule: 'demo-name' })
+    }
+  }
+
+  const walkPaths = (node: unknown) => {
+    if (Array.isArray(node)) {
+      for (const item of node) walkPaths(item)
+      return
+    }
+    const obj = asObj(node)
+    if (!obj) return
+    for (const [k, v] of Object.entries(obj)) {
+      if (k === 'path' && typeof v === 'string') checkPath(k, v)
+      else walkPaths(v)
+    }
+  }
+  walkPaths(parsed)
+
+  const root = asObj(parsed)
+  const responses = asObj(root?.responses)
+  if (!responses) return found
+
+  const checkItemNames = (item: Record<string, unknown>) => {
+    const owner = asObj(item.owner)
+    if (owner) checkBot('name', owner.name)
+    const madeBy = asObj(item.madeBy)
+    if (madeBy) checkBot('name', madeBy.name)
+    const chat = asObj(item.chat)
+    if (chat) checkName('title', chat.title)
+  }
+
+  for (const [cmd, rawResp] of Object.entries(responses)) {
+    const res = asObj(asObj(rawResp)?.result)
+    if (!res) continue
+
+    if (cmd === 'bot list --json') {
+      if (Array.isArray(res.bots)) {
+        for (const b of res.bots) checkBot('name', asObj(b)?.name)
+      }
+    } else if (cmd.startsWith('bot item list ')) {
+      checkBot('botName', res.botName)
+      if (Array.isArray(res.items)) {
+        for (const item of res.items) {
+          const obj = asObj(item)
+          if (obj) checkItemNames(obj)
+        }
+      }
+    } else if (cmd.startsWith('bot item show ')) {
+      const item = asObj(res.item)
+      if (item) checkItemNames(item)
+      if (Array.isArray(res.events)) {
+        for (const ev of res.events) {
+          const images = asObj(asObj(ev)?.data)?.images
+          if (Array.isArray(images)) for (const img of images) checkName('name', asObj(img)?.name)
+        }
+      }
+    } else if (cmd.startsWith('bot work list ')) {
+      checkBot('botName', res.botName)
+      if (Array.isArray(res.items)) {
+        for (const entry of res.items) {
+          const obj = asObj(entry)
+          if (!obj) continue
+          checkName('workspace', obj.workspace)
+          const src = asObj(obj.source)
+          if (src) checkName('title', src.title)
+        }
+      }
+      if (Array.isArray(res.workspaces)) {
+        for (const ws of res.workspaces) {
+          const obj = asObj(ws)
+          if (!obj) continue
+          checkName('id', obj.id)
+          checkName('name', obj.name)
+        }
+      }
+    } else if (cmd.startsWith('bot chats ')) {
+      checkBot('bot', res.bot)
+      if (Array.isArray(res.chats)) {
+        for (const chat of res.chats) checkName('title', asObj(chat)?.title)
+      }
+    } else if (cmd.startsWith('worktree ps ')) {
+      checkIdList(asObj(res.hostScope)?.hostIds)
+      checkIdList(asObj(res.hostScope)?.omittedHostIds)
+      if (Array.isArray(res.worktrees)) {
+        for (const wt of res.worktrees) {
+          const obj = asObj(wt)
+          if (!obj) continue
+          checkBot('bot', obj.bot)
+          checkName('worktreeId', obj.worktreeId)
+          checkName('parentWorktreeId', obj.parentWorktreeId)
+          checkName('displayName', obj.displayName)
+          checkName('branch', obj.branch, true)
+          checkName('repo', obj.repo)
+          checkId('hostId', obj.hostId)
+          checkId('executionHostId', asObj(obj.identity)?.executionHostId)
+          if (Array.isArray(obj.linkedItems)) {
+            for (const linked of obj.linkedItems) {
+              const origins = asObj(linked)?.origins
+              if (Array.isArray(origins)) for (const origin of origins) checkId('hostId', asObj(origin)?.hostId)
+            }
+          }
+          checkIdList(obj.childWorktreeIds)
+          checkPlacement(obj)
+          const parent = asObj(obj.parent)
+          if (parent) checkPlacement(parent)
+          if (Array.isArray(obj.agents)) {
+            for (const ag of obj.agents) {
+              const a = asObj(ag)
+              if (!a) continue
+              checkName('displayName', a.displayName)
+              checkName('conversationName', a.conversationName)
+            }
+          }
+        }
+      }
+    } else if (cmd === 'automations list --json') {
+      if (Array.isArray(res.automations)) {
+        for (const auto of res.automations) {
+          const obj = asObj(auto)
+          if (!obj) continue
+          checkName('name', obj.name)
+          checkName('workspaceId', obj.workspaceId, true)
+          checkName('executionTargetId', obj.executionTargetId, true)
+          const botChat = asObj(asObj(obj.bot)?.chat)
+          if (botChat) checkName('title', botChat.title)
+          checkId('hostId', asObj(obj.runContext)?.hostId)
+          const source = asObj(obj.sourceContext)
+          if (source) {
+            checkId('hostId', source.hostId)
+            const identity = asObj(source.providerIdentity)
+            if (identity) {
+              checkName('owner', identity.owner)
+              checkName('repo', identity.repo)
+            }
+          }
+        }
+      }
+    } else if (cmd.startsWith('orchestration inbox ')) {
+      if (Array.isArray(res.messages)) {
+        for (const msg of res.messages) {
+          const obj = asObj(msg)
+          if (!obj) continue
+          if (typeof obj.from_handle === 'string' && obj.from_handle.startsWith('structworker:')) {
+            checkWorkerHandle('from_handle', obj.from_handle)
+          }
+          if (typeof obj.to_handle === 'string' && obj.to_handle.startsWith('structworker:')) {
+            checkWorkerHandle('to_handle', obj.to_handle)
+          }
+        }
+      }
+    } else if (cmd.startsWith('orchestration worker-list ')) {
+      if (Array.isArray(res.workers)) {
+        for (const w of res.workers) {
+          const obj = asObj(w)
+          if (!obj) continue
+          checkName('workspace', obj.workspace)
+          checkName('host', obj.host)
+          if (typeof obj.terminal === 'string') checkWorkerHandle('terminal', obj.terminal)
+        }
+      }
+    }
+  }
+  return found
+}
+
 export function checkAnonymity(file: string, content: string): Violation[] {
-  return findViolations(file, content, ANONYMITY_RULES)
+  const textViolations = findViolations(file, content, ANONYMITY_RULES)
+  if (!file.startsWith('demo/') || !file.endsWith('.json')) return textViolations
+  return [...textViolations, ...checkDemoFixtureJson(file, content)].sort((a, b) => a.line - b.line)
 }
 
 // --- Personal denylist (docs/design.md 12.4) -------------------------------------------------
