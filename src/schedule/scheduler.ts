@@ -213,21 +213,30 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     }
   }
 
-  /** Waits for a token, then reads in the lane. False when the scheduler stopped. */
-  async function readWithToken(query: Query, planned: number): Promise<boolean> {
+  /** A failing piece of data waits out its backoff, checked again just before each read. */
+  const backingOff = (query: Query) => (failing.get(keyOf(query))?.until ?? -Infinity) > clock.now()
+
+  /**
+   * Waits for a token, then reads in the lane, unless the data is backing off by then (no token is
+   * taken for it). `stopped` when the scheduler stopped or is off.
+   */
+  async function readWithToken(query: Query, planned: number): Promise<'read' | 'skipped' | 'stopped'> {
     for (;;) {
-      if (stopped || tier === 'off') return false
+      if (stopped || tier === 'off') return 'stopped'
+      if (backingOff(query)) return 'skipped'
       const wait = bucket().msUntilToken()
       if (wait > 0) {
         await sleep(wait)
         continue
       }
-      const done = await exclusive(async () => {
-        if (stopped || tier === 'off' || !bucket().tryTake()) return false
+      const outcome = await exclusive(async () => {
+        if (stopped || tier === 'off') return 'stopped'
+        if (backingOff(query)) return 'skipped'
+        if (!bucket().tryTake()) return 'no token'
         await read(query, planned)
-        return true
+        return 'read'
       })
-      if (done) return true
+      if (outcome !== 'no token') return outcome
     }
   }
 
@@ -287,7 +296,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const keys = new Set<string>()
     const add = (query: Query, limit: number) => {
       const key = keyOf(query)
-      if (plan.length >= limit || keys.has(key) || (failing.get(key)?.until ?? -Infinity) > now) return
+      if (plan.length >= limit || keys.has(key) || backingOff(query)) return
       keys.add(key)
       plan.push(query)
     }
@@ -341,7 +350,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       turnStartedAt = now
       for (const query of planTurn(now)) {
-        if (!(await readWithToken(query, now))) break
+        if ((await readWithToken(query, now)) === 'stopped') break
       }
       endTurn()
     }
@@ -370,10 +379,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }
       refreshedAt = now
       somethingNew()
-      const queries = refreshPlan().slice(0, Math.min(REFRESH_MAX_READS, bucket().available()))
+      // As many reads as there are tokens now; data backing off is skipped when its turn comes.
+      let budget = Math.min(REFRESH_MAX_READS, bucket().available())
+      const queries = refreshPlan()
       exclusive(async () => {
         for (const query of queries) {
-          if (stopped || tier === 'off' || !bucket().tryTake()) return
+          if (budget === 0 || stopped || tier === 'off') return
+          if (backingOff(query)) continue
+          if (!bucket().tryTake()) return
+          budget--
           await read(query, now)
         }
       }).catch(() => undefined)

@@ -269,6 +269,34 @@ test('a per-bot query backs off for that bot only', async () => {
   )
 })
 
+test('a failure that comes back after the turn was planned still holds that data back', async () => {
+  const { respond } = failingWhere((q) => q.kind === 'orchestration.inbox')
+  const { clock, reader, scheduler } = setup({ botCount: 50, urgent: [3, 5], delayMs: 400, respond })
+  // The refresh reads mail first and it fails at 0.4 s; the first turn, planned at 0 s with mail in
+  // it, gets the Reader only after the refresh's twelve reads, at 4.8 s.
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(30 * SECOND)
+  const stopping = scheduler.stop()
+  await clock.advance(400)
+  await stopping
+  assert.ok(reader.calls.some((c) => c.at >= START + 4_800 && c.at < START + 20 * SECOND), 'the first turn did read')
+  assert.deepEqual(secondsOf(reader.calls.filter(isKind('orchestration.inbox'))).filter((t) => t < 20.4), [0])
+})
+
+test('refreshNow skips data that is backing off, and reads the rest', async () => {
+  const { respond } = failingWhere((q) => q.kind === 'orchestration.inbox')
+  const { clock, reader, scheduler } = setup({ botCount: 7, respond })
+  await clock.advance(61 * SECOND) // mail failed at 0, 20 and 60 s: it waits until 140 s
+  const before = reader.calls.length
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(0)
+  await scheduler.stop()
+  const refresh = reader.calls.slice(before)
+  assert.equal(refresh.filter(isKind('orchestration.inbox')).length, 0)
+  assert.deepEqual(refresh.slice(0, 2).map(label), ['bot.list', 'worktree.ps'])
+  assert.deepEqual(secondsOf(reader.calls.filter(isKind('orchestration.inbox'))), [0, 20, 60])
+})
+
 // --- AC-5: Presence decides the tier from the next turn ------------------------------------------
 
 /** Runs the clock in 15-second steps, calling `each` at the start of every step. */
