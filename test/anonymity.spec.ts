@@ -58,6 +58,128 @@ test('leaves ordinary text alone', () => {
   for (const content of ok) assert.deepEqual(rulesOf(content), [], content)
 })
 
+test('catches non-allowlisted bot names, entity names and paths in demo fixture JSON', () => {
+  const uuid = '00000000-0000-4000-8000-000000000001'
+  const badBot = 'ali' + 'ce'
+  const badRepo = 'my-' + 'corp'
+  const badPath = '/opt/' + 'secret/repo'
+  const badFixture = JSON.stringify({
+    baseTime: 1790845200000,
+    responses: {
+      'bot list --json': {
+        ok: true,
+        result: {
+          bots: [{ id: uuid, name: badBot, agent: 'claude', paused: false, specialty: 'demo' }],
+        },
+      },
+      [`bot chats --bot ${uuid} --json`]: {
+        ok: true,
+        result: {
+          bot: 'hub',
+          chats: [{ id: uuid, home: true, closed: false, self: true, title: 'Private' + 'Chat', lastActivityAt: 1 }],
+        },
+      },
+      'worktree ps --limit 500 --json': {
+        ok: true,
+        result: {
+          worktrees: [{
+            worktreeId: 'ws-1',
+            displayName: 'ws-1',
+            branch: 'feat/' + 'real-branch',
+            repo: badRepo,
+            path: badPath,
+            bot: 'bot-a',
+            agents: [],
+          }],
+        },
+      },
+      'automations list --json': {
+        ok: true,
+        result: {
+          automations: [{ id: uuid, name: 'Nightly' + 'Deploy', enabled: true }],
+          items: [],
+        },
+      },
+      'orchestration worker-list --limit 100 --json': {
+        ok: true,
+        result: {
+          workers: [{ dispatchId: 'ctx_1', state: 'ready', workspace: 'client-' + 'app', host: 'host-1' }],
+        },
+      },
+    },
+  }, null, 2)
+
+  const violations = checkAnonymity('demo/fixtures/bad.json', badFixture)
+  const rules = violations.map((v) => v.rule)
+  assert.ok(rules.includes('demo-bot-name'), 'flags non-allowlisted bot name')
+  assert.ok(rules.includes('demo-name'), 'flags non-allowlisted entity names')
+  assert.ok(rules.includes('demo-path'), 'flags non-/demo/ path')
+  assert.equal(rules.filter((r) => r === 'demo-name').length, 5)
+  const serialized = JSON.stringify(violations)
+  for (const leaked of [badBot, badRepo, badPath, 'Private', 'Nightly', 'client-']) {
+    assert.ok(!serialized.includes(leaked), `must not leak matched text: ${leaked}`)
+  }
+})
+
+test('allows valid fake names and /demo/ paths in demo fixture JSON', () => {
+  const uuid = '00000000-0000-4000-8000-000000000001'
+  const okFixture = JSON.stringify({
+    baseTime: 1790845200000,
+    responses: {
+      'bot list --json': {
+        ok: true,
+        result: {
+          bots: [
+            { id: uuid, name: 'hub', agent: 'claude', paused: false, specialty: 'Coordinates tasks' },
+            { id: uuid, name: 'bot-aa', agent: 'codex', paused: false, specialty: 'Handles checks' },
+            { id: uuid, name: 'lead-1', agent: 'claude', paused: false, specialty: 'Leads a group' },
+            { id: uuid, name: 'worker-12', agent: 'antigravity', paused: false, specialty: 'Runs tasks' },
+          ],
+        },
+      },
+      [`bot chats --bot ${uuid} --json`]: {
+        ok: true,
+        result: {
+          bot: 'hub',
+          chats: [{ id: uuid, home: true, closed: false, self: true, title: 'hub-1', lastActivityAt: 1 }],
+        },
+      },
+      'worktree ps --limit 500 --json': {
+        ok: true,
+        result: {
+          worktrees: [{
+            worktreeId: 'ws-1',
+            displayName: 'bot-a-1',
+            branch: 'branch-1',
+            repo: 'repo-1',
+            path: '/demo/bot-a/ws-1',
+            bot: 'bot-a',
+            hostId: 'host-1',
+            environment: { id: 'env-1', name: 'env-1' },
+            address: { environment: 'env-1', line: 'line-1', worktree: 'ws-1' },
+            agents: [{ paneKey: 'agent-1', displayName: 'agent-1', conversationName: 'conv-1', state: 'working' }],
+          }],
+        },
+      },
+      'automations list --json': {
+        ok: true,
+        result: {
+          automations: [{ id: uuid, name: 'auto-1', enabled: true, workspaceId: 'ws-1', executionTargetId: 'ws-1' }],
+          items: [],
+        },
+      },
+      'orchestration worker-list --limit 100 --json': {
+        ok: true,
+        result: {
+          workers: [{ dispatchId: 'ctx_1', state: 'ready', workspace: 'ws-1', host: 'host-1', terminal: 'structworker:worker-1' }],
+        },
+      },
+    },
+  }, null, 2)
+
+  assert.deepEqual(checkAnonymity('demo/fixtures/ok.json', okFixture), [])
+})
+
 test('docs, README, CHANGELOG and demo data have nothing that identifies a person', () => {
   const files = anonymityTargets()
   assert.ok(files.includes('docs/design.md'), 'scans docs/design.md')
