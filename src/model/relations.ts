@@ -1,0 +1,233 @@
+// Relation evidence and inference (docs/design.md 5.2, 6.2, 6.3).
+// Pure: no Node modules, no host calls, no clock, so the panel can load it too. `now` comes in.
+import type { Edge, Structure } from '../protocol.ts'
+import { resolveHandles, type RawInput } from './snapshot.ts'
+
+// --- Stored state (design 5.2) ----------------------------------------------------------------
+
+/** Evidence one way, `from|to`: decayed as of `lastAt`. */
+export type PairScores = { delegates: number; asks: number; lastAt: number }
+
+/** What `relations.v1` holds: bot ids, numbers and hashes only, never a mail's or an item's text. */
+export type RelationsState = {
+  schema: 1
+  /** The highest mail `sequence` already counted; mail at or below it is never counted again. */
+  lastSequence: number
+  /** Keyed `<from bot id>|<to bot id>`, in key order. */
+  pairs: Record<string, PairScores>
+  /** Hashes of item uids already counted (`itemKey`), oldest first. */
+  seenItems: string[]
+}
+
+export const emptyRelationsState = (): RelationsState => ({ schema: 1, lastSequence: -1, pairs: {}, seenItems: [] })
+
+// --- Evidence (design 6.2) --------------------------------------------------------------------
+
+type Kind = Edge['kind']
+
+/** Points for one relation, from the bot that hands work over to the one that takes it. */
+type Points = { from: string; to: string; kind: Kind; points: number }
+
+export type Evidence = {
+  /** The highest `sequence` in the inbox read, counted or not; null without an inbox. */
+  lastSequence: number | null
+  mails: (Points & { sequence: number })[]
+  /** `key` is `itemKey(uid)`: the uid itself is not kept. */
+  items: (Points & { key: string })[]
+}
+
+/**
+ * Design 6.2's table for mail between two bots' chats: a handoff and a question go the mail's
+ * way, a status report goes back up, from the bot that is reported to.
+ */
+const MAIL_POINTS: Record<string, { kind: Kind; points: number; reverse: boolean }> = {
+  handoff: { kind: 'delegates', points: 3, reverse: false },
+  status: { kind: 'delegates', points: 1, reverse: true },
+  question: { kind: 'asks', points: 1, reverse: false },
+}
+
+/** B's item made by A: A delegates to B. */
+const MADE_BY_POINTS = 3
+
+const BOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/** 64-bit FNV-1a over UTF-16 code units, as 16 hex digits: a short, one-way item key. */
+export function itemKey(uid: string): string {
+  let hash = 0xcbf29ce484222325n
+  for (let i = 0; i < uid.length; i++) {
+    hash ^= BigInt(uid.charCodeAt(i))
+    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn
+  }
+  return hash.toString(16).padStart(16, '0')
+}
+
+/**
+ * The relation evidence in one set of reads. Mail counts only when both addresses resolve to two
+ * different bots the way the Snapshot resolves them (design 6.2): run mailboxes, worker addresses,
+ * unknown chats and chat ids two bots share never count.
+ */
+export function evidenceFrom(raw: RawInput): Evidence {
+  const { botIds, partyOf } = resolveHandles(raw)
+  const known = new Set(botIds.filter((id) => BOT_ID.test(id)))
+  const isPair = (from: string, to: string) => from !== to && known.has(from) && known.has(to)
+
+  const messages = raw.inbox?.data?.messages ?? []
+  const mails: Evidence['mails'] = []
+  for (const m of messages) {
+    const rule = Object.hasOwn(MAIL_POINTS, m.type) ? MAIL_POINTS[m.type] : undefined
+    if (rule === undefined) continue
+    const sender = partyOf(m.from_handle)
+    const receiver = partyOf(m.to_handle)
+    if (sender.kind !== 'bot' || receiver.kind !== 'bot') continue
+    const [from, to] = rule.reverse ? [receiver.botId, sender.botId] : [sender.botId, receiver.botId]
+    if (isPair(from, to)) mails.push({ sequence: m.sequence, from, to, kind: rule.kind, points: rule.points })
+  }
+
+  const items: Evidence['items'] = []
+  for (const owner of botIds) {
+    for (const item of raw.items?.[owner]?.data?.items ?? []) {
+      const maker = item.madeBy?.botId
+      if (maker !== undefined && isPair(maker, owner)) {
+        items.push({ key: itemKey(item.uid), from: maker, to: owner, kind: 'delegates', points: MADE_BY_POINTS })
+      }
+    }
+  }
+
+  return {
+    lastSequence: messages.length > 0 ? Math.max(...messages.map((m) => m.sequence)) : null,
+    mails,
+    items,
+  }
+}
+
+// --- Aggregation (design 5.2) -----------------------------------------------------------------
+
+const pairKey = (from: string, to: string) => `${from}|${to}`
+
+const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** New evidence added to the stored scores at `now`. */
+export function ingest(state: RelationsState, evidence: Evidence, now: number): RelationsState {
+  const added = new Map<string, { delegates: number; asks: number }>()
+  for (const p of [...evidence.mails, ...evidence.items]) {
+    const key = pairKey(p.from, p.to)
+    const sum = added.get(key) ?? { delegates: 0, asks: 0 }
+    sum[p.kind] += p.points
+    added.set(key, sum)
+  }
+
+  const pairs: Record<string, PairScores> = { ...state.pairs }
+  for (const [key, sum] of added) {
+    const old = pairs[key] ?? { delegates: 0, asks: 0, lastAt: now }
+    pairs[key] = { delegates: old.delegates + sum.delegates, asks: old.asks + sum.asks, lastAt: now }
+  }
+
+  return {
+    schema: 1,
+    lastSequence: Math.max(state.lastSequence, evidence.lastSequence ?? -1),
+    pairs: Object.fromEntries(Object.keys(pairs).sort(byKey).map((k) => [k, pairs[k]])),
+    seenItems: state.seenItems,
+  }
+}
+
+// --- Inference (design 6.2, 6.3) --------------------------------------------------------------
+
+/** Both ways at least this, and within `MUTUAL_RATIO` of the larger: they hand work to each other. */
+const MUTUAL_MIN = 2
+const MUTUAL_RATIO = 0.3
+/** A parent needs at least this much more delegation one way than the other. */
+const PARENT_MIN = 2
+/** Design 6.3: a hub's direct children are at least this share of the other connected bots. */
+const HUB_SHARE = 0.6
+
+const round2 = (n: number) => Math.round(n * 100) / 100
+
+type Way = { score: number; lastAt: number }
+
+/** One kind of evidence between two bots `a < b`, each way. */
+type Between = { a: string; b: string; ab: Way; ba: Way }
+
+const isMutual = (x: number, y: number) =>
+  Math.min(x, y) >= MUTUAL_MIN && Math.abs(x - y) <= MUTUAL_RATIO * Math.max(x, y)
+
+/** The relations among `botIds` as of `now`: the main hierarchy, the secondary lines, a structure name. */
+export function infer(state: RelationsState, botIds: readonly string[], now: number): { edges: Edge[]; structure: Structure } {
+  const known = new Set(botIds)
+  const between: Record<Kind, Map<string, Between>> = { delegates: new Map(), asks: new Map() }
+  for (const [key, scores] of Object.entries(state.pairs)) {
+    const [from, to] = key.split('|')
+    if (!known.has(from) || !known.has(to)) continue
+    const [a, b] = from < to ? [from, to] : [to, from]
+    for (const kind of ['delegates', 'asks'] as const) {
+      if (scores[kind] <= 0) continue
+      const pair = between[kind].get(pairKey(a, b)) ?? { a, b, ab: { score: 0, lastAt: 0 }, ba: { score: 0, lastAt: 0 } }
+      pair[from === a ? 'ab' : 'ba'] = { score: scores[kind], lastAt: scores.lastAt }
+      between[kind].set(pairKey(a, b), pair)
+    }
+  }
+
+  // Each kind's edge points the stronger way (the lower id on a tie); mutual says both ways are alike.
+  type Line = Edge & { net: number }
+  const lines: Line[] = []
+  for (const kind of ['delegates', 'asks'] as const) {
+    for (const { a, b, ab, ba } of between[kind].values()) {
+      const [from, to, fwd, back] = ab.score >= ba.score ? [a, b, ab, ba] : [b, a, ba, ab]
+      lines.push({
+        from,
+        to,
+        kind,
+        score: round2(fwd.score),
+        mutual: isMutual(fwd.score, back.score),
+        primary: false,
+        lastAt: Math.max(fwd.lastAt, back.score > 0 ? back.lastAt : 0),
+        net: fwd.score - back.score,
+      })
+    }
+  }
+
+  // Design 6.2: each bot's parent is its one strongest delegator, net at least 2; a tie at the top
+  // leaves it without one. The strongest go in first; one that would close a cycle stays secondary.
+  const best = new Map<string, Line[]>()
+  for (const line of lines) {
+    if (line.kind !== 'delegates' || line.mutual || line.net < PARENT_MIN) continue
+    const top = best.get(line.to)
+    if (top === undefined || line.net > top[0].net) best.set(line.to, [line])
+    else if (line.net === top[0].net) top.push(line)
+  }
+  const chosen = [...best.values()]
+    .filter((top) => top.length === 1)
+    .map((top) => top[0])
+    .sort((x, y) => y.net - x.net || byKey(x.to, y.to) || byKey(x.from, y.from))
+  const parent = new Map<string, string>()
+  const closesCycle = (from: string, to: string) => {
+    for (let at: string | undefined = from; at !== undefined; at = parent.get(at)) if (at === to) return true
+    return false
+  }
+  for (const line of chosen) {
+    if (closesCycle(line.from, line.to)) continue
+    parent.set(line.to, line.from)
+    line.primary = true
+  }
+
+  const edges: Edge[] = lines
+    .sort((x, y) => byKey(x.from, y.from) || byKey(x.to, y.to) || byKey(x.kind, y.kind))
+    .map(({ net: _net, ...edge }) => edge)
+  return { edges, structure: structureOf(edges, parent) }
+}
+
+/** Design 6.3, first match wins. */
+function structureOf(edges: Edge[], parent: Map<string, string>): Structure {
+  if (edges.length === 0) return 'flat'
+  const primary = edges.filter((e) => e.primary)
+  const parents = new Set(primary.map((e) => e.from))
+  if (parents.size === 1) {
+    // Every primary edge leaves the one parent, so they count its direct children.
+    const connected = new Set(edges.flatMap((e) => [e.from, e.to]))
+    if (primary.length >= HUB_SHARE * (connected.size - 1)) return 'hub'
+  }
+  const depth = (bot: string): number => (parent.has(bot) ? 1 + depth(parent.get(bot)!) : 0)
+  if ([...parent.keys()].some((bot) => depth(bot) >= 2)) return 'layered'
+  const mutual = edges.filter((e) => e.kind === 'delegates' && e.mutual).length
+  if (mutual > primary.length) return 'mesh'
+  return 'mixed'
+}

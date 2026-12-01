@@ -454,6 +454,15 @@ function partyOf(handle: string, index: Index): Party {
   return { kind: 'unknown' }
 }
 
+/**
+ * The bot ids and the mail-address resolution the Snapshot uses, for the relation evidence (#10),
+ * so both read a mailbox the same way.
+ */
+export function resolveHandles(raw: RawInput): { botIds: string[]; partyOf: (handle: string) => Party } {
+  const index = indexReads(raw)
+  return { botIds: index.botIds, partyOf: (handle) => partyOf(handle, index) }
+}
+
 const FLOW_KINDS: readonly Flow['kind'][] = ['handoff', 'question', 'status', 'worker_done']
 
 /** Item numbers from the payload's own fields (`itemNumber`, `itemNumbers`); the body is never read. */
