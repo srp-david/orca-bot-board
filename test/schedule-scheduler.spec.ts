@@ -199,9 +199,41 @@ test('with more than two urgent bots, they take turns in two slots and the other
   const otherCounts = input.botIds.filter((id) => !urgent.has(id)).map((id) => counts.get(id) ?? 0)
   assert.equal(counts.size, 50)
   assert.ok(Math.min(...urgentCounts) > Math.max(...otherCounts), `${urgentCounts} vs ${Math.max(...otherCounts)}`)
-  // 180 turns: 2 urgent slots shared by 5 bots, 1 slot shared by 45
-  assert.deepEqual(urgentCounts, [72, 72, 72, 72, 72])
-  assert.equal(otherCounts.reduce((a, b) => a + b, 0), 180)
+  // 180 turns: 2 urgent slots shared by 5 bots, 1 slot shared by 45. Only in the first turn does
+  // the third slot go to an urgent bot: none has been read yet, and a tie goes to the urgent one.
+  assert.deepEqual(urgentCounts, [73, 72, 72, 72, 72])
+  assert.equal(otherCounts.reduce((a, b) => a + b, 0), 179)
+})
+
+for (const [botCount, urgentCount] of [[7, 2], [7, 5], [50, 5], [50, 34]] as const) {
+  test(`${botCount} bots, ${urgentCount} urgent: every urgent bot is read before any other, each at least as often, and every bot within the hour`, async () => {
+    const urgentNumbers = Array.from({ length: urgentCount }, (_, i) => i + 1)
+    const { clock, reader, scheduler, input } = setup({ botCount, urgent: urgentNumbers, delayMs: 1 })
+    await clock.advance(HOUR)
+    const stopping = scheduler.stop()
+    await clock.advance(1)
+    await stopping
+    const items = reader.calls.filter((c) => isKind('bot.item.list')(c) && c.at < START + HOUR)
+    const countOf = (id: string) => items.filter((c) => botOf(c) === id).length
+    const firstAt = (id: string) => items.find((c) => botOf(c) === id)?.at ?? Infinity
+    const urgent = input.urgentBotIds
+    const others = input.botIds.filter((id) => !urgent.includes(id))
+    const summary = `urgent ${urgent.map(countOf)}, others ${others.map(countOf)}`
+
+    assert.ok(Math.max(...urgent.map(firstAt)) < Math.min(...others.map(firstAt)), 'urgent first')
+    assert.ok(Math.min(...urgent.map(countOf)) >= Math.max(...others.map(countOf)), summary)
+    assert.ok(others.every((id) => countOf(id) >= 1), summary)
+    assert.equal(items.length, 3 * 180, 'three item reads a turn')
+  })
+}
+
+test('50 bots, none urgent: the three item slots go round all of them', async () => {
+  const { clock, reader, scheduler, input } = setup({ botCount: 50 })
+  await clock.advance(HOUR)
+  await scheduler.stop()
+  const { counts } = itemReads(reader.calls.filter((c) => c.at < START + HOUR))
+  const all = input.botIds.map((id) => counts.get(id) ?? 0)
+  assert.ok(all.every((n) => n === 10 || n === 11), `${all}`) // 540 reads over 50 bots
 })
 
 test('a bot that becomes urgent is read in the next turn', async () => {

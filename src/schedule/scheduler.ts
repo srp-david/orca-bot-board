@@ -303,13 +303,22 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     add(INBOX, READS_PER_TURN)
 
-    // Items: up to two urgent bots, then the others in turn; urgent ones again if others run out.
+    // Items: two slots for the urgent bots that can be read now, least recently read first. Each
+    // other item slot goes to a bot that is not urgent only if it has gone unread strictly longer
+    // than the oldest urgent one left (never read counts as oldest), so an urgent bot is never
+    // read later or less often than one that is not. No urgent bots: the slots go round the rest.
     const urgentIds = new Set(input.urgentBotIds)
-    // The urgent slots go to urgent bots that can be read now, not to ones backing off.
-    const urgent = oldestFirst(input.urgentBotIds.map(itemQuery).filter((q) => !backingOff(q)))
-    const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
+    const readable = (queries: Query[]) => oldestFirst(queries.filter((q) => !backingOff(q)))
+    const urgent = readable(input.urgentBotIds.map(itemQuery))
+    const others = readable(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
     const itemsEnd = plan.length + ITEM_SLOTS
-    for (const query of [...urgent.slice(0, URGENT_SLOTS), ...others, ...urgent]) add(query, itemsEnd)
+    let u = Math.min(URGENT_SLOTS, urgent.length)
+    let o = 0
+    for (const query of urgent.slice(0, u)) add(query, itemsEnd)
+    while (plan.length < itemsEnd && (u < urgent.length || o < others.length)) {
+      const otherIsOlder = o < others.length && (u === urgent.length || lastSeq(others[o]!) < lastSeq(urgent[u]!))
+      add(otherIsOlder ? others[o++]! : urgent[u++]!, itemsEnd)
+    }
 
     const soon = worktreeSoon ? [WORKTREE_PS] : []
     worktreeSoon = false
