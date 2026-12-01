@@ -178,14 +178,17 @@ const DEMO_BOT_STEM = '(?:hub|bot-[a-z]{1,3}|lead-[0-9]+|worker-[0-9]+)'
 const DEMO_WORD_STEM = '(?:home|chat|thread|ws|worktree|branch|repo|env|auto|agent|conv|host|line|demo|group)'
 export const DEMO_BOT_NAME = new RegExp(`^${DEMO_BOT_STEM}$`)
 export const DEMO_ENTITY_NAME = new RegExp(`^(?:${DEMO_BOT_STEM}|${DEMO_WORD_STEM})-[0-9]+$`)
-export const DEMO_PATH = /^\/demo(?:\/[a-z0-9._-]+)+$/
+/** Under /demo, and no `.` or `..` component, so the path cannot step outside it. */
+export const DEMO_PATH = /^\/demo(?:\/(?!\.\.?(?:\/|$))[a-z0-9._-]+)+$/
+export const DEMO_UUID = /^00000000-0000-4000-8000-[0-9a-f]{12}$/
 
 const asObj = (v: unknown): Record<string, unknown> | null =>
   typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 
-function lineOfJsonPair(content: string, key: string, value: string): number {
-  const pattern = new RegExp(`${escapeRegExp(JSON.stringify(key))}\\s*:\\s*${escapeRegExp(JSON.stringify(value))}`)
-  const match = pattern.exec(content)
+/** Line of `"key": "value"`, or of the bare `"value"` (an array element) when `key` is null. */
+function lineOfJsonPair(content: string, key: string | null, value: string): number {
+  const keyPart = key === null ? '' : `${escapeRegExp(JSON.stringify(key))}\\s*:\\s*`
+  const match = new RegExp(`${keyPart}${escapeRegExp(JSON.stringify(value))}`).exec(content)
   return match ? lineAt(content, match.index) : 1
 }
 
@@ -197,14 +200,36 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
     return [{ file, line: 1, rule: 'demo-json' }]
   }
   const found: Violation[] = []
-  const check = (key: string, value: unknown, pattern: RegExp, rule: string, allowEmpty = false) => {
+  const check = (key: string | null, value: unknown, pattern: RegExp, rule: string, allowEmpty = false) => {
     if (typeof value !== 'string') return
     if (allowEmpty && value === '') return
     if (!pattern.test(value)) found.push({ file, line: lineOfJsonPair(content, key, value), rule })
   }
   const checkBot = (key: string, value: unknown) => check(key, value, DEMO_BOT_NAME, 'demo-bot-name')
-  const checkName = (key: string, value: unknown, allowEmpty = false) =>
+  const checkName = (key: string | null, value: unknown, allowEmpty = false) =>
     check(key, value, DEMO_ENTITY_NAME, 'demo-name', allowEmpty)
+  /** An id-like value: a fake UUID or a demo name. */
+  const checkId = (key: string | null, value: unknown) => {
+    if (typeof value === 'string' && DEMO_UUID.test(value)) return
+    checkName(key, value)
+  }
+  const checkIdList = (value: unknown) => {
+    if (Array.isArray(value)) for (const id of value) checkId(null, id)
+  }
+  /** `environment: { id, name }` and `address: { environment, line, worktree }` of a worktree or its parent. */
+  const checkPlacement = (obj: Record<string, unknown>) => {
+    const env = asObj(obj.environment)
+    if (env) {
+      checkName('id', env.id)
+      checkName('name', env.name)
+    }
+    const addr = asObj(obj.address)
+    if (addr) {
+      checkName('environment', addr.environment)
+      checkName('line', addr.line)
+      checkName('worktree', addr.worktree)
+    }
+  }
   const checkPath = (key: string, value: unknown) => check(key, value, DEMO_PATH, 'demo-path')
   const checkWorkerHandle = (key: string, value: unknown) => {
     if (typeof value !== 'string') return
@@ -260,6 +285,12 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
     } else if (cmd.startsWith('bot item show ')) {
       const item = asObj(res.item)
       if (item) checkItemNames(item)
+      if (Array.isArray(res.events)) {
+        for (const ev of res.events) {
+          const images = asObj(asObj(ev)?.data)?.images
+          if (Array.isArray(images)) for (const img of images) checkName('name', asObj(img)?.name)
+        }
+      }
     } else if (cmd.startsWith('bot work list ')) {
       checkBot('botName', res.botName)
       if (Array.isArray(res.items)) {
@@ -285,6 +316,7 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
         for (const chat of res.chats) checkName('title', asObj(chat)?.title)
       }
     } else if (cmd.startsWith('worktree ps ')) {
+      checkIdList(asObj(res.hostScope)?.hostIds)
       if (Array.isArray(res.worktrees)) {
         for (const wt of res.worktrees) {
           const obj = asObj(wt)
@@ -296,17 +328,10 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
           checkName('branch', obj.branch, true)
           checkName('repo', obj.repo)
           checkName('hostId', obj.hostId)
-          const env = asObj(obj.environment)
-          if (env) {
-            checkName('id', env.id)
-            checkName('name', env.name)
-          }
-          const addr = asObj(obj.address)
-          if (addr) {
-            checkName('environment', addr.environment)
-            checkName('line', addr.line)
-            checkName('worktree', addr.worktree)
-          }
+          checkIdList(obj.childWorktreeIds)
+          checkPlacement(obj)
+          const parent = asObj(obj.parent)
+          if (parent) checkPlacement(parent)
           if (Array.isArray(obj.agents)) {
             for (const ag of obj.agents) {
               const a = asObj(ag)
@@ -327,6 +352,15 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
           checkName('executionTargetId', obj.executionTargetId, true)
           const botChat = asObj(asObj(obj.bot)?.chat)
           if (botChat) checkName('title', botChat.title)
+          const source = asObj(obj.sourceContext)
+          if (source) {
+            checkId('hostId', source.hostId)
+            const identity = asObj(source.providerIdentity)
+            if (identity) {
+              checkName('owner', identity.owner)
+              checkName('repo', identity.repo)
+            }
+          }
         }
       }
     } else if (cmd.startsWith('orchestration inbox ')) {

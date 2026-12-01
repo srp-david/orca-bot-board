@@ -17,6 +17,17 @@
 | `isolated.json` | 8 | 고립 섞임. 연결된 무리(`hub`→`bot-a`/`bot-b`, `bot-c`↔`bot-d`)와 연결 없는 고립 봇 3개(`bot-e`~`bot-g`) |
 | `large.json` | 50 | 큰 데이터. `hub` 1 + `lead-1`~`5` + `worker-1`~`20` + `bot-a`~`x`로 구성된 50봇 규모 시나리오 |
 
+## 이름 규칙
+
+익명성 지킴이(`test/guards.ts`의 `checkAnonymity`)가 fixture JSON의 이름·id·경로 필드를 아래 규칙으로 검사합니다.
+
+- 봇 이름: `hub`, `bot-<영소문자 1~3자>`, `lead-<숫자>`, `worker-<숫자>`
+- 그 밖의 이름(채팅·항목·작업공간·작업자·자동화·브랜치·저장소·호스트 등): `<봇 이름 꼴 또는 허용 낱말>-<숫자>`. 허용 낱말은 `home`, `chat`, `thread`, `ws`, `worktree`, `branch`, `repo`, `env`, `auto`, `agent`, `conv`, `host`, `line`, `demo`, `group`뿐입니다. 실제 이름에 `-1`만 붙인 꼴을 막으려고 "아무 영소문자 낱말"이 아니라 고정 목록을 씁니다(그래서 `archive-1`은 위반).
+- id 꼴 값(`hostScope.hostIds[]`, `childWorktreeIds[]`, 자동화 `sourceContext.hostId`): 가짜 UUID(`00000000-0000-4000-8000-…`) 또는 위 이름 꼴
+- 경로(`path` 키): `/demo/…` 아래만. 구성요소에 `.`·`..`는 쓸 수 없습니다(`/demo/../outside`는 위반).
+
+새 낱말이 필요하면 `test/guards.ts`의 `DEMO_WORD_STEM` 목록에 일반 명사만 더하고(사람·회사·프로젝트 이름 금지), 이 목록도 함께 고칩니다.
+
 ## 추론한 필드
 
 실측 표본에 관찰되지 않아 CLI 도움말에서 추론해 넣은 필드와 값은 아래와 같습니다(#2 실측에서 확인 대상).

@@ -180,6 +180,57 @@ test('allows valid fake names and /demo/ paths in demo fixture JSON', () => {
   assert.deepEqual(checkAnonymity('demo/fixtures/ok.json', okFixture), [])
 })
 
+// One demo fixture holding a single response, for probing one name path at a time.
+const DEMO_UUID = '00000000-0000-4000-8000-000000000001'
+const demoViolations = (cmd: string, result: unknown) =>
+  checkAnonymity('demo/fixtures/probe.json', JSON.stringify({ baseTime: 1, responses: { [cmd]: { ok: true, result } } }, null, 2))
+
+const WORKTREE_PS = 'worktree ps --limit 500 --json'
+const worktreeWith = (fields: Record<string, unknown>) => ({
+  worktrees: [{ worktreeId: 'ws-1', displayName: 'ws-1', path: '/demo/ws-1', ...fields }],
+})
+const automationWith = (sourceContext: Record<string, unknown>) => ({
+  automations: [{ id: DEMO_UUID, name: 'auto-1', enabled: true, sourceContext }],
+  items: [],
+})
+const itemShowWithImage = (name: string) => ({
+  item: { uid: DEMO_UUID, number: 1, status: 'done', title: 'Demo item' },
+  events: [{ id: 'ev-1', kind: 'commented', at: 1, data: { text: 'see image', images: [{ name, path: '/demo/image-1', bytes: 1 }] } }],
+})
+
+/** id-like values take a fake UUID or a demo name; name values take a demo name. */
+const NAME_PATHS: { path: string; kind: 'id' | 'name'; probe: (value: string) => [string, unknown] }[] = [
+  { path: 'result.hostScope.hostIds[]', kind: 'id', probe: (v) => [WORKTREE_PS, { hostScope: { hostIds: [v], omittedHostIds: [] }, worktrees: [] }] },
+  { path: 'worktrees[].childWorktreeIds[]', kind: 'id', probe: (v) => [WORKTREE_PS, worktreeWith({ childWorktreeIds: [v] })] },
+  { path: 'worktrees[].parent.environment.name', kind: 'name', probe: (v) => [WORKTREE_PS, worktreeWith({ parent: { environment: { id: 'env-1', name: v } } })] },
+  { path: 'worktrees[].parent.environment.id', kind: 'name', probe: (v) => [WORKTREE_PS, worktreeWith({ parent: { environment: { id: v, name: 'env-1' } } })] },
+  { path: 'worktrees[].parent.address.worktree', kind: 'name', probe: (v) => [WORKTREE_PS, worktreeWith({ parent: { address: { environment: 'env-1', line: 'line-1', worktree: v } } })] },
+  { path: 'automations[].sourceContext.providerIdentity.repo', kind: 'name', probe: (v) => ['automations list --json', automationWith({ providerIdentity: { owner: 'group-1', provider: 'github', repo: v } })] },
+  { path: 'automations[].sourceContext.providerIdentity.owner', kind: 'name', probe: (v) => ['automations list --json', automationWith({ providerIdentity: { owner: v, provider: 'github', repo: 'repo-1' } })] },
+  { path: 'automations[].sourceContext.hostId', kind: 'id', probe: (v) => ['automations list --json', automationWith({ hostId: v })] },
+  { path: 'bot item show events[].data.images[].name', kind: 'name', probe: (v) => ['bot item show 1 --json', itemShowWithImage(v)] },
+]
+
+for (const { path, kind, probe } of NAME_PATHS) {
+  test(`demo fixture name path ${path}: allows demo values, flags others without leaking them`, () => {
+    const allowed = kind === 'id' ? ['host-1', DEMO_UUID] : ['repo-1']
+    for (const value of allowed) assert.deepEqual(demoViolations(...probe(value)), [], `${path} allows ${value}`)
+
+    const bad = 'office-' + 'laptop'
+    const found = demoViolations(...probe(bad))
+    assert.deepEqual(found.map((v) => v.rule), ['demo-name'], `${path} flags a non-demo value`)
+    assert.ok(!JSON.stringify(found).includes(bad), 'violation must not carry the value')
+  })
+}
+
+test('demo paths must stay under /demo: no . or .. components', () => {
+  const rulesForPath = (path: string) => demoViolations(WORKTREE_PS, worktreeWith({ path })).map((v) => v.rule)
+  for (const ok of ['/demo/bot-a/ws-1', '/demo/a.b/c..d', '/demo/.cache']) assert.deepEqual(rulesForPath(ok), [], ok)
+  for (const bad of ['/demo/../outside', '/demo/./ws-1', '/demo/ws-1/..', '/demo/..']) {
+    assert.deepEqual(rulesForPath(bad), ['demo-path'], bad)
+  }
+})
+
 test('docs, README, CHANGELOG and demo data have nothing that identifies a person', () => {
   const files = anonymityTargets()
   assert.ok(files.includes('docs/design.md'), 'scans docs/design.md')
