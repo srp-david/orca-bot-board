@@ -175,8 +175,8 @@ const MUTUAL_MIN = 2
 const MUTUAL_RATIO = 0.3
 /** A parent needs at least this much more delegation one way than the other. */
 const PARENT_MIN = 2
-/** Design 6.3: a hub's direct children are at least this share of the other connected bots. */
-const HUB_SHARE = 0.6
+/** Design 6.3: a hub's direct children are at least 3/5 (60%) of the connected bots, the hub included. */
+const HUB_SHARE = { part: 3, whole: 5 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
 
@@ -260,9 +260,10 @@ function structureOf(edges: Edge[], parent: Map<string, string>): Structure {
   const primary = edges.filter((e) => e.primary)
   const parents = new Set(primary.map((e) => e.from))
   if (parents.size === 1) {
-    // Every primary edge leaves the one parent, so they count its direct children.
+    // Every primary edge leaves the one parent, so they count its direct children. Whole numbers,
+    // so exactly 60% is a hub.
     const connected = new Set(edges.flatMap((e) => [e.from, e.to]))
-    if (primary.length >= HUB_SHARE * (connected.size - 1)) return 'hub'
+    if (primary.length * HUB_SHARE.whole >= connected.size * HUB_SHARE.part) return 'hub'
   }
   const depth = (bot: string): number => (parent.has(bot) ? 1 + depth(parent.get(bot)!) : 0)
   if ([...parent.keys()].some((bot) => depth(bot) >= 2)) return 'layered'

@@ -237,10 +237,16 @@ test('questions are secondary lines only, however many', () => {
   assert.deepEqual(inferNumbered([[1, 2, 3], [1, 2, 2, 'asks']]).edges, ['1->2 asks', '1->2 delegates primary'])
 })
 
-test('hub needs one parent over at least 60% of the other connected bots', () => {
-  // Parent 1 over 2, 3, 4 of five other connected bots (2, 3, 4, 5, 6): 60%.
-  assert.equal(inferNumbered([[1, 2, 3], [1, 3, 3], [1, 4, 3], [5, 6, 3], [6, 5, 3]]).structure, 'hub')
-  // Parent 1 over 2, 3 of four (2, 3, 4, 5): 50%.
+test('hub needs one parent whose direct children are at least 60% of the connected bots, the parent included', () => {
+  // Parent 1 over 2, 3, 4 of six connected bots (1 to 6): 50%.
+  assert.equal(inferNumbered([[1, 2, 3], [1, 3, 3], [1, 4, 3], [5, 6, 3], [6, 5, 3]]).structure, 'mixed')
+  // Parent 1 over 2 to 7 of ten connected bots: exactly 60%. 8, 9 and 10 hand work to each other or ask.
+  const tenBots = inferNumbered([[1, 2, 3], [1, 3, 3], [1, 4, 3], [1, 5, 3], [1, 6, 3], [1, 7, 3], [8, 9, 3], [9, 8, 3], [10, 8, 1, 'asks']], 10)
+  assert.equal(tenBots.edges.filter((e) => e.endsWith(' primary')).length, 6)
+  assert.equal(tenBots.structure, 'hub')
+  // One bot handing work to the only other one: 1 of 2 connected, 50%; one level, no pair both ways.
+  assert.equal(inferNumbered([[1, 2, 3]]).structure, 'mixed')
+  // Parent 1 over 2, 3 of five (1 to 5): 40%.
   assert.equal(inferNumbered([[1, 2, 3], [1, 3, 3], [4, 5, 3], [5, 4, 3]]).structure, 'mixed')
   // Two parents, one level each.
   assert.equal(inferNumbered([[1, 2, 3], [3, 4, 3]]).structure, 'mixed')
