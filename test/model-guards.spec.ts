@@ -70,7 +70,7 @@ const SAMPLE_PAYLOADS: { name: string; parse: (input: unknown) => ParseResult<un
                   question: 'Select target environments',
                   multi: true,
                   replies: [
-                    { label: 'Staging', recommended: true },
+                    { label: 'Staging', detail: 'Integration env', recommended: true },
                     { label: 'Canary', recommended: false },
                   ],
                 },
@@ -92,7 +92,7 @@ const SAMPLE_PAYLOADS: { name: string; parse: (input: unknown) => ParseResult<un
             chat: { id: U3, kind: 'home', title: 'hub-1' },
             madeBy: null,
             question: null,
-            wait: { note: 'Waiting for bot-a report' },
+            wait: { text: 'Waiting for bot-a report', at: T0 - 20000 },
             links: [],
             createdAt: T0 - 90000,
             lastActivityAt: T0 - 10000,
@@ -359,7 +359,7 @@ test('parses valid CLI outputs, strips unknown or sensitive fields, and preserve
   const items = parseBotItemList(SAMPLE_PAYLOADS[1].payload)
   assert.ok(items.ok)
   assert.equal(items.value.items[0].question?.decisions[0].multi, true)
-  assert.deepEqual(items.value.items[1].wait, { note: 'Waiting for bot-a report' })
+  assert.deepEqual(items.value.items[1].wait, { text: 'Waiting for bot-a report', at: T0 - 20000 })
 })
 
 test('drops malformed records in list commands and reports dropped count while keeping valid ones', () => {
@@ -537,7 +537,7 @@ const SINGLE_RECORDS: {
   { name: 'bot item list item.chat', parse: parseBotItemList, at: ['items', 0, 'chat'], out: ['items', 0, 'chat'], valid: { id: U3, kind: 'home', title: 'hub-1' }, broken: { id: '', kind: 'home', title: 'hub-1' } },
   { name: 'bot item list item.madeBy', parse: parseBotItemList, at: ['items', 0, 'madeBy'], out: ['items', 0, 'madeBy'], valid: { botId: U1, name: 'hub' }, broken: { name: 'hub' } },
   { name: 'bot item list item.question', parse: parseBotItemList, at: ['items', 0, 'question'], out: ['items', 0, 'question'], valid: { eventId: 'ev-1', text: 'Pick one?', gist: 'Pick', decisions: [] }, broken: { eventId: null, text: 'Pick one?', gist: 'Pick', decisions: [] } },
-  { name: 'bot item list item.wait', parse: parseBotItemList, at: ['items', 1, 'wait'], out: ['items', 1, 'wait'], valid: { note: 'Waiting for bot-a' }, broken: { note: '' } },
+  { name: 'bot item list item.wait', parse: parseBotItemList, at: ['items', 1, 'wait'], out: ['items', 1, 'wait'], valid: { text: 'Waiting for bot-a', at: T0 }, broken: { text: 'Waiting for bot-a' } },
   { name: 'bot item show item.question', parse: parseBotItemShow, at: ['item', 'question'], out: ['item', 'question'], valid: { eventId: 'ev-1', text: 'Pick one?', gist: 'Pick', decisions: [] }, broken: { eventId: null, text: 'Pick one?', gist: 'Pick', decisions: [] } },
   { name: 'bot item show item.owner', parse: parseBotItemShow, at: ['item', 'owner'], out: ['item', 'owner'], valid: { botId: U1, name: 'hub' }, broken: { botId: 7, name: 'hub' } },
   { name: 'bot item show events[].actor', parse: parseBotItemShow, at: ['events', 0, 'actor'], out: ['events', 0, 'actor'], valid: { kind: 'bot', botId: U1, chatId: U3 }, broken: { kind: null, botId: U1, chatId: U3 } },
@@ -572,7 +572,7 @@ test('treats missing or mistyped optional inferred fields (multi, wait) as absen
   }
   const q = payload.result.items[0].question as { decisions: Array<Record<string, unknown>> }
   q.decisions[0].multi = 'yes'
-  payload.result.items[1].wait = { note: 123 }
+  payload.result.items[1].wait = { text: 123, at: T0 }
 
   const res = parseBotItemList(payload)
   assert.equal(res.ok, true)
@@ -630,4 +630,32 @@ test('never throws when any field in any CLI payload is deleted or replaced with
     }
   }
   assert.ok(totalChecked > 1000)
+})
+
+test('keeps a decision reply detail only when it is a string, and has no detail key otherwise', () => {
+  const items = parseBotItemList(SAMPLE_PAYLOADS[1].payload)
+  assert.ok(items.ok)
+  const replies = items.value.items[0].question?.decisions[0].replies
+  assert.deepEqual(replies, [
+    { label: 'Staging', detail: 'Integration env', recommended: true },
+    { label: 'Canary', recommended: false },
+  ])
+  assert.equal(Object.hasOwn(replies![1], 'detail'), false)
+
+  const payload = structuredClone(SAMPLE_PAYLOADS[1].payload) as {
+    result: { items: Array<{ question: { decisions: Array<{ replies: Array<Record<string, unknown>> }> } }> }
+  }
+  payload.result.items[0].question.decisions[0].replies[0].detail = 42
+  const mistyped = parseBotItemList(payload)
+  assert.ok(mistyped.ok)
+  assert.equal(Object.hasOwn(mistyped.value.items[0].question!.decisions[0].replies[0], 'detail'), false)
+})
+
+test('reads a waiting item wait as the measured { text, at } shape and drops the old note shape', () => {
+  const payload = structuredClone(SAMPLE_PAYLOADS[1].payload) as { result: { items: Array<Record<string, unknown>> } }
+  payload.result.items[1].wait = { note: 'Waiting for bot-a report' }
+  const res = parseBotItemList(payload)
+  assert.ok(res.ok)
+  assert.equal(res.value.items[1].wait, null)
+  assert.equal(res.dropped, 1)
 })

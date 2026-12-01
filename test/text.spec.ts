@@ -99,18 +99,19 @@ test('another user whose name starts with this computer\'s home name is masked w
   }
 })
 
-test('truncates to 160 characters, counting a character outside the BMP as one', () => {
-  assert.equal(truncate('a'.repeat(200), 160), 'a'.repeat(160))
+test('truncates to 160 characters ending in …, counting a character outside the BMP as one', () => {
+  assert.equal(truncate('a'.repeat(200), 160), 'a'.repeat(159) + '…')
+  assert.equal(truncate('a'.repeat(160), 160), 'a'.repeat(160))
   assert.equal(truncate('short', 160), 'short')
   const emoji = '😀'.repeat(170)
   assert.equal(Array.from(truncate(emoji, 160)).length, 160)
-  assert.ok(truncate(emoji, 160).endsWith('😀'), 'no half surrogate pair at the end')
+  assert.equal(truncate(emoji, 160), '😀'.repeat(159) + '…', 'no half surrogate pair before the mark')
 })
 
 test('an error message is masked first, then cut to 160 characters', () => {
   const long = `${WIN_HOME}\\` + 'x'.repeat(200)
   const message = errorMessage(long, WIN_HOME)
-  assert.equal(message, '~\\' + 'x'.repeat(158))
+  assert.equal(message, '~\\' + 'x'.repeat(157) + '…')
   assert.ok(!message.includes('사용자'))
   // Masking after cutting would leave a piece of the home folder behind.
   const tail = 'y'.repeat(150) + ' ' + WIN_HOME + '\\file'

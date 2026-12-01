@@ -1,0 +1,2332 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 50,
+        "total": 50
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 3,
+        "total": 3
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 50,
+        "total": 50
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 50,
+        "total": 50
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-0000000927c3",
+      "name": "hub",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "대규모 보드 중앙 조율",
+      "avatarKey": null,
+      "fallback": "H",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927c6",
+      "name": "lead-1",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "그룹 1 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927c8",
+      "name": "lead-2",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "그룹 2 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927ca",
+      "name": "lead-3",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "그룹 3 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927cc",
+      "name": "lead-4",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "그룹 4 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927ce",
+      "name": "lead-5",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "그룹 5 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927d0",
+      "name": "worker-1",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 1",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927d2",
+      "name": "worker-2",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 2",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927d4",
+      "name": "worker-3",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 3",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927d6",
+      "name": "worker-4",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 4",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927d8",
+      "name": "worker-5",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 5",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927da",
+      "name": "worker-6",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 6",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927dc",
+      "name": "worker-7",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 7",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927de",
+      "name": "worker-8",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 8",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927e0",
+      "name": "worker-9",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 9",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927e2",
+      "name": "worker-10",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 10",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927e4",
+      "name": "worker-11",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 11",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927e6",
+      "name": "worker-12",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 12",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927e8",
+      "name": "worker-13",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 13",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927ea",
+      "name": "worker-14",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 14",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927ec",
+      "name": "worker-15",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 15",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927ee",
+      "name": "worker-16",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 16",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927f0",
+      "name": "worker-17",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 17",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927f2",
+      "name": "worker-18",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "실행 워커 18",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927f4",
+      "name": "worker-19",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "실행 워커 19",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927f6",
+      "name": "worker-20",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "실행 워커 20",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927f8",
+      "name": "bot-a",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 1",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 1,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927fa",
+      "name": "bot-b",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 2",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927fc",
+      "name": "bot-c",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 3",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000927fe",
+      "name": "bot-d",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 4",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092800",
+      "name": "bot-e",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 5",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092802",
+      "name": "bot-f",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 6",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092804",
+      "name": "bot-g",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 7",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092806",
+      "name": "bot-h",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 8",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092808",
+      "name": "bot-i",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 9",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009280a",
+      "name": "bot-j",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 10",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009280c",
+      "name": "bot-k",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 11",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009280e",
+      "name": "bot-l",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 12",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092810",
+      "name": "bot-m",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 13",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092812",
+      "name": "bot-n",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 14",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092814",
+      "name": "bot-o",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 15",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092816",
+      "name": "bot-p",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 16",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092818",
+      "name": "bot-q",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 17",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009281a",
+      "name": "bot-r",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 18",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009281c",
+      "name": "bot-s",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "보조 봇 19",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000009281e",
+      "name": "bot-t",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보조 봇 20",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092820",
+      "name": "bot-u",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "보조 봇 21",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092822",
+      "name": "bot-v",
+      "provider": "claude",
+      "paused": true,
+      "specialty": "보조 봇 22",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092824",
+      "name": "bot-w",
+      "provider": "codex",
+      "paused": true,
+      "specialty": "보조 봇 23",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000092826",
+      "name": "bot-x",
+      "provider": "antigravity",
+      "paused": true,
+      "specialty": "보조 봇 24",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": false,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-00000009285b",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-0000000927c3",
+      "title": "대규모 배치 실행 승인",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927c4",
+        "kind": "home",
+        "title": "hub-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "봇 50개 구성을 일괄 점검할 준비가 끝났습니다.\n점검을 시작할 그룹을 골라 주세요.",
+        "gist": "배치 점검 승인",
+        "decisions": [
+          {
+            "question": "점검을 시작할 그룹을 골라 주세요.",
+            "replies": [
+              {
+                "label": "그룹 1~3",
+                "recommended": true
+              },
+              {
+                "label": "그룹 4~5",
+                "recommended": false
+              },
+              {
+                "label": "독립 봇 묶음",
+                "recommended": false
+              }
+            ],
+            "multi": true
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842800000,
+      "createdAt": 1790841600000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009285d",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-0000000927c6",
+      "title": "리드 1 우선순위 확인",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927c7",
+        "kind": "home",
+        "title": "lead-1-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_2_2",
+        "text": "하위 워커 4개의 작업 순서를 조정해야 합니다.\n먼저 처리할 작업을 골라 주세요.",
+        "gist": "작업 순서 확인",
+        "decisions": [
+          {
+            "question": "먼저 처리할 작업을 골라 주세요.",
+            "replies": [
+              {
+                "label": "정적 점검 우선",
+                "recommended": true
+              },
+              {
+                "label": "통합 검증 우선",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790843880000,
+      "createdAt": 1790842680000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009285f",
+      "number": 3,
+      "botId": "00000000-0000-4000-8000-0000000927c8",
+      "title": "리드 2 메모 입력 요청",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927c9",
+        "kind": "home",
+        "title": "lead-2-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_3_2",
+        "text": "배포 노트에 넣을 한 줄 요약이 필요합니다.\n배포 노트에 적을 한 줄 요약을 입력해 주세요.",
+        "gist": "요약 문장 입력",
+        "decisions": [
+          {
+            "question": "배포 노트에 적을 한 줄 요약을 입력해 주세요.",
+            "replies": [],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844480000,
+      "createdAt": 1790843280000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092867",
+      "number": 6,
+      "botId": "00000000-0000-4000-8000-0000000927e0",
+      "title": "워커 9 정체 항목",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927e1",
+        "kind": "home",
+        "title": "worker-9-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790840100000,
+      "createdAt": 1790838900000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092864",
+      "number": 5,
+      "botId": "00000000-0000-4000-8000-0000000927d8",
+      "title": "워커 5 점검",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d9",
+        "kind": "home",
+        "title": "worker-5-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_600165",
+          "state": "working",
+          "title": "워커 5 점검"
+        }
+      ],
+      "lastActivityAt": 1790844360000,
+      "createdAt": 1790843160000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092861",
+      "number": 4,
+      "botId": "00000000-0000-4000-8000-0000000927d0",
+      "title": "워커 1 점검",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d1",
+        "kind": "home",
+        "title": "worker-1-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_600162",
+          "state": "working",
+          "title": "워커 1 점검"
+        }
+      ],
+      "lastActivityAt": 1790844720000,
+      "createdAt": 1790843520000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092868",
+      "number": 7,
+      "botId": "00000000-0000-4000-8000-0000000927f8",
+      "title": "보조 봇 대기 항목",
+      "status": "waiting",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927f9",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": {
+        "text": "상위 리드 결정을 기다립니다.",
+        "at": 1790751600000
+      },
+      "links": [],
+      "lastActivityAt": 1790751600000,
+      "createdAt": 1790750400000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092876",
+      "number": 21,
+      "botId": "00000000-0000-4000-8000-0000000927ea",
+      "title": "워커 14 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927eb",
+        "kind": "home",
+        "title": "worker-14-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790839200000,
+      "createdAt": 1790838000000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092875",
+      "number": 20,
+      "botId": "00000000-0000-4000-8000-0000000927e8",
+      "title": "워커 13 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927e9",
+        "kind": "home",
+        "title": "worker-13-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790839500000,
+      "createdAt": 1790838300000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092873",
+      "number": 18,
+      "botId": "00000000-0000-4000-8000-0000000927e4",
+      "title": "워커 11 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927e5",
+        "kind": "home",
+        "title": "worker-11-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790840100000,
+      "createdAt": 1790838900000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092872",
+      "number": 17,
+      "botId": "00000000-0000-4000-8000-0000000927e2",
+      "title": "워커 10 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927e3",
+        "kind": "home",
+        "title": "worker-10-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790840400000,
+      "createdAt": 1790839200000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092882",
+      "number": 33,
+      "botId": "00000000-0000-4000-8000-00000009280c",
+      "title": "보조 작업 11",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-00000009280d",
+        "kind": "home",
+        "title": "bot-k-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790840400000,
+      "createdAt": 1790839200000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092870",
+      "number": 15,
+      "botId": "00000000-0000-4000-8000-0000000927de",
+      "title": "워커 8 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927df",
+        "kind": "home",
+        "title": "worker-8-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790841000000,
+      "createdAt": 1790839800000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092880",
+      "number": 31,
+      "botId": "00000000-0000-4000-8000-000000092808",
+      "title": "보조 작업 9",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000092809",
+        "kind": "home",
+        "title": "bot-i-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790841120000,
+      "createdAt": 1790839920000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009286f",
+      "number": 14,
+      "botId": "00000000-0000-4000-8000-0000000927dc",
+      "title": "워커 7 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927dd",
+        "kind": "home",
+        "title": "worker-7-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790841300000,
+      "createdAt": 1790840100000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009287e",
+      "number": 29,
+      "botId": "00000000-0000-4000-8000-000000092804",
+      "title": "보조 작업 7",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000092805",
+        "kind": "home",
+        "title": "bot-g-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790841840000,
+      "createdAt": 1790840640000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009286d",
+      "number": 12,
+      "botId": "00000000-0000-4000-8000-0000000927d8",
+      "title": "워커 5 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d9",
+        "kind": "home",
+        "title": "worker-5-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790841900000,
+      "createdAt": 1790840700000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009286c",
+      "number": 11,
+      "botId": "00000000-0000-4000-8000-0000000927d6",
+      "title": "워커 4 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d7",
+        "kind": "home",
+        "title": "worker-4-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842200000,
+      "createdAt": 1790841000000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009287c",
+      "number": 27,
+      "botId": "00000000-0000-4000-8000-000000092800",
+      "title": "보조 작업 5",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000092801",
+        "kind": "home",
+        "title": "bot-e-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842560000,
+      "createdAt": 1790841360000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009286a",
+      "number": 9,
+      "botId": "00000000-0000-4000-8000-0000000927d2",
+      "title": "워커 2 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d3",
+        "kind": "home",
+        "title": "worker-2-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842800000,
+      "createdAt": 1790841600000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092869",
+      "number": 8,
+      "botId": "00000000-0000-4000-8000-0000000927d0",
+      "title": "워커 1 정기 항목",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927d1",
+        "kind": "home",
+        "title": "worker-1-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790843100000,
+      "createdAt": 1790841900000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000009287a",
+      "number": 25,
+      "botId": "00000000-0000-4000-8000-0000000927fc",
+      "title": "보조 작업 3",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927fd",
+        "kind": "home",
+        "title": "bot-c-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790843280000,
+      "createdAt": 1790842080000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000092878",
+      "number": 23,
+      "botId": "00000000-0000-4000-8000-0000000927f8",
+      "title": "보조 작업 1",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000927f9",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844000000,
+      "createdAt": 1790842800000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-0000000927c3",
+      "kind": "agent",
+      "provider": "claude",
+      "state": "working",
+      "title": "대규모 보드 조율",
+      "workspace": "hub-1",
+      "since": 1790844840000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e6546c59",
+      "botId": "00000000-0000-4000-8000-0000000927c6",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "그룹 1 취합",
+      "workspace": "lead-1-1",
+      "since": 1790844540000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e5546ac6",
+      "botId": "00000000-0000-4000-8000-0000000927c8",
+      "kind": "agent",
+      "provider": "antigravity",
+      "state": "blocked",
+      "title": "권한 확인 대기",
+      "workspace": "lead-2-1",
+      "since": 1790844060000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e8546f7f",
+      "botId": "00000000-0000-4000-8000-0000000927d0",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "워커 1 점검",
+      "workspace": "worker-1-1",
+      "since": 1790844720000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e7546dec",
+      "botId": "00000000-0000-4000-8000-0000000927d8",
+      "kind": "agent",
+      "provider": "antigravity",
+      "state": "working",
+      "title": "워커 5 점검",
+      "workspace": "worker-5-1",
+      "since": 1790844360000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-c3d2fad6",
+      "botId": null,
+      "kind": "worker",
+      "provider": "claude",
+      "state": "working",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": true
+    },
+    {
+      "key": "wk-c2d2f943",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "",
+      "workspace": "ws-2",
+      "since": null,
+      "canFocus": true
+    },
+    {
+      "key": "wk-c1d2f7b0",
+      "botId": null,
+      "kind": "worker",
+      "provider": "antigravity",
+      "state": "failed",
+      "title": "",
+      "workspace": "ws-3",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-d0d30f4d",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "done",
+      "title": "",
+      "workspace": "ws-4",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-2ef233fa",
+      "botId": "00000000-0000-4000-8000-0000000927d0",
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "워커 1 점검",
+      "workspace": "worker-1-1",
+      "since": 1790843640000,
+      "canFocus": false
+    },
+    {
+      "key": "wk-29f22c1b",
+      "botId": "00000000-0000-4000-8000-0000000927d8",
+      "kind": "worker",
+      "provider": "antigravity",
+      "state": "working",
+      "title": "워커 5 점검",
+      "workspace": "worker-5-1",
+      "since": 1790843280000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-0000000928f5",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-0000000927c3",
+      "enabled": true,
+      "nextRunAt": 1790851200000,
+      "lastRunAt": 1790844000000,
+      "lastRun": "ok"
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000928f6",
+      "name": "auto-2",
+      "botId": "00000000-0000-4000-8000-0000000927c6",
+      "enabled": true,
+      "nextRunAt": 1790850300000,
+      "lastRunAt": 1790843100000,
+      "lastRun": "failed"
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000928f7",
+      "name": "auto-3",
+      "botId": "00000000-0000-4000-8000-0000000927ca",
+      "enabled": true,
+      "nextRunAt": 1790849100000,
+      "lastRunAt": 1790841900000,
+      "lastRun": "ok"
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000928f8",
+      "name": "auto-4",
+      "botId": "00000000-0000-4000-8000-0000000927f8",
+      "enabled": false,
+      "nextRunAt": null,
+      "lastRunAt": 1790836800000,
+      "lastRun": "skipped"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_006038",
+      "at": 1790842020000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "subject": "그룹 5 상태 보고",
+      "firstLine": "그룹 5 진행 상황을 보고합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006037",
+      "at": 1790841960000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "subject": "그룹 4 상태 보고",
+      "firstLine": "그룹 4 진행 상황을 보고합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006036",
+      "at": 1790841900000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "subject": "그룹 3 상태 보고",
+      "firstLine": "그룹 3 진행 상황을 보고합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006035",
+      "at": 1790841840000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "subject": "그룹 2 상태 보고",
+      "firstLine": "그룹 2 진행 상황을 보고합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006034",
+      "at": 1790841780000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "subject": "그룹 1 상태 보고",
+      "firstLine": "그룹 1 진행 상황을 보고합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006033",
+      "at": 1790841720000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092806"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092804"
+      },
+      "subject": "상호 검토 회신",
+      "firstLine": "반대쪽 변경도 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006032",
+      "at": 1790841660000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092804"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092806"
+      },
+      "subject": "상호 검토 요청",
+      "firstLine": "변경 사항을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006031",
+      "at": 1790841600000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092802"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092800"
+      },
+      "subject": "상호 검토 회신",
+      "firstLine": "반대쪽 변경도 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006030",
+      "at": 1790841540000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092800"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000092802"
+      },
+      "subject": "상호 검토 요청",
+      "firstLine": "변경 사항을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006029",
+      "at": 1790841480000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fe"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fc"
+      },
+      "subject": "상호 검토 회신",
+      "firstLine": "반대쪽 변경도 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006028",
+      "at": 1790841420000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fe"
+      },
+      "subject": "상호 검토 요청",
+      "firstLine": "변경 사항을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006027",
+      "at": 1790841360000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fa"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f8"
+      },
+      "subject": "상호 검토 회신",
+      "firstLine": "반대쪽 변경도 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006026",
+      "at": 1790841300000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927fa"
+      },
+      "subject": "상호 검토 요청",
+      "firstLine": "변경 사항을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006025",
+      "at": 1790841240000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f6"
+      },
+      "subject": "워커 20 작업 위임",
+      "firstLine": "지정된 모듈 20 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006024",
+      "at": 1790841180000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f4"
+      },
+      "subject": "워커 19 작업 위임",
+      "firstLine": "지정된 모듈 19 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006023",
+      "at": 1790841120000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f2"
+      },
+      "subject": "워커 18 작업 위임",
+      "firstLine": "지정된 모듈 18 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006022",
+      "at": 1790841060000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927f0"
+      },
+      "subject": "워커 17 작업 위임",
+      "firstLine": "지정된 모듈 17 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006021",
+      "at": 1790841000000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ee"
+      },
+      "subject": "워커 16 작업 위임",
+      "firstLine": "지정된 모듈 16 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006020",
+      "at": 1790840940000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ec"
+      },
+      "subject": "워커 15 작업 위임",
+      "firstLine": "지정된 모듈 15 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006019",
+      "at": 1790840880000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ea"
+      },
+      "subject": "워커 14 작업 위임",
+      "firstLine": "지정된 모듈 14 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006018",
+      "at": 1790840820000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927e8"
+      },
+      "subject": "워커 13 작업 위임",
+      "firstLine": "지정된 모듈 13 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006017",
+      "at": 1790840760000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927e6"
+      },
+      "subject": "워커 12 작업 위임",
+      "firstLine": "지정된 모듈 12 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006016",
+      "at": 1790840700000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927e4"
+      },
+      "subject": "워커 11 작업 위임",
+      "firstLine": "지정된 모듈 11 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006015",
+      "at": 1790840640000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927e2"
+      },
+      "subject": "워커 10 작업 위임",
+      "firstLine": "지정된 모듈 10 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006014",
+      "at": 1790840580000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927e0"
+      },
+      "subject": "워커 9 작업 위임",
+      "firstLine": "지정된 모듈 9 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006013",
+      "at": 1790840520000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927de"
+      },
+      "subject": "워커 8 작업 위임",
+      "firstLine": "지정된 모듈 8 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006012",
+      "at": 1790840460000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927dc"
+      },
+      "subject": "워커 7 작업 위임",
+      "firstLine": "지정된 모듈 7 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006011",
+      "at": 1790840400000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927da"
+      },
+      "subject": "워커 6 작업 위임",
+      "firstLine": "지정된 모듈 6 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006010",
+      "at": 1790840340000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927d8"
+      },
+      "subject": "워커 5 작업 위임",
+      "firstLine": "지정된 모듈 5 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006009",
+      "at": 1790840280000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927d6"
+      },
+      "subject": "워커 4 작업 위임",
+      "firstLine": "지정된 모듈 4 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006008",
+      "at": 1790840220000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927d4"
+      },
+      "subject": "워커 3 작업 위임",
+      "firstLine": "지정된 모듈 3 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006007",
+      "at": 1790840160000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927d2"
+      },
+      "subject": "워커 2 작업 위임",
+      "firstLine": "지정된 모듈 2 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006006",
+      "at": 1790840100000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927d0"
+      },
+      "subject": "워커 1 작업 위임",
+      "firstLine": "지정된 모듈 1 점검을 진행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006005",
+      "at": 1790840040000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ce"
+      },
+      "subject": "그룹 5 작업 위임",
+      "firstLine": "그룹 5 하위 워커들을 조율해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006004",
+      "at": 1790839980000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927cc"
+      },
+      "subject": "그룹 4 작업 위임",
+      "firstLine": "그룹 4 하위 워커들을 조율해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006003",
+      "at": 1790839920000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927ca"
+      },
+      "subject": "그룹 3 작업 위임",
+      "firstLine": "그룹 3 하위 워커들을 조율해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006002",
+      "at": 1790839860000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c8"
+      },
+      "subject": "그룹 2 작업 위임",
+      "firstLine": "그룹 2 하위 워커들을 조율해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_006001",
+      "at": 1790839800000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000927c6"
+      },
+      "subject": "그룹 1 작업 위임",
+      "firstLine": "그룹 1 하위 워커들을 조율해 주세요.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 4,
+    "byProvider": {
+      "claude": 1,
+      "codex": 2,
+      "antigravity": 1
+    },
+    "needsYou": 3,
+    "blocked": 1,
+    "failed": 2
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false,
+    "automations": false,
+    "questions": false
+  }
+}

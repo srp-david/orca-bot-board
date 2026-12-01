@@ -1,0 +1,352 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-0000000186a3",
+      "name": "bot-a",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "문서 점검",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "문서 링크 확인을 마쳤습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000186a5",
+      "name": "bot-b",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "단위 테스트 정리",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "테스트 12건을 실행했습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000186a7",
+      "name": "bot-c",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "정적 검사",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "경고 0건을 확인했습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000186a9",
+      "name": "bot-d",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "로그 요약",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "최근 1시간 로그가 정상입니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000186ab",
+      "name": "bot-e",
+      "provider": "codex",
+      "paused": true,
+      "specialty": "릴리스 초안",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "일시 정지 상태입니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-0000000186b3",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-0000000186a3",
+      "title": "문서 안내 문구 선택",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000186a4",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "안내 문서 첫 문단의 톤을 정해야 합니다.\n안내 문단 스타일을 골라 주세요.",
+        "gist": "문구 톤 선택",
+        "decisions": [
+          {
+            "question": "안내 문단 스타일을 골라 주세요.",
+            "replies": [
+              {
+                "label": "짧은 요약형",
+                "recommended": true
+              },
+              {
+                "label": "단계별 설명형",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844480000,
+      "createdAt": 1790843280000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-0000000186b5",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-0000000186a5",
+      "title": "회귀 테스트 보강",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000186a6",
+        "kind": "home",
+        "title": "bot-b-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_100022",
+          "state": "working",
+          "title": "회귀 테스트 보강"
+        }
+      ],
+      "lastActivityAt": 1790844300000,
+      "createdAt": 1790843100000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-0000000186b8",
+      "number": 3,
+      "botId": "00000000-0000-4000-8000-0000000186a7",
+      "title": "규칙 목록 검토",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000186a8",
+        "kind": "home",
+        "title": "bot-c-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842800000,
+      "createdAt": 1790841600000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-0000000186a3",
+      "kind": "agent",
+      "provider": "claude",
+      "state": "done",
+      "title": "문서 점검",
+      "workspace": "bot-a-1",
+      "since": 1790843400000,
+      "canFocus": false
+    },
+    {
+      "key": "ag-e6546c59",
+      "botId": "00000000-0000-4000-8000-0000000186a5",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "회귀 테스트 보강",
+      "workspace": "bot-b-1",
+      "since": 1790844360000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-f1d324c5",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "done",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-6ac4d8b6",
+      "botId": "00000000-0000-4000-8000-0000000186a5",
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "회귀 테스트 보강",
+      "workspace": "bot-b-1",
+      "since": 1790843220000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-0000000186ca",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-0000000186a7",
+      "enabled": true,
+      "nextRunAt": 1790849700000,
+      "lastRunAt": 1790842500000,
+      "lastRun": "ok"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_001001",
+      "at": 1790844120000,
+      "kind": "worker_done",
+      "from": {
+        "kind": "worker"
+      },
+      "to": {
+        "kind": "run"
+      },
+      "subject": "독립 작업 완료",
+      "firstLine": "할당된 정적 점검을 완료했습니다.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 1,
+    "byProvider": {
+      "codex": 1
+    },
+    "needsYou": 1,
+    "blocked": 0,
+    "failed": 0
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false,
+    "automations": false,
+    "questions": false
+  }
+}

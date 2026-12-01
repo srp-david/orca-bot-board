@@ -1,4 +1,7 @@
-// Text helpers shared by the panel and the worker (docs/design.md 4.2).
+// Text helpers shared by the panel and the worker (docs/design.md 4.2). Pure, no Node modules.
+
+/** Marks text that was cut. */
+export const ELLIPSIS = '…'
 
 /**
  * A user name in a message: everything up to the next slash, quote or line end. A name may
@@ -52,13 +55,20 @@ export function maskHome(text: string, home: string): string {
   return out + text.slice(at)
 }
 
-/** The first `max` characters of `text`, counting a character outside the BMP as one. */
+/**
+ * `text` when it has at most `max` code points; otherwise its first `max - 1` code points and
+ * `…`, so the result is never longer than `max` and never splits a surrogate pair.
+ */
 export function truncate(text: string, max: number): string {
-  const chars = Array.from(text)
-  return chars.length <= max ? text : chars.slice(0, max).join('')
+  const points = [...text]
+  if (points.length <= max) return text
+  return points.slice(0, Math.max(0, max - 1)).join('') + ELLIPSIS
 }
 
-/** An error message fit for results and logs: home folders masked, then cut to 160 characters. */
+/**
+ * An error message fit for results and logs: home folders masked, then cut to 160 characters
+ * (ending in `…` when cut).
+ */
 export function errorMessage(text: string, home: string): string {
   return truncate(maskHome(text, home), 160)
 }

@@ -1,0 +1,721 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 6,
+        "total": 6
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 4,
+        "total": 4
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 6,
+        "total": 6
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 6,
+        "total": 6
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-000000030d43",
+      "name": "hub",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "전체 작업 조율",
+      "avatarKey": null,
+      "fallback": "H",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "하위 봇 5개에 점검을 분배했습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d46",
+      "name": "bot-a",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "패키지 점검",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "완료 기준 확인을 기다리고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d48",
+      "name": "bot-b",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "환경 검증",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대상 환경과 알림 수준 선택을 기다립니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d4a",
+      "name": "bot-c",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "통합 확인",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "확인 항목과 요약 형식을 기다립니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d4c",
+      "name": "bot-d",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "장기 작업 추적",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "이전 작업 기록을 정리했습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d4e",
+      "name": "bot-e",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "외부 결과 대기",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 1,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "외부 회신을 기다리고 있습니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-000000030d57",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "title": "배포 창 일정 확정",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d44",
+        "kind": "home",
+        "title": "hub-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?",
+        "gist": "배포 시간대 선택",
+        "decisions": [
+          {
+            "question": "배포 창을 언제로 잡을까요?",
+            "replies": [
+              {
+                "label": "오늘 저녁",
+                "recommended": true
+              },
+              {
+                "label": "내일 오전",
+                "recommended": false
+              },
+              {
+                "label": "다음 주",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842500000,
+      "createdAt": 1790841300000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d59",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-000000030d46",
+      "title": "검증 완료 기준 입력",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d47",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_2_2",
+        "text": "자동 검증에 넣을 완료 기준 문장이 비어 있습니다.\n이 항목의 완료 기준을 한 줄로 적어 주세요.",
+        "gist": "자유 입력 필요",
+        "decisions": [
+          {
+            "question": "이 항목의 완료 기준을 한 줄로 적어 주세요.",
+            "replies": [],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844300000,
+      "createdAt": 1790843100000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d5b",
+      "number": 3,
+      "botId": "00000000-0000-4000-8000-000000030d48",
+      "title": "점검 대상 및 알림 설정",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d49",
+        "kind": "home",
+        "title": "bot-b-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_3_2",
+        "text": "이번 점검에 포함할 환경과 실패 알림 수준을 정해야 합니다.\n점검 대상 환경을 모두 골라 주세요.\n실패 시 알림 수준을 골라 주세요.",
+        "gist": "환경 복수 선택 및 알림 수준",
+        "decisions": [
+          {
+            "question": "점검 대상 환경을 모두 골라 주세요.",
+            "replies": [
+              {
+                "label": "스테이징",
+                "recommended": false
+              },
+              {
+                "label": "카나리",
+                "recommended": false
+              },
+              {
+                "label": "샌드박스",
+                "recommended": false
+              }
+            ],
+            "multi": true
+          },
+          {
+            "question": "실패 시 알림 수준을 골라 주세요.",
+            "replies": [
+              {
+                "label": "요약만 표시",
+                "recommended": false
+              },
+              {
+                "label": "즉시 경고",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844600000,
+      "createdAt": 1790843400000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d5d",
+      "number": 4,
+      "botId": "00000000-0000-4000-8000-000000030d4a",
+      "title": "통합 확인 범위 선택",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d4b",
+        "kind": "home",
+        "title": "bot-c-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_4_2",
+        "text": "통합 확인 체크리스트 중 이번 회차에 포함할 항목을 고르세요.\n함께 확인할 항목을 골라 주세요.\n결과 요약 형식을 골라 주세요.",
+        "gist": "체크리스트 복수 선택",
+        "decisions": [
+          {
+            "question": "함께 확인할 항목을 골라 주세요.",
+            "replies": [
+              {
+                "label": "응답 형식 점검",
+                "recommended": true
+              },
+              {
+                "label": "지연 시간 측정",
+                "recommended": false
+              },
+              {
+                "label": "오류 복구 확인",
+                "recommended": false
+              }
+            ],
+            "multi": true
+          },
+          {
+            "question": "결과 요약 형식을 골라 주세요.",
+            "replies": [
+              {
+                "label": "표 형식",
+                "recommended": true
+              },
+              {
+                "label": "목록 형식",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844900000,
+      "createdAt": 1790843700000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d5f",
+      "number": 5,
+      "botId": "00000000-0000-4000-8000-000000030d4c",
+      "title": "오래된 진행 중 작업",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d4d",
+        "kind": "home",
+        "title": "bot-d-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790839800000,
+      "createdAt": 1790838600000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d61",
+      "number": 7,
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "title": "주간 점검 총괄",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d44",
+        "kind": "home",
+        "title": "hub-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_200034",
+          "state": "working",
+          "title": "주간 점검 총괄"
+        }
+      ],
+      "lastActivityAt": 1790844720000,
+      "createdAt": 1790843520000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000030d60",
+      "number": 6,
+      "botId": "00000000-0000-4000-8000-000000030d4e",
+      "title": "외부 승인 회신 대기",
+      "status": "waiting",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000030d4f",
+        "kind": "home",
+        "title": "bot-e-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": {
+        "text": "하위 점검 결과를 기다리는 중입니다.",
+        "at": 1790737200000
+      },
+      "links": [],
+      "lastActivityAt": 1790737200000,
+      "createdAt": 1790736000000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "kind": "agent",
+      "provider": "claude",
+      "state": "working",
+      "title": "주간 점검 총괄",
+      "workspace": "hub-1",
+      "since": 1790844720000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e6546c59",
+      "botId": "00000000-0000-4000-8000-000000030d48",
+      "kind": "agent",
+      "provider": "claude",
+      "state": "blocked",
+      "title": "환경 검증 권한 대기",
+      "workspace": "bot-b-1",
+      "since": 1790843880000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e5546ac6",
+      "botId": "00000000-0000-4000-8000-000000030d4a",
+      "kind": "agent",
+      "provider": "antigravity",
+      "state": "working",
+      "title": "통합 확인 준비",
+      "workspace": "bot-c-1",
+      "since": 1790844540000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-09f43e2c",
+      "botId": null,
+      "kind": "worker",
+      "provider": "claude",
+      "state": "working",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": true
+    },
+    {
+      "key": "wk-0cf442e5",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "failed",
+      "title": "",
+      "workspace": "ws-2",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-0bf44152",
+      "botId": null,
+      "kind": "worker",
+      "provider": "antigravity",
+      "state": "done",
+      "title": "",
+      "workspace": "ws-3",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-08e770a6",
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "kind": "worker",
+      "provider": "claude",
+      "state": "working",
+      "title": "주간 점검 총괄",
+      "workspace": "hub-1",
+      "since": 1790843640000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-000000030d78",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "enabled": true,
+      "nextRunAt": 1790850600000,
+      "lastRunAt": 1790843400000,
+      "lastRun": "ok"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d79",
+      "name": "auto-2",
+      "botId": "00000000-0000-4000-8000-000000030d46",
+      "enabled": true,
+      "nextRunAt": 1790850900000,
+      "lastRunAt": 1790843700000,
+      "lastRun": "failed"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000030d7a",
+      "name": "auto-3",
+      "botId": "00000000-0000-4000-8000-000000030d4e",
+      "enabled": false,
+      "nextRunAt": null,
+      "lastRunAt": 1790834400000,
+      "lastRun": "skipped"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_002008",
+      "at": 1790844960000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d4a"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "subject": "통합 확인 진행 보고",
+      "firstLine": "체크리스트 질문을 올렸습니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002009",
+      "at": 1790844840000,
+      "kind": "worker_done",
+      "from": {
+        "kind": "worker"
+      },
+      "to": {
+        "kind": "run"
+      },
+      "subject": "보조 작업 완료",
+      "firstLine": "로그 수집을 끝냈습니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002007",
+      "at": 1790844660000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d48"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "subject": "환경 검증 진행 보고",
+      "firstLine": "환경 선택 대기를 올렸습니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002006",
+      "at": 1790844360000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d46"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "subject": "패키지 점검 진행 보고",
+      "firstLine": "완료 기준 질문을 올렸습니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002005",
+      "at": 1790843400000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d4e"
+      },
+      "subject": "외부 결과 추적 위임",
+      "firstLine": "회신 도착 여부를 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002004",
+      "at": 1790843280000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d4c"
+      },
+      "subject": "장기 작업 추적 위임",
+      "firstLine": "진행 중 항목 상태를 점검해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002003",
+      "at": 1790843100000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d4a"
+      },
+      "subject": "통합 확인 위임",
+      "firstLine": "통합 체크리스트를 실행해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002002",
+      "at": 1790842920000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d48"
+      },
+      "subject": "환경 검증 위임",
+      "firstLine": "대상 환경 설정을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_002001",
+      "at": 1790842800000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d43"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000030d46"
+      },
+      "subject": "패키지 점검 위임",
+      "firstLine": "기본 점검을 진행해 주세요.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 2,
+    "byProvider": {
+      "claude": 1,
+      "antigravity": 1
+    },
+    "needsYou": 4,
+    "blocked": 1,
+    "failed": 2
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false,
+    "automations": false,
+    "questions": false
+  }
+}
