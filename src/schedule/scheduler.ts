@@ -67,6 +67,9 @@ const ITEM_SLOTS = 3
 const URGENT_SLOTS = 2
 const PERIODIC_MS = 60_000
 
+/** After a failure a piece of data waits 20 s, doubling with each failure in a row, up to 5 min. */
+const backoffMs = (failuresInARow: number) => Math.min(300_000, 20_000 * 2 ** (failuresInARow - 1))
+
 // Limits for the reads that need one (docs/design.md 8.3 leaves the numbers open).
 const INBOX: Query = { kind: 'orchestration.inbox', limit: 50 }
 const BOT_LIST: Query = { kind: 'bot.list' }
@@ -83,6 +86,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   /** Per piece of data: when it was last read, and how many reads ago (ties in time are common). */
   const lastRead = new Map<string, { at: number; seq: number }>()
   let reads = 0
+  /** Per piece of data that is failing: failures in a row, and when it may be read again. */
+  const failing = new Map<string, { count: number; until: number }>()
 
   let presence: PresenceSource | undefined
   let settings = DEFAULT_SETTINGS
@@ -127,7 +132,14 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       result = { ok: false, error: { code: 'cli_error', message: 'read failed' } }
     }
     const at = clock.now()
-    lastRead.set(keyOf(query), { at, seq: ++reads })
+    const key = keyOf(query)
+    lastRead.set(key, { at, seq: ++reads })
+    if (result.ok) {
+      failing.delete(key)
+    } else {
+      const count = (failing.get(key)?.count ?? 0) + 1
+      failing.set(key, { count, until: at + backoffMs(count) })
+    }
     for (const cb of listeners) {
       try {
         cb({ query, result, at })
@@ -190,8 +202,9 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const plan: Query[] = []
     const keys = new Set<string>()
     const add = (query: Query, limit: number) => {
-      if (plan.length >= limit || keys.has(keyOf(query))) return
-      keys.add(keyOf(query))
+      const key = keyOf(query)
+      if (plan.length >= limit || keys.has(key) || (failing.get(key)?.until ?? -Infinity) > now) return
+      keys.add(key)
       plan.push(query)
     }
 

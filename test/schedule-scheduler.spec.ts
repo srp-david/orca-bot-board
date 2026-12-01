@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { Query } from '../src/reader/allowlist.ts'
+import type { Result } from '../src/reader/orca-reader.ts'
 import { createScheduler, type PlanInput, type SchedulerSettings } from '../src/schedule/scheduler.ts'
 import {
+  botId,
   botOf,
   bots,
+  changingData,
   isKind,
   MINUTE,
   SECOND,
@@ -198,4 +202,57 @@ test('a bot that becomes urgent is read in the next turn', async () => {
   await scheduler.stop()
   const next = reader.calls.slice(before).filter(isKind('bot.item.list'))
   assert.equal(botOf(next[0]!), late)
+})
+
+// --- AC-4: a failing piece of data backs off alone ---------------------------------------------
+
+const failure: Result = { ok: false, error: { code: 'cli_error', message: 'failed' } }
+
+/** Fails the reads `fails` picks while `failing.now` is true; every other read gets new data. */
+function failingWhere(fails: (query: Query) => boolean) {
+  const failing = { now: true }
+  const respond: Respond = (query, n) => (failing.now && fails(query) ? failure : changingData(query, n))
+  return { failing, respond }
+}
+
+const secondsOf = (calls: readonly Call[]) => calls.map((c) => (c.at - START) / SECOND)
+
+test('a query kind that keeps failing is read 20, 40, 80, 160 s apart, then every 5 minutes; the rest as usual', async () => {
+  const { respond } = failingWhere((q) => q.kind === 'orchestration.inbox')
+  const { clock, reader, scheduler, input } = setup({ botCount: 7, urgent: [3], respond })
+  await clock.advance(20 * MINUTE)
+  await scheduler.stop()
+  assert.deepEqual(secondsOf(reader.calls.filter(isKind('orchestration.inbox'))), [0, 20, 60, 140, 300, 600, 900, 1200])
+  const urgentItems = reader.calls.filter((c) => isKind('bot.item.list')(c) && botOf(c) === input.urgentBotIds[0])
+  assert.equal(urgentItems.length, 61, 'the urgent bot is still read every 20 s')
+})
+
+test('once the failing data reads again, it is back to every turn', async () => {
+  const { failing, respond } = failingWhere((q) => q.kind === 'orchestration.inbox')
+  const { clock, reader, scheduler } = setup({ botCount: 7, respond })
+  await clock.advance(650 * SECOND)
+  failing.now = false
+  await clock.advance(350 * SECOND) // to 1000 s
+  await scheduler.stop()
+  assert.deepEqual(
+    secondsOf(reader.calls.filter(isKind('orchestration.inbox'))),
+    [0, 20, 60, 140, 300, 600, 900, 920, 940, 960, 980, 1000],
+  )
+})
+
+test('a per-bot query backs off for that bot only', async () => {
+  const { clock, reader, scheduler, input } = setup({
+    botCount: 7,
+    urgent: [3, 5],
+    respond: failingWhere((q) => q.kind === 'bot.item.list' && q.bot === botId(3)).respond,
+  })
+  await clock.advance(10 * MINUTE)
+  await scheduler.stop()
+  const itemsOf = (id: string) => reader.calls.filter((c) => isKind('bot.item.list')(c) && botOf(c) === id)
+  assert.deepEqual(secondsOf(itemsOf(input.urgentBotIds[0]!)), [0, 20, 60, 140, 300, 600])
+  assert.equal(itemsOf(input.urgentBotIds[1]!).length, 31, 'the other urgent bot: every 20 s')
+  assert.ok(
+    reader.calls.some((c) => c.query.kind === 'bot.chats' && botOf(c) === botId(3)),
+    'other data of the same bot is still read',
+  )
 })
