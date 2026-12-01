@@ -91,6 +91,23 @@ test('process rules match whole words: a longer name that only contains one pass
   }
 })
 
+test('process rules end a word where a TypeScript name ends: $ and any Unicode letter are part of it', () => {
+  const pairs: [string, string, string][] = [
+    ['const $child_process = 0', `import { execFile as run } from 'node:child_process'`, 'child_process'],
+    ['let child_process수 = 1', `const cp = require("child_process")`, 'child_process'],
+    ['const 모형execFile = () => 0', 'execFile(exe, args)', 'execFile'],
+    ['const execSync$ = 0', 'execSync(command)', 'execSync'],
+    ['모형spawn(exe)', 'spawn(exe)', 'spawn('],
+    ['$exec(command)', 'cp.exec(command)', 'exec('],
+    ['const o = { 모형shell: true }', 'const o = { shell: true }', 'shell:'],
+    ['fork$(path)', 'fork(path)', 'fork('],
+  ]
+  for (const [unrelated, real, rule] of pairs) {
+    assert.deepEqual(rulesOf('src/worker.ts', unrelated), [], unrelated)
+    assert.ok(rulesOf('src/worker.ts', real).includes(rule), real)
+  }
+})
+
 test('allows exec( spawn( shell: only in src/reader/orca-reader.ts', () => {
   const code = `exec(a)\nspawn(b)\nconst o = { shell: false }`
   assert.deepEqual(checkWriteCommands('src/worker.ts', code), [
