@@ -300,8 +300,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
     const rotation = oldestFirst([
       AUTOMATIONS,
-      ...input.botIds.map((bot): Query => ({ kind: 'bot.work.list', bot })),
-      ...input.botIds.map((bot): Query => ({ kind: 'bot.chats', bot })),
+      ...input.botIds.flatMap((bot): Query[] => [
+        { kind: 'bot.work.list', bot },
+        { kind: 'bot.chats', bot },
+      ]),
     ])
     // The wide slots, plus any item slot there were not enough bots for.
     const chatsChanged = input.chatCountChanged.map((bot): Query => ({ kind: 'bot.chats', bot }))

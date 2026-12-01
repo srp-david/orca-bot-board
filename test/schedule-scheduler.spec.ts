@@ -180,6 +180,15 @@ for (const botCount of [7, 50]) {
   })
 }
 
+test('200 bots: the rotation reads each bot work list and chats in turn, so both are read within the hour', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 200 })
+  await clock.advance(HOUR)
+  await scheduler.stop()
+  const hour = reader.calls.filter((c) => c.at < START + HOUR)
+  assert.ok(hour.filter(isKind('bot.work.list')).length >= 60, 'work lists')
+  assert.ok(hour.filter(isKind('bot.chats')).length >= 60, 'chats')
+})
+
 test('with more than two urgent bots, they take turns in two slots and the others still get one', async () => {
   const { clock, reader, scheduler, input } = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5] })
   await clock.advance(HOUR)
