@@ -1,0 +1,1476 @@
+{
+  "baseTime": 1790845200000,
+  "responses": {
+    "bot list --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f1",
+      "ok": true,
+      "result": {
+        "bots": [
+          {
+            "agent": "claude",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493e3",
+            "linked": [],
+            "name": "hub",
+            "paused": false,
+            "specialty": "최상위 계획"
+          },
+          {
+            "agent": "claude",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493e5",
+            "linked": [],
+            "name": "lead-1",
+            "paused": false,
+            "specialty": "앞단 리드"
+          },
+          {
+            "agent": "codex",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493e7",
+            "linked": [],
+            "name": "lead-2",
+            "paused": false,
+            "specialty": "뒷단 리드"
+          },
+          {
+            "agent": "codex",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493e9",
+            "linked": [],
+            "name": "worker-1",
+            "paused": false,
+            "specialty": "모듈 구현 A"
+          },
+          {
+            "agent": "antigravity",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493eb",
+            "linked": [],
+            "name": "worker-2",
+            "paused": false,
+            "specialty": "모듈 구현 B"
+          },
+          {
+            "agent": "codex",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493ed",
+            "linked": [],
+            "name": "worker-3",
+            "paused": false,
+            "specialty": "데이터 검증 A"
+          },
+          {
+            "agent": "claude",
+            "chats": {
+              "count": 1,
+              "home": true
+            },
+            "id": "00000000-0000-4000-8000-0000000493ef",
+            "linked": [],
+            "name": "worker-4",
+            "paused": false,
+            "specialty": "데이터 검증 B"
+          }
+        ],
+        "unreachable": []
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493e3 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f2",
+      "ok": true,
+      "result": {
+        "bot": "hub",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493e4",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "hub-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493e5 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f3",
+      "ok": true,
+      "result": {
+        "bot": "lead-1",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493e6",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "lead-1-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493e7 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f4",
+      "ok": true,
+      "result": {
+        "bot": "lead-2",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493e8",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "lead-2-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493e9 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f5",
+      "ok": true,
+      "result": {
+        "bot": "worker-1",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493ea",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "worker-1-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493eb --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f6",
+      "ok": true,
+      "result": {
+        "bot": "worker-2",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493ec",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "worker-2-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493ed --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f7",
+      "ok": true,
+      "result": {
+        "bot": "worker-3",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493ee",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "worker-3-1"
+          }
+        ]
+      }
+    },
+    "bot chats --bot 00000000-0000-4000-8000-0000000493ef --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493f8",
+      "ok": true,
+      "result": {
+        "bot": "worker-4",
+        "chats": [
+          {
+            "closed": false,
+            "home": true,
+            "id": "00000000-0000-4000-8000-0000000493f0",
+            "lastActivityAt": 1790844900000,
+            "lastAsked": "현재 상태를 요약해 주세요.",
+            "lastSaid": "대기 중인 작업을 점검하고 있습니다.",
+            "self": true,
+            "title": "worker-4-1"
+          }
+        ]
+      }
+    },
+    "bot item show 1 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-0000000493fa",
+      "ok": true,
+      "result": {
+        "events": [
+          {
+            "actor": {
+              "botId": "00000000-0000-4000-8000-0000000493e5",
+              "chatId": "00000000-0000-4000-8000-0000000493e6",
+              "kind": "bot"
+            },
+            "at": 1790842800000,
+            "data": {
+              "description": "데모 시나리오용 항목입니다.",
+              "doneMeans": "확인 결과가 기록되면 완료합니다.",
+              "status": "in_progress",
+              "title": "인터페이스 변경 승인"
+            },
+            "id": "ev_1_1",
+            "kind": "made"
+          },
+          {
+            "actor": {
+              "botId": "00000000-0000-4000-8000-0000000493e5",
+              "chatId": "00000000-0000-4000-8000-0000000493e6",
+              "kind": "bot"
+            },
+            "at": 1790844000000,
+            "data": {
+              "ask": {
+                "context": "worker-1과 worker-2 사이 공용 필드 추가 여부를 결정해야 합니다.",
+                "questions": [
+                  {
+                    "options": [
+                      {
+                        "label": "추가 후 하위 호환 유지"
+                      },
+                      {
+                        "label": "기존 형식 유지"
+                      }
+                    ],
+                    "prompt": "선택 필드를 추가할까요?",
+                    "recommended": 0
+                  }
+                ]
+              },
+              "from": "in_progress",
+              "text": "worker-1과 worker-2 사이 공용 필드 추가 여부를 결정해야 합니다.\n선택 필드를 추가할까요?",
+              "to": "needs_you"
+            },
+            "id": "ev_1_2",
+            "kind": "status"
+          }
+        ],
+        "item": {
+          "chat": {
+            "id": "00000000-0000-4000-8000-0000000493e6",
+            "kind": "home",
+            "title": "lead-1-1"
+          },
+          "closeNote": null,
+          "closedAt": null,
+          "createdAt": 1790842800000,
+          "description": "데모 시나리오용 항목입니다.",
+          "doneMeans": "확인 결과가 기록되면 완료합니다.",
+          "lastActivityAt": 1790844000000,
+          "lastEventId": "ev_1_2",
+          "links": [],
+          "madeBy": null,
+          "number": 1,
+          "othersLastEventId": "ev_1_1",
+          "owner": {
+            "botId": "00000000-0000-4000-8000-0000000493e5",
+            "name": "lead-1"
+          },
+          "question": {
+            "decisions": [
+              {
+                "question": "선택 필드를 추가할까요?",
+                "replies": [
+                  {
+                    "label": "추가 후 하위 호환 유지",
+                    "recommended": true
+                  },
+                  {
+                    "label": "기존 형식 유지",
+                    "recommended": false
+                  }
+                ]
+              }
+            ],
+            "eventId": "ev_1_2",
+            "gist": "공용 필드 추가 승인",
+            "text": "worker-1과 worker-2 사이 공용 필드 추가 여부를 결정해야 합니다.\n선택 필드를 추가할까요?"
+          },
+          "snoozedUntil": null,
+          "status": "needs_you",
+          "title": "인터페이스 변경 승인",
+          "uid": "00000000-0000-4000-8000-0000000493f9",
+          "updatedAt": 1790844000000,
+          "version": 2,
+          "wait": null
+        }
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493e3 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049400",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493e3",
+        "botName": "hub",
+        "counts": {},
+        "items": []
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493e3 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049401",
+      "ok": true,
+      "result": {
+        "botName": "hub",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "claude",
+            "id": "hub-1",
+            "name": "hub-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493e5 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049402",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493e5",
+        "botName": "lead-1",
+        "counts": {
+          "needs_you": 1
+        },
+        "items": [
+          {
+            "chat": {
+              "id": "00000000-0000-4000-8000-0000000493e6",
+              "kind": "home",
+              "title": "lead-1-1"
+            },
+            "closeNote": null,
+            "closedAt": null,
+            "createdAt": 1790842800000,
+            "description": "데모 시나리오용 항목입니다.",
+            "doneMeans": "확인 결과가 기록되면 완료합니다.",
+            "lastActivityAt": 1790844000000,
+            "lastEventId": "ev_1_2",
+            "links": [],
+            "madeBy": null,
+            "number": 1,
+            "othersLastEventId": "ev_1_1",
+            "owner": {
+              "botId": "00000000-0000-4000-8000-0000000493e5",
+              "name": "lead-1"
+            },
+            "question": {
+              "decisions": [
+                {
+                  "question": "선택 필드를 추가할까요?",
+                  "replies": [
+                    {
+                      "label": "추가 후 하위 호환 유지",
+                      "recommended": true
+                    },
+                    {
+                      "label": "기존 형식 유지",
+                      "recommended": false
+                    }
+                  ]
+                }
+              ],
+              "eventId": "ev_1_2",
+              "gist": "공용 필드 추가 승인",
+              "text": "worker-1과 worker-2 사이 공용 필드 추가 여부를 결정해야 합니다.\n선택 필드를 추가할까요?"
+            },
+            "snoozedUntil": null,
+            "status": "needs_you",
+            "title": "인터페이스 변경 승인",
+            "uid": "00000000-0000-4000-8000-0000000493f9",
+            "updatedAt": 1790844000000,
+            "version": 2,
+            "wait": null
+          }
+        ]
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493e5 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049403",
+      "ok": true,
+      "result": {
+        "botName": "lead-1",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "claude",
+            "id": "lead-1-1",
+            "name": "lead-1-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493e7 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049404",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493e7",
+        "botName": "lead-2",
+        "counts": {},
+        "items": []
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493e7 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049405",
+      "ok": true,
+      "result": {
+        "botName": "lead-2",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "codex",
+            "id": "lead-2-1",
+            "name": "lead-2-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493e9 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049406",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493e9",
+        "botName": "worker-1",
+        "counts": {
+          "in_progress": 1
+        },
+        "items": [
+          {
+            "chat": {
+              "id": "00000000-0000-4000-8000-0000000493ea",
+              "kind": "home",
+              "title": "worker-1-1"
+            },
+            "closeNote": null,
+            "closedAt": null,
+            "createdAt": 1790843400000,
+            "description": "데모 시나리오용 항목입니다.",
+            "doneMeans": "확인 결과가 기록되면 완료합니다.",
+            "lastActivityAt": 1790844600000,
+            "lastEventId": "ev_2_1",
+            "links": [
+              {
+                "active": true,
+                "host": null,
+                "kind": "dispatch",
+                "latest": "ctx_300028",
+                "name": null,
+                "pr": null,
+                "reason": null,
+                "ref": "ctx_300028",
+                "report": null,
+                "settledAt": null,
+                "startedAt": 1790843520000,
+                "state": "working",
+                "title": "모듈 A 작업"
+              }
+            ],
+            "madeBy": null,
+            "number": 2,
+            "othersLastEventId": "ev_2_1",
+            "owner": {
+              "botId": "00000000-0000-4000-8000-0000000493e9",
+              "name": "worker-1"
+            },
+            "question": null,
+            "snoozedUntil": null,
+            "status": "in_progress",
+            "title": "모듈 A 작업",
+            "uid": "00000000-0000-4000-8000-0000000493fb",
+            "updatedAt": 1790844600000,
+            "version": 1,
+            "wait": null
+          }
+        ]
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493e9 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049407",
+      "ok": true,
+      "result": {
+        "botName": "worker-1",
+        "items": [
+          {
+            "agent": "codex",
+            "dispatchId": "ctx_300028",
+            "id": "00000000-0000-4000-8000-0000000493fd",
+            "idle": false,
+            "pr": null,
+            "server": null,
+            "source": {
+              "source": "app",
+              "title": "worker-1-1"
+            },
+            "startedAt": 1790843520000,
+            "state": "working",
+            "title": "모듈 A 작업",
+            "workspace": "worker-1-1"
+          }
+        ],
+        "workspaces": [
+          {
+            "agent": "codex",
+            "id": "worker-1-1",
+            "name": "worker-1-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493eb --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049408",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493eb",
+        "botName": "worker-2",
+        "counts": {},
+        "items": []
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493eb --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049409",
+      "ok": true,
+      "result": {
+        "botName": "worker-2",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "antigravity",
+            "id": "worker-2-1",
+            "name": "worker-2-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493ed --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-00000004940a",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493ed",
+        "botName": "worker-3",
+        "counts": {
+          "waiting": 1
+        },
+        "items": [
+          {
+            "chat": {
+              "id": "00000000-0000-4000-8000-0000000493ee",
+              "kind": "home",
+              "title": "worker-3-1"
+            },
+            "closeNote": null,
+            "closedAt": null,
+            "createdAt": 1790838600000,
+            "description": "데모 시나리오용 항목입니다.",
+            "doneMeans": "확인 결과가 기록되면 완료합니다.",
+            "lastActivityAt": 1790839800000,
+            "lastEventId": "ev_3_1",
+            "links": [],
+            "madeBy": null,
+            "number": 3,
+            "othersLastEventId": "ev_3_1",
+            "owner": {
+              "botId": "00000000-0000-4000-8000-0000000493ed",
+              "name": "worker-3"
+            },
+            "question": null,
+            "snoozedUntil": null,
+            "status": "waiting",
+            "title": "스키마 확정 대기",
+            "uid": "00000000-0000-4000-8000-0000000493fe",
+            "updatedAt": 1790839800000,
+            "version": 1,
+            "wait": {
+              "note": "lead-2의 스키마 확인을 기다립니다."
+            }
+          }
+        ]
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493ed --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-00000004940b",
+      "ok": true,
+      "result": {
+        "botName": "worker-3",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "codex",
+            "id": "worker-3-1",
+            "name": "worker-3-1"
+          }
+        ]
+      }
+    },
+    "bot item list --bot 00000000-0000-4000-8000-0000000493ef --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-00000004940c",
+      "ok": true,
+      "result": {
+        "botId": "00000000-0000-4000-8000-0000000493ef",
+        "botName": "worker-4",
+        "counts": {
+          "planned": 1
+        },
+        "items": [
+          {
+            "chat": {
+              "id": "00000000-0000-4000-8000-0000000493f0",
+              "kind": "home",
+              "title": "worker-4-1"
+            },
+            "closeNote": null,
+            "closedAt": null,
+            "createdAt": 1790841000000,
+            "description": "데모 시나리오용 항목입니다.",
+            "doneMeans": "확인 결과가 기록되면 완료합니다.",
+            "lastActivityAt": 1790842200000,
+            "lastEventId": "ev_4_1",
+            "links": [],
+            "madeBy": null,
+            "number": 4,
+            "othersLastEventId": "ev_4_1",
+            "owner": {
+              "botId": "00000000-0000-4000-8000-0000000493ef",
+              "name": "worker-4"
+            },
+            "question": null,
+            "snoozedUntil": null,
+            "status": "planned",
+            "title": "검증 보고서 작성",
+            "uid": "00000000-0000-4000-8000-0000000493ff",
+            "updatedAt": 1790842200000,
+            "version": 1,
+            "wait": null
+          }
+        ]
+      }
+    },
+    "bot work list --bot 00000000-0000-4000-8000-0000000493ef --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-00000004940d",
+      "ok": true,
+      "result": {
+        "botName": "worker-4",
+        "items": [],
+        "workspaces": [
+          {
+            "agent": "claude",
+            "id": "worker-4-1",
+            "name": "worker-4-1"
+          }
+        ]
+      }
+    },
+    "worktree ps --limit 500 --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049415",
+      "ok": true,
+      "result": {
+        "hostScope": {
+          "hostIds": [
+            "host-1"
+          ],
+          "omittedHostIds": []
+        },
+        "installationId": "00000000-0000-4000-8000-0000000493e2",
+        "totalCount": 7,
+        "truncated": false,
+        "worktrees": [
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "hub-1"
+            },
+            "agents": [],
+            "bot": "hub",
+            "botHome": true,
+            "branch": "branch-1",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": true,
+            "displayName": "hub-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": false,
+            "hasHostSidebarActivity": false,
+            "hostId": "host-1",
+            "isActive": false,
+            "isArchived": false,
+            "isMainWorktree": true,
+            "isPinned": false,
+            "lastActivityAt": 1790845020000,
+            "lastOutputAt": null,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 0,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/hub/hub-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-00000004940e",
+            "sidebarStatus": "idle",
+            "sortOrder": 0,
+            "status": "active",
+            "terminalVerdict": "idle",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "hub-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "lead-1-1"
+            },
+            "agents": [],
+            "bot": "lead-1",
+            "botHome": true,
+            "branch": "branch-2",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "lead-1-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": false,
+            "hasHostSidebarActivity": false,
+            "hostId": "host-1",
+            "isActive": false,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790844840000,
+            "lastOutputAt": null,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 0,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/lead-1/lead-1-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-00000004940f",
+            "sidebarStatus": "idle",
+            "sortOrder": 1,
+            "status": "active",
+            "terminalVerdict": "idle",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "lead-1-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "lead-2-1"
+            },
+            "agents": [
+              {
+                "activity": {
+                  "clearable": false,
+                  "listed": true,
+                  "sortAt": 1790844240000,
+                  "status": "working",
+                  "title": "검증 결과 취합",
+                  "unread": false
+                },
+                "address": "orca_session_id:00000000-0000-4000-8000-0000000493e8",
+                "agentType": "codex",
+                "children": [],
+                "conversationName": "conv-1",
+                "displayName": "agent-1",
+                "hasLivePty": true,
+                "interrupted": false,
+                "lastAssistantMessage": "작업을 진행 중입니다.",
+                "mainAgent": {
+                  "state": "working",
+                  "stateStartedAt": 1790844240000
+                },
+                "orcaSessionId": "00000000-0000-4000-8000-0000000493e8",
+                "paneKey": "agent-1",
+                "parentPaneKey": null,
+                "prompt": "Demo task prompt",
+                "state": "working",
+                "stateStartedAt": 1790844240000,
+                "taskTitle": "검증 결과 취합",
+                "toolInput": null,
+                "toolName": null,
+                "updatedAt": 1790844720000
+              }
+            ],
+            "bot": "lead-2",
+            "botHome": true,
+            "branch": "branch-3",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "lead-2-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": true,
+            "hasHostSidebarActivity": true,
+            "hostId": "host-1",
+            "isActive": true,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790844660000,
+            "lastOutputAt": 1790845140000,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 1,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/lead-2/lead-2-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-000000049410",
+            "sidebarStatus": "working",
+            "sortOrder": 2,
+            "status": "working",
+            "terminalVerdict": "live",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "lead-2-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "worker-1-1"
+            },
+            "agents": [
+              {
+                "activity": {
+                  "clearable": false,
+                  "listed": true,
+                  "sortAt": 1790844600000,
+                  "status": "working",
+                  "title": "모듈 A 구현",
+                  "unread": false
+                },
+                "address": "orca_session_id:00000000-0000-4000-8000-0000000493ea",
+                "agentType": "codex",
+                "children": [],
+                "conversationName": "conv-2",
+                "displayName": "agent-2",
+                "hasLivePty": true,
+                "interrupted": false,
+                "lastAssistantMessage": "작업을 진행 중입니다.",
+                "mainAgent": {
+                  "state": "working",
+                  "stateStartedAt": 1790844600000
+                },
+                "orcaSessionId": "00000000-0000-4000-8000-0000000493ea",
+                "paneKey": "agent-2",
+                "parentPaneKey": null,
+                "prompt": "Demo task prompt",
+                "state": "working",
+                "stateStartedAt": 1790844600000,
+                "taskTitle": "모듈 A 구현",
+                "toolInput": null,
+                "toolName": null,
+                "updatedAt": 1790844900000
+              }
+            ],
+            "bot": "worker-1",
+            "botHome": true,
+            "branch": "branch-4",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "worker-1-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": true,
+            "hasHostSidebarActivity": true,
+            "hostId": "host-1",
+            "isActive": true,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790844480000,
+            "lastOutputAt": 1790845140000,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 1,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/worker-1/worker-1-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-000000049411",
+            "sidebarStatus": "working",
+            "sortOrder": 3,
+            "status": "working",
+            "terminalVerdict": "live",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "worker-1-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "worker-2-1"
+            },
+            "agents": [],
+            "bot": "worker-2",
+            "botHome": true,
+            "branch": "branch-5",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "worker-2-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": false,
+            "hasHostSidebarActivity": false,
+            "hostId": "host-1",
+            "isActive": false,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790844300000,
+            "lastOutputAt": null,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 0,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/worker-2/worker-2-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-000000049412",
+            "sidebarStatus": "idle",
+            "sortOrder": 4,
+            "status": "active",
+            "terminalVerdict": "idle",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "worker-2-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "worker-3-1"
+            },
+            "agents": [],
+            "bot": "worker-3",
+            "botHome": true,
+            "branch": "branch-6",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "worker-3-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": false,
+            "hasHostSidebarActivity": false,
+            "hostId": "host-1",
+            "isActive": false,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790844120000,
+            "lastOutputAt": null,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 0,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/worker-3/worker-3-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-000000049413",
+            "sidebarStatus": "idle",
+            "sortOrder": 5,
+            "status": "active",
+            "terminalVerdict": "idle",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "worker-3-1"
+          },
+          {
+            "address": {
+              "environment": "env-1",
+              "line": "line-1",
+              "worktree": "worker-4-1"
+            },
+            "agents": [],
+            "bot": "worker-4",
+            "botHome": true,
+            "branch": "branch-7",
+            "childWorktreeIds": [],
+            "comment": "",
+            "defaultBranch": false,
+            "displayName": "worker-4-1",
+            "environment": {
+              "id": "env-1",
+              "name": "env-1"
+            },
+            "hasAttachedPty": false,
+            "hasHostSidebarActivity": false,
+            "hostId": "host-1",
+            "isActive": false,
+            "isArchived": false,
+            "isMainWorktree": false,
+            "isPinned": false,
+            "lastActivityAt": 1790843940000,
+            "lastOutputAt": null,
+            "linkedGitLabIssue": null,
+            "linkedGitLabMR": null,
+            "linkedIssue": null,
+            "linkedItems": [],
+            "linkedLinearIssue": null,
+            "linkedPR": null,
+            "liveTerminalCount": 0,
+            "parent": null,
+            "parentWorktreeId": null,
+            "path": "/demo/worker-4/worker-4-1",
+            "preview": "",
+            "repo": "repo-1",
+            "repoId": "00000000-0000-4000-8000-000000049414",
+            "sidebarStatus": "idle",
+            "sortOrder": 6,
+            "status": "active",
+            "terminalVerdict": "idle",
+            "unread": false,
+            "unverifiableTerminalCount": 0,
+            "workspaceKind": "bot",
+            "workspaceStatus": "ready",
+            "worktreeId": "worker-4-1"
+          }
+        ]
+      }
+    },
+    "automations list --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049417",
+      "ok": true,
+      "result": {
+        "automations": [
+          {
+            "agentId": "claude",
+            "baseBranch": null,
+            "createdAt": 1790240400000,
+            "dtstart": 1790240400000,
+            "enabled": true,
+            "executionTargetId": "hub-1",
+            "executionTargetType": "workspace",
+            "id": "00000000-0000-4000-8000-000000049416",
+            "lastRunAt": 1790841600000,
+            "launchSetup": {},
+            "missedRunGraceMinutes": 15,
+            "missedRunPolicy": "run_next",
+            "name": "auto-1",
+            "nextRunAt": 1790848800000,
+            "precheck": null,
+            "projectId": "",
+            "prompt": "Run scheduled demo verification",
+            "reuseSession": false,
+            "rrule": "FREQ=HOURLY;INTERVAL=2",
+            "runContext": null,
+            "schedulerOwner": "local",
+            "sourceContext": null,
+            "timezone": "UTC",
+            "updatedAt": 1790841600000,
+            "workspaceId": "hub-1",
+            "workspaceMode": "reuse",
+            "bot": {
+              "botId": "00000000-0000-4000-8000-0000000493e3",
+              "chat": {
+                "homeIfGone": true,
+                "sessionId": "00000000-0000-4000-8000-0000000493e4",
+                "title": "hub-1"
+              },
+              "resultsTo": "chat",
+              "runsIn": "workspace"
+            }
+          }
+        ],
+        "items": [
+          {
+            "automationId": "00000000-0000-4000-8000-000000049416",
+            "selector": {
+              "kind": "self"
+            },
+            "usageSummary": {
+              "cacheTokens": 0,
+              "estimatedCostUsd": null,
+              "inputTokens": 1200,
+              "knownRuns": 4,
+              "lastRunAt": 1790841600000,
+              "lastRunListedAt": 1790841600000,
+              "lastRunStatus": "completed",
+              "outputTokens": 350,
+              "reasoningOutputTokens": 0,
+              "totalTokens": 1550,
+              "unavailableRuns": 0
+            }
+          }
+        ],
+        "orphanCount": 0
+      }
+    },
+    "orchestration inbox --limit 100 --full --json": {
+      "_meta": {
+        "runtimeId": "00000000-0000-4000-8000-0000000493e1"
+      },
+      "id": "00000000-0000-4000-8000-000000049418",
+      "ok": true,
+      "result": {
+        "count": 8,
+        "messages": [
+          {
+            "body": "worker-1, worker-2에 작업을 배분해 주세요.",
+            "created_at": "2026-10-01T08:00:00.000Z",
+            "delivered_at": "2026-10-01T08:00:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e4",
+            "id": "msg_003001",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 1,
+            "subject": "앞단 묶음 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e6",
+            "type": "handoff"
+          },
+          {
+            "body": "worker-3, worker-4에 검증을 맡겨 주세요.",
+            "created_at": "2026-10-01T08:02:00.000Z",
+            "delivered_at": "2026-10-01T08:02:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e4",
+            "id": "msg_003002",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 2,
+            "subject": "뒷단 묶음 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e8",
+            "type": "handoff"
+          },
+          {
+            "body": "모듈 A 구현을 시작해 주세요.",
+            "created_at": "2026-10-01T08:15:00.000Z",
+            "delivered_at": "2026-10-01T08:15:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e6",
+            "id": "msg_003003",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 3,
+            "subject": "모듈 A 구현 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493ea",
+            "type": "handoff"
+          },
+          {
+            "body": "모듈 B 구현을 시작해 주세요.",
+            "created_at": "2026-10-01T08:16:00.000Z",
+            "delivered_at": "2026-10-01T08:16:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e6",
+            "id": "msg_003004",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 4,
+            "subject": "모듈 B 구현 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493ec",
+            "type": "handoff"
+          },
+          {
+            "body": "입력 검증을 돌려 주세요.",
+            "created_at": "2026-10-01T08:20:00.000Z",
+            "delivered_at": "2026-10-01T08:20:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e8",
+            "id": "msg_003005",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 5,
+            "subject": "데이터 검증 A 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493ee",
+            "type": "handoff"
+          },
+          {
+            "body": "출력 일관성을 확인해 주세요.",
+            "created_at": "2026-10-01T08:21:00.000Z",
+            "delivered_at": "2026-10-01T08:21:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e8",
+            "id": "msg_003006",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 6,
+            "subject": "데이터 검증 B 위임",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493f0",
+            "type": "handoff"
+          },
+          {
+            "body": "초안 구현을 마쳤습니다.",
+            "created_at": "2026-10-01T08:38:00.000Z",
+            "delivered_at": "2026-10-01T08:38:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493ea",
+            "id": "msg_003007",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 7,
+            "subject": "모듈 A 중간 보고",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e6",
+            "type": "status"
+          },
+          {
+            "body": "층을 건너 기준 시각 규약을 확인합니다.",
+            "created_at": "2026-10-01T08:45:00.000Z",
+            "delivered_at": "2026-10-01T08:45:00.000Z",
+            "delivery_contract": "standard",
+            "from_handle": "orca_session_id:00000000-0000-4000-8000-0000000493ee",
+            "id": "msg_003008",
+            "payload": null,
+            "pointer_enter_pending": 0,
+            "pointer_process_incarnation": null,
+            "pointer_pty_id": null,
+            "priority": "normal",
+            "read": 1,
+            "run_id": "run_0003",
+            "sender_pane_key": null,
+            "sequence": 8,
+            "subject": "기준 시각 확인 질의",
+            "thread_id": null,
+            "to_handle": "orca_session_id:00000000-0000-4000-8000-0000000493e4",
+            "type": "question"
+          }
+        ]
+      }
+    },
+    "orchestration worker-list --limit 100 --json": {
+      "ok": true,
+      "result": {
+        "scope": {
+          "run": "run_0003",
+          "source": "bound"
+        },
+        "workers": [
+          {
+            "agent": "codex",
+            "dispatchId": "ctx_300057",
+            "host": "host-1",
+            "liveness": "live",
+            "state": "ready",
+            "taskId": "task_00301",
+            "terminal": "structworker:worker-1",
+            "terminalState": "active",
+            "workspace": "ws-1",
+            "outcome": "in_progress"
+          }
+        ]
+      }
+    }
+  }
+}
