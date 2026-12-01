@@ -21,6 +21,7 @@ import {
   HOUR,
   maxInAnyMinute,
   perMinuteOverHour,
+  steadyData,
   type Respond,
 } from './schedule-fakes.ts'
 
@@ -389,3 +390,88 @@ test('hidden: refreshNow takes from the hidden bucket, 6 at most', async () => {
   await scheduler.stop()
   assert.equal(reader.calls.length, 6)
 })
+
+// --- Events, changed chat counts, and stretching the interval when idle (design 8.3) -----------
+
+/** The reads of the turn that started at `seconds`. */
+const turnAt = (calls: readonly Call[], seconds: number) =>
+  calls.filter((c) => c.at === START + seconds * SECOND).map(label)
+
+test('events put worktree ps first in the next turn\'s wide slots, once however many came', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7 })
+  await clock.advance(25 * SECOND)
+  scheduler.notifyEvent('agent.status.changed')
+  scheduler.notifyEvent('workspace.created')
+  scheduler.notifyEvent('workspace.removed')
+  await clock.advance(85 * SECOND) // to 110 s
+  await scheduler.stop()
+  const turn = turnAt(reader.calls, 40)
+  assert.equal(turn.length, 6)
+  assert.equal(turn[4], 'worktree.ps', 'first of the wide slots, after mail and three items')
+  // read at 0 as a 60-second read, at 40 for the events, and 60 s after that
+  assert.deepEqual(secondsOf(reader.calls.filter(isKind('worktree.ps'))), [0, 40, 100])
+})
+
+test('bots whose chat count changed have their chats read first in the wide slots', async () => {
+  const { clock, reader, scheduler, input } = setup({ botCount: 7 })
+  await clock.advance(25 * SECOND)
+  input.chatCountChanged = [botId(6)]
+  await clock.advance(20 * SECOND)
+  await scheduler.stop()
+  // At 40 s no 60-second read is due; the rotation alone would read bot 1's work next.
+  assert.deepEqual(turnAt(reader.calls, 40).slice(4), ['bot.chats:6', 'bot.work.list:1'])
+})
+
+// The first turn has nothing to compare with; turns at 20 … 120 s are the first six with the same
+// results, so the interval is 30 s from there, 45 s after six more, then 60 s.
+const IDLE_TURNS = [0, 20, 40, 60, 80, 100, 120, 150, 180, 210, 240, 270, 300, 345, 390, 435, 480, 525, 570, 630]
+
+test('six turns in a row with the same results stretch the visible interval by 1.5, up to 60 s', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, respond: steadyData })
+  await clock.advance(700 * SECOND)
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), [...IDLE_TURNS, 690])
+})
+
+test('the hidden interval is not stretched', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, presence: 'hidden', respond: steadyData })
+  await clock.advance(15 * MINUTE)
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), Array.from({ length: 16 }, (_, i) => i * 60))
+})
+
+test('changed content brings the interval back from the turn that read it', async () => {
+  const version = { now: 1 }
+  const respond: Respond = () => ({ ok: true, data: { version: version.now } })
+  const { clock, reader, scheduler } = setup({ botCount: 7, respond })
+  await clock.advance(615 * SECOND)
+  version.now = 2
+  await clock.advance(85 * SECOND) // to 700 s
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), [...IDLE_TURNS, 650, 670, 690])
+})
+
+const nudges: [string, (s: ReturnType<typeof setup>) => void][] = [
+  ['an event', (s) => s.scheduler.notifyEvent('workspace.created')],
+  ['refreshNow', (s) => assert.equal(s.scheduler.refreshNow().started, true)],
+  [
+    'presence becoming visible',
+    (s) => {
+      s.presence.value = 'hidden'
+      s.scheduler.setPresence(s.presence)
+      s.presence.value = 'visible'
+      s.scheduler.setPresence(s.presence)
+    },
+  ],
+]
+
+for (const [name, nudge] of nudges) {
+  test(`${name} brings a stretched interval back at once`, async () => {
+    const s = setup({ botCount: 7, respond: steadyData })
+    await s.clock.advance(575 * SECOND) // the interval is 60 s since the turn at 570 s
+    nudge(s)
+    await s.clock.advance(40 * SECOND) // to 615 s
+    await s.scheduler.stop()
+    assert.deepEqual(turnTimes(s.reader.calls).filter((t) => t > 575), [590, 610])
+  })
+}

@@ -26,6 +26,9 @@ export type RawRead = { query: Query; result: Result; at: number }
 /** The plugin settings the Scheduler uses (docs/design.md 5.4). */
 export type SchedulerSettings = { visibleSeconds: number; backgroundSeconds: number; demoData: boolean }
 
+/** Orca events that bring `worktree ps` forward (docs/design.md 8.3). */
+export type SchedulerEvent = 'agent.status.changed' | 'workspace.created' | 'workspace.removed'
+
 export type RefreshOutcome = { started: true } | { started: false; retryAfterMs?: number }
 
 export type Scheduler = {
@@ -34,6 +37,7 @@ export type Scheduler = {
   /** Out-of-range seconds fall back to the defaults; 1 to 59 background seconds count as 60. */
   setSettings(settings: SchedulerSettings): void
   refreshNow(): RefreshOutcome
+  notifyEvent(kind: SchedulerEvent): void
   stop(): Promise<void>
   onRaw(cb: (read: RawRead) => void): void
 }
@@ -68,6 +72,10 @@ const URGENT_SLOTS = 2
 const PERIODIC_MS = 60_000
 const REFRESH_MAX_READS = 12
 const REFRESH_COOLDOWN_MS = 30_000
+/** Visible turns in a row with nothing new before the interval is stretched by STRETCH. */
+const IDLE_TURNS = 6
+const STRETCH = 1.5
+const STRETCH_LIMIT_MS = 60_000
 
 /** After a failure a piece of data waits 20 s, doubling with each failure in a row, up to 5 min. */
 const backoffMs = (failuresInARow: number) => Math.min(300_000, 20_000 * 2 ** (failuresInARow - 1))
@@ -78,6 +86,39 @@ const BOT_LIST: Query = { kind: 'bot.list' }
 const WORKTREE_PS: Query = { kind: 'worktree.ps', limit: 200 }
 const WORKER_LIST: Query = { kind: 'orchestration.workerList' }
 const AUTOMATIONS: Query = { kind: 'automations.list' }
+
+/**
+ * A short fingerprint of a read's result, the same for equal results whatever the key order.
+ * Only fingerprints are kept, never the results themselves.
+ */
+export function fingerprint(result: Result): string {
+  return hash53(canonical(result))
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  if (typeof value === 'object' && value !== null) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`)
+    return `{${entries.join(',')}}`
+  }
+  return JSON.stringify(value) ?? 'null'
+}
+
+/** cyrb53: a 53-bit string hash, as hex. */
+function hash53(text: string): string {
+  let h1 = 0xdeadbeef
+  let h2 = 0x41c6ce57
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 2654435761)
+    h2 = Math.imul(h2 ^ c, 1597334677)
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909)
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909)
+  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16)
+}
 
 /** One piece of data: a query kind, or a per-bot query for one bot. */
 const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query.bot}` : query.kind)
@@ -90,6 +131,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let reads = 0
   /** Per piece of data that is failing: failures in a row, and when it may be read again. */
   const failing = new Map<string, { count: number; until: number }>()
+  /** Per piece of data: the fingerprint of its last result. */
+  const fingerprints = new Map<string, string>()
+  /** Stretching the visible interval: visible turns in a row with nothing new, times stretched. */
+  const idle = { turns: 0, steps: 0, newSinceTurn: false }
+  /** An event came: `worktree ps` goes first in the next turn's wide slots. */
+  let worktreeSoon = false
 
   let presence: PresenceSource | undefined
   let settings = DEFAULT_SETTINGS
@@ -139,6 +186,10 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const at = clock.now()
     const key = keyOf(query)
     lastRead.set(key, { at, seq: ++reads })
+    const print = fingerprint(result)
+    const before = fingerprints.get(key)
+    fingerprints.set(key, print)
+    if (before !== undefined && before !== print) somethingNew()
     if (result.ok) {
       failing.delete(key)
     } else {
@@ -184,14 +235,34 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (next === tier) return
     tier = next
     if (tier !== 'off') bucketOrUndefined?.setRate(BUCKETS[tier])
+    if (tier === 'visible') somethingNew()
+  }
+
+  /** New content, an event, a refresh or the panel becoming visible: back to the set interval. */
+  function somethingNew() {
+    idle.turns = 0
+    idle.steps = 0
+    idle.newSinceTurn = true
+  }
+
+  function visibleIntervalMs(): number {
+    const base = settings.visibleSeconds * 1_000
+    return Math.min(Math.max(base, STRETCH_LIMIT_MS), base * STRETCH ** idle.steps)
+  }
+
+  function endTurn() {
+    if (tier === 'visible' && !idle.newSinceTurn && ++idle.turns >= IDLE_TURNS) {
+      idle.turns = 0
+      if (visibleIntervalMs() < Math.max(settings.visibleSeconds * 1_000, STRETCH_LIMIT_MS)) idle.steps++
+    }
+    idle.newSinceTurn = false
   }
 
   /** When the next turn starts; never while off. */
   function nextTurnAt(now: number): number {
     if (tier === 'off') return Infinity
     if (turnStartedAt === undefined) return now
-    const seconds = tier === 'visible' ? settings.visibleSeconds : settings.backgroundSeconds
-    return turnStartedAt + seconds * 1_000
+    return turnStartedAt + (tier === 'visible' ? visibleIntervalMs() : settings.backgroundSeconds * 1_000)
   }
 
   // --- planning a turn ------------------------------------------------------------------------
@@ -223,6 +294,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const itemsEnd = plan.length + ITEM_SLOTS
     for (const query of [...urgent.slice(0, URGENT_SLOTS), ...others, ...urgent]) add(query, itemsEnd)
 
+    const soon = worktreeSoon ? [WORKTREE_PS] : []
+    worktreeSoon = false
     const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
     const rotation = oldestFirst([
       AUTOMATIONS,
@@ -230,7 +303,8 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       ...input.botIds.map((bot): Query => ({ kind: 'bot.chats', bot })),
     ])
     // The wide slots, plus any item slot there were not enough bots for.
-    for (const query of [...periodic, ...rotation]) add(query, READS_PER_TURN)
+    const chatsChanged = input.chatCountChanged.map((bot): Query => ({ kind: 'bot.chats', bot }))
+    for (const query of [...soon, ...periodic, ...chatsChanged, ...rotation]) add(query, READS_PER_TURN)
     return plan
   }
 
@@ -257,6 +331,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       for (const query of planTurn(now)) {
         if (!(await readWithToken(query))) break
       }
+      endTurn()
     }
   }
 
@@ -282,6 +357,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         return { started: false, retryAfterMs: refreshedAt + REFRESH_COOLDOWN_MS - now }
       }
       refreshedAt = now
+      somethingNew()
       const queries = refreshPlan().slice(0, Math.min(REFRESH_MAX_READS, bucket().available()))
       exclusive(async () => {
         for (const query of queries) {
@@ -289,7 +365,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
           await read(query)
         }
       }).catch(() => undefined)
+      wake()
       return { started: true }
+    },
+    notifyEvent() {
+      worktreeSoon = true
+      somethingNew()
+      wake()
     },
     async stop() {
       stopped = true
