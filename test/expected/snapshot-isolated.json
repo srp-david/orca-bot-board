@@ -433,7 +433,8 @@
     }
   ],
   "graph": {
-    "edges": []
+    "edges": [],
+    "structure": "flat"
   },
   "signals": [],
   "score": {

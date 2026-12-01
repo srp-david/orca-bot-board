@@ -22,7 +22,7 @@ export type Snapshot = {
   agents: Agent[] // agents in workspaces, and supervised workers
   automations: Automation[]
   flows: Flow[] // recent mail, newest first
-  graph: { edges: Edge[] } // inferred relations
+  graph: { edges: Edge[]; structure: Structure } // inferred relations
   signals: Signal[] // stale or unusual states
   score: Score
   // what was cut to fit 800 KiB; `questions`: some needs-you questions were cut to 400 characters
@@ -106,8 +106,12 @@ export type Edge = {
   kind: 'delegates' | 'asks'
   score: number // evidence score after decay
   mutual: boolean // similar evidence in the other direction too
+  primary: boolean // part of the main hierarchy (design 6.2); every other edge is a secondary line
   lastAt: number
 }
+
+/** The structure name shown above an auto layout (design 6.3); the panel turns it into text. */
+export type Structure = 'flat' | 'hub' | 'layered' | 'mesh' | 'mixed'
 
 export type Signal = {
   kind: 'stale-needs-you' | 'orphan-in-progress' | 'failed-automation' | 'failed-worker' | 'blocked-agent' | 'long-waiting'
