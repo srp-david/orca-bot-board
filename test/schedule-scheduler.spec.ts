@@ -314,3 +314,78 @@ test('with several panels one active panel heard from in the last 45 s is visibl
   // 0, 20, 40 visible (panel-a heard 40 s ago at most); 60 hidden, so 100; at 120 visible again
   assert.deepEqual(turnTimes(reader.calls), [0, 20, 40, 100, 120, 140, 160])
 })
+
+// --- AC-7: refreshNow reads at once, as many as the bucket holds ---------------------------------
+
+/** What a read was, in a short form: `kind` or `kind:bot number`. */
+const label = (c: Call) => {
+  const bot = botOf(c)
+  return bot === undefined ? c.query.kind : `${c.query.kind}:${Number(bot.slice(-12))}`
+}
+
+test('refreshNow reads mail, the bot list, agent status, then urgent and other bots\' items, as many as there are tokens', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7, urgent: [3, 5] })
+  await clock.advance(130 * SECOND) // turns at 0 … 120 s leave 6 tokens; 10 s refill 3.33 more
+  const before = reader.calls.length
+  assert.deepEqual(scheduler.refreshNow(), { started: true })
+  await clock.advance(0)
+  const refresh = reader.calls.slice(before)
+  assert.deepEqual(refresh.map(label), [
+    'orchestration.inbox',
+    'bot.list',
+    'worktree.ps',
+    'bot.item.list:3',
+    'bot.item.list:5',
+    // the others' items, least recently read first: one a turn, 1 2 4 6 7 1 2 at 0 … 120 s
+    'bot.item.list:4',
+    'bot.item.list:6',
+    'bot.item.list:7',
+    'bot.item.list:1',
+  ])
+  assert.ok(refresh.every((c) => c.at === START + 130 * SECOND))
+  await scheduler.stop()
+})
+
+test('refreshNow reads at most 12, and again within 30 s it reads nothing and says when to retry', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 50, urgent: [3, 5] })
+  assert.deepEqual(scheduler.refreshNow(), { started: true }) // before the first turn: 12 tokens
+  await clock.advance(0)
+  assert.equal(reader.calls.length, 12)
+  assert.deepEqual(reader.calls.slice(0, 5).map(label), [
+    'orchestration.inbox',
+    'bot.list',
+    'worktree.ps',
+    'bot.item.list:3',
+    'bot.item.list:5',
+  ])
+  await clock.advance(20 * SECOND)
+  const before = reader.calls.length
+  assert.deepEqual(scheduler.refreshNow(), { started: false, retryAfterMs: 10_000 })
+  await clock.advance(0)
+  assert.equal(reader.calls.length, before)
+  await clock.advance(10 * SECOND)
+  assert.equal(scheduler.refreshNow().started, true)
+  await scheduler.stop()
+})
+
+for (const botCount of [1, 7, 50, 200]) {
+  test(`${botCount} bots: refreshNow every 30 s for an hour stays within the bucket: 32 in any 60 s`, async () => {
+    const { clock, reader, scheduler } = setup({ botCount, urgent: botCount >= 7 ? [3, 5] : [] })
+    for (let i = 0; i < 120; i++) {
+      assert.equal(scheduler.refreshNow().started, true)
+      await clock.advance(30 * SECOND)
+    }
+    await scheduler.stop()
+    assert.ok(maxInAnyMinute(reader.calls) <= 32, `max in 60 s: ${maxInAnyMinute(reader.calls)}`)
+    // The bucket's long-run bound: 12 gathered plus 20 a minute.
+    assert.ok(reader.calls.filter((c) => c.at < START + HOUR).length <= 12 + 20 * 60)
+  })
+}
+
+test('hidden: refreshNow takes from the hidden bucket, 6 at most', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 50, presence: 'hidden' })
+  assert.equal(scheduler.refreshNow().started, true)
+  await clock.advance(0)
+  await scheduler.stop()
+  assert.equal(reader.calls.length, 6)
+})

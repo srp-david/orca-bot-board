@@ -3,7 +3,7 @@
 // two reads ever run at once. It does not look inside what it reads: that is SnapshotBuilder's.
 import type { Query } from '../reader/allowlist.ts'
 import type { Result } from '../reader/orca-reader.ts'
-import { createBucket, type BucketRate } from './bucket.ts'
+import { createBucket, type BucketRate, type TokenBucket } from './bucket.ts'
 import type { PresenceState } from './presence.ts'
 
 export type Clock = {
@@ -66,6 +66,8 @@ const READS_PER_TURN = 6
 const ITEM_SLOTS = 3
 const URGENT_SLOTS = 2
 const PERIODIC_MS = 60_000
+const REFRESH_MAX_READS = 12
+const REFRESH_COOLDOWN_MS = 30_000
 
 /** After a failure a piece of data waits 20 s, doubling with each failure in a row, up to 5 min. */
 const backoffMs = (failuresInARow: number) => Math.min(300_000, 20_000 * 2 ** (failuresInARow - 1))
@@ -92,8 +94,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   let presence: PresenceSource | undefined
   let settings = DEFAULT_SETTINGS
   let tier: Tier = currentTier()
-  const bucket = createBucket(clock, BUCKETS[tier === 'visible' ? 'visible' : 'hidden'])
+  // Made full on first use, in the tier of that moment: presence and settings are set by then.
+  let bucketOrUndefined: TokenBucket | undefined
+  const bucket = () => (bucketOrUndefined ??= createBucket(clock, BUCKETS[tier === 'visible' ? 'visible' : 'hidden']))
   let turnStartedAt: number | undefined
+  let refreshedAt: number | undefined
   let stopped = false
 
   // --- one sleeper, woken early by any change --------------------------------------------------
@@ -153,13 +158,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   async function readWithToken(query: Query): Promise<boolean> {
     for (;;) {
       if (stopped || tier === 'off') return false
-      const wait = bucket.msUntilToken()
+      const wait = bucket().msUntilToken()
       if (wait > 0) {
         await sleep(wait)
         continue
       }
       const done = await exclusive(async () => {
-        if (stopped || tier === 'off' || !bucket.tryTake()) return false
+        if (stopped || tier === 'off' || !bucket().tryTake()) return false
         await read(query)
         return true
       })
@@ -178,7 +183,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const next = currentTier()
     if (next === tier) return
     tier = next
-    if (tier !== 'off') bucket.setRate(BUCKETS[tier])
+    if (tier !== 'off') bucketOrUndefined?.setRate(BUCKETS[tier])
   }
 
   /** When the next turn starts; never while off. */
@@ -229,6 +234,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return plan
   }
 
+  /** Urgent reads first (docs/design.md 8.4): mail, bot list, agent status, then items. */
+  function refreshPlan(): Query[] {
+    const input = deps.planInput()
+    const itemQuery = (bot: string): Query => ({ kind: 'bot.item.list', bot })
+    const urgentIds = new Set(input.urgentBotIds)
+    const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
+    return [INBOX, BOT_LIST, WORKTREE_PS, ...[...urgentIds].map(itemQuery), ...others]
+  }
+
   // --- the loop -------------------------------------------------------------------------------
   async function run() {
     while (!stopped) {
@@ -262,7 +276,20 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     },
     refreshNow() {
       syncTier()
-      return { started: false }
+      if (stopped || tier === 'off') return { started: false }
+      const now = clock.now()
+      if (refreshedAt !== undefined && now - refreshedAt < REFRESH_COOLDOWN_MS) {
+        return { started: false, retryAfterMs: refreshedAt + REFRESH_COOLDOWN_MS - now }
+      }
+      refreshedAt = now
+      const queries = refreshPlan().slice(0, Math.min(REFRESH_MAX_READS, bucket().available()))
+      exclusive(async () => {
+        for (const query of queries) {
+          if (stopped || tier === 'off' || !bucket().tryTake()) return
+          await read(query)
+        }
+      }).catch(() => undefined)
+      return { started: true }
     },
     async stop() {
       stopped = true
