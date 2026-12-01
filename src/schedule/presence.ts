@@ -1,33 +1,32 @@
 // Presence (docs/design.md 8.5, ADR 0001 F3~F7): Orca tells the worker nothing when a panel is
-// shown, hidden or closed, so each panel reports every 15 seconds whether someone used it in
-// the last 30 seconds. A panel not heard from for more than 45 seconds counts as closed.
+// shown, hidden or closed, so a panel sends a report every 15 seconds while it is being drawn.
+// A panel not heard from for more than 45 seconds has expired.
 
 export type PresenceState = 'visible' | 'hidden'
 
 export type Presence = {
-  /** The panel's latest news: whether it had pointer or key input in the last 30 seconds. */
-  report(panelId: string, active: boolean): void
-  /** Visible when a panel heard from in the last 45 seconds is active. */
+  /** A heartbeat from the panel: it is being drawn. */
+  report(panelId: string): void
+  /** Visible while any panel reported in the last 45 seconds. */
   state(): PresenceState
 }
 
 export const PANEL_SILENCE_MS = 45_000
 
 export function createPresence(clock: { now(): number }): Presence {
-  const panels = new Map<string, { at: number; active: boolean }>()
+  /** When each panel last reported. */
+  const lastReport = new Map<string, number>()
 
   return {
-    report(panelId, active) {
-      panels.set(panelId, { at: clock.now(), active })
+    report(panelId) {
+      lastReport.set(panelId, clock.now())
     },
     state() {
       const now = clock.now()
-      let visible = false
-      for (const [panelId, { at, active }] of panels) {
-        if (now - at > PANEL_SILENCE_MS) panels.delete(panelId)
-        else if (active) visible = true
+      for (const [panelId, at] of lastReport) {
+        if (now - at > PANEL_SILENCE_MS) lastReport.delete(panelId)
       }
-      return visible ? 'visible' : 'hidden'
+      return lastReport.size > 0 ? 'visible' : 'hidden'
     },
   }
 }

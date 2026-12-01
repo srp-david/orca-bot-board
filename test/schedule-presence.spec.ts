@@ -17,65 +17,47 @@ test('with no panel ever heard from, the board is hidden', () => {
   assert.equal(presence.state(), 'hidden')
 })
 
-test('an active panel makes the board visible until 45 seconds pass without news from it', () => {
+test('a panel that reports makes the board visible until 45 seconds pass without a report', () => {
   const clock = fakeNow()
   const presence = createPresence(clock)
-  presence.report('panel-a', true)
+  presence.report('panel-a')
   assert.equal(presence.state(), 'visible')
   clock.advance(45_000)
   assert.equal(presence.state(), 'visible', 'exactly 45 seconds is still recent')
   clock.advance(1)
-  assert.equal(presence.state(), 'hidden', 'more than 45 seconds without news is closed')
+  assert.equal(presence.state(), 'hidden', 'more than 45 seconds without a report is not visible')
 })
 
-test('news that keeps coming every 15 seconds keeps an active panel visible', () => {
+test('a heartbeat every 15 seconds keeps the board visible, with no input needed', () => {
   const clock = fakeNow()
   const presence = createPresence(clock)
   for (let i = 0; i < 20; i++) {
-    presence.report('panel-a', true)
+    presence.report('panel-a')
     clock.advance(15_000)
     assert.equal(presence.state(), 'visible')
   }
 })
 
-test('panels that report but are all inactive leave the board hidden', () => {
+test('with several panels, each expires on its own; one recent report is enough', () => {
   const clock = fakeNow()
   const presence = createPresence(clock)
-  presence.report('panel-a', false)
-  presence.report('panel-b', false)
-  assert.equal(presence.state(), 'hidden')
-})
-
-test('the latest report of a panel replaces its earlier one', () => {
-  const clock = fakeNow()
-  const presence = createPresence(clock)
-  presence.report('panel-a', true)
-  clock.advance(5_000)
-  presence.report('panel-a', false)
-  assert.equal(presence.state(), 'hidden')
-  presence.report('panel-a', true)
-  assert.equal(presence.state(), 'visible')
-})
-
-test('with several panels, one active panel heard from in the last 45 seconds is enough', () => {
-  const clock = fakeNow()
-  const presence = createPresence(clock)
-  presence.report('panel-a', true)
+  presence.report('panel-a')
   clock.advance(30_000)
-  presence.report('panel-b', false)
-  assert.equal(presence.state(), 'visible')
-  clock.advance(15_001) // panel-a last heard 45.001 s ago, panel-b 15.001 s ago
-  assert.equal(presence.state(), 'hidden', 'the stale active panel no longer counts')
-  presence.report('panel-c', true)
+  presence.report('panel-b')
+  clock.advance(15_001) // panel-a last reported 45.001 s ago, panel-b 15.001 s ago
+  assert.equal(presence.state(), 'visible', 'panel-b still counts')
+  clock.advance(30_000) // panel-b last reported 45.001 s ago
+  assert.equal(presence.state(), 'hidden', 'both have expired')
+  presence.report('panel-c')
   assert.equal(presence.state(), 'visible')
 })
 
-test('a panel that went silent and comes back counts again', () => {
+test('a panel that went silent and reports again counts again', () => {
   const clock = fakeNow()
   const presence = createPresence(clock)
-  presence.report('panel-a', true)
+  presence.report('panel-a')
   clock.advance(60_000)
   assert.equal(presence.state(), 'hidden')
-  presence.report('panel-a', true)
+  presence.report('panel-a')
   assert.equal(presence.state(), 'visible')
 })

@@ -276,7 +276,7 @@ test('a panel that stops reporting is hidden after 45 s, from the next turn on',
   scheduler.setPresence(presence)
   await every15s(clock, 315, (t) => {
     if (t <= 300) {
-      presence.report('panel-a', true)
+      presence.report('panel-a')
       scheduler.setPresence(presence)
     }
   })
@@ -286,34 +286,35 @@ test('a panel that stops reporting is hidden after 45 s, from the next turn on',
   assert.deepEqual(turnTimes(reader.calls), [...visibleTurns, 400, 460])
 })
 
-test('panels that report but are all inactive keep the hidden tier', async () => {
+test('panels that keep reporting keep the visible tier, with or without input', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7 })
   const presence = createPresence(clock)
   scheduler.setPresence(presence)
   await every15s(clock, 300, () => {
-    presence.report('panel-a', false)
-    presence.report('panel-b', false)
+    presence.report('panel-a')
+    presence.report('panel-b')
     scheduler.setPresence(presence)
   })
   await scheduler.stop()
-  assert.deepEqual(turnTimes(reader.calls), [0, 60, 120, 180, 240, 300])
+  assert.deepEqual(turnTimes(reader.calls), Array.from({ length: 16 }, (_, i) => i * 20)) // 0 … 300
 })
 
-test('with several panels one active panel heard from in the last 45 s is visible; reporting active again brings the turn forward', async () => {
+test('several panels each expire 45 s after their own report; a new report brings the turn forward', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7 })
   const presence = createPresence(clock)
-  presence.report('panel-a', true) // and then silence from panel-a until 120 s
+  presence.report('panel-a') // at 0 s, then silent until 120 s
   scheduler.setPresence(presence)
-  await every15s(clock, 120, () => {
-    presence.report('panel-b', false)
-    scheduler.setPresence(presence)
-  })
-  presence.report('panel-a', true)
+  await clock.advance(30 * SECOND)
+  presence.report('panel-b') // at 30 s only
+  scheduler.setPresence(presence)
+  await clock.advance(90 * SECOND) // to 120 s
+  presence.report('panel-a')
   scheduler.setPresence(presence)
   await clock.advance(45 * SECOND) // to 165 s
   await scheduler.stop()
-  // 0, 20, 40 visible (panel-a heard 40 s ago at most); 60 hidden, so 100; at 120 visible again
-  assert.deepEqual(turnTimes(reader.calls), [0, 20, 40, 100, 120, 140, 160])
+  // 60 s is visible thanks to panel-b alone (panel-a expired at 45 s); at 80 s both have expired,
+  // so the next turn is hidden, due at 120 s, when panel-a reports again: visible from there.
+  assert.deepEqual(turnTimes(reader.calls), [0, 20, 40, 60, 120, 140, 160])
 })
 
 // --- AC-7: refreshNow reads at once, as many as the bucket holds ---------------------------------
