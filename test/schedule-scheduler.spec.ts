@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
+import { createPresence } from '../src/schedule/presence.ts'
 import { createScheduler, type PlanInput, type SchedulerSettings } from '../src/schedule/scheduler.ts'
 import {
   botId,
@@ -13,6 +14,7 @@ import {
   SECOND,
   START,
   type Call,
+  type FakeClock,
   createFakeClock,
   createFakeReader,
   fixedPresence,
@@ -255,4 +257,60 @@ test('a per-bot query backs off for that bot only', async () => {
     reader.calls.some((c) => c.query.kind === 'bot.chats' && botOf(c) === botId(3)),
     'other data of the same bot is still read',
   )
+})
+
+// --- AC-5: Presence decides the tier from the next turn ------------------------------------------
+
+/** Runs the clock in 15-second steps, calling `each` at the start of every step. */
+async function every15s(clock: FakeClock, seconds: number, each: (t: number) => void) {
+  for (let t = 0; t < seconds; t += 15) {
+    each(t)
+    await clock.advance(15 * SECOND)
+  }
+}
+
+test('a panel that stops reporting is hidden after 45 s, from the next turn on', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7 })
+  const presence = createPresence(clock)
+  scheduler.setPresence(presence)
+  await every15s(clock, 315, (t) => {
+    if (t <= 300) {
+      presence.report('panel-a', true)
+      scheduler.setPresence(presence)
+    }
+  })
+  await clock.advance(165 * SECOND) // to 480 s, with the last report at 300 s
+  await scheduler.stop()
+  const visibleTurns = Array.from({ length: 18 }, (_, i) => i * 20) // 0 … 340
+  assert.deepEqual(turnTimes(reader.calls), [...visibleTurns, 400, 460])
+})
+
+test('panels that report but are all inactive keep the hidden tier', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7 })
+  const presence = createPresence(clock)
+  scheduler.setPresence(presence)
+  await every15s(clock, 300, () => {
+    presence.report('panel-a', false)
+    presence.report('panel-b', false)
+    scheduler.setPresence(presence)
+  })
+  await scheduler.stop()
+  assert.deepEqual(turnTimes(reader.calls), [0, 60, 120, 180, 240, 300])
+})
+
+test('with several panels one active panel heard from in the last 45 s is visible; reporting active again brings the turn forward', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 7 })
+  const presence = createPresence(clock)
+  presence.report('panel-a', true) // and then silence from panel-a until 120 s
+  scheduler.setPresence(presence)
+  await every15s(clock, 120, () => {
+    presence.report('panel-b', false)
+    scheduler.setPresence(presence)
+  })
+  presence.report('panel-a', true)
+  scheduler.setPresence(presence)
+  await clock.advance(45 * SECOND) // to 165 s
+  await scheduler.stop()
+  // 0, 20, 40 visible (panel-a heard 40 s ago at most); 60 hidden, so 100; at 120 visible again
+  assert.deepEqual(turnTimes(reader.calls), [0, 20, 40, 100, 120, 140, 160])
 })
