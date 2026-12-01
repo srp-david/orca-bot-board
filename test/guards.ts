@@ -317,6 +317,7 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
       }
     } else if (cmd.startsWith('worktree ps ')) {
       checkIdList(asObj(res.hostScope)?.hostIds)
+      checkIdList(asObj(res.hostScope)?.omittedHostIds)
       if (Array.isArray(res.worktrees)) {
         for (const wt of res.worktrees) {
           const obj = asObj(wt)
@@ -327,7 +328,14 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
           checkName('displayName', obj.displayName)
           checkName('branch', obj.branch, true)
           checkName('repo', obj.repo)
-          checkName('hostId', obj.hostId)
+          checkId('hostId', obj.hostId)
+          checkId('executionHostId', asObj(obj.identity)?.executionHostId)
+          if (Array.isArray(obj.linkedItems)) {
+            for (const linked of obj.linkedItems) {
+              const origins = asObj(linked)?.origins
+              if (Array.isArray(origins)) for (const origin of origins) checkId('hostId', asObj(origin)?.hostId)
+            }
+          }
           checkIdList(obj.childWorktreeIds)
           checkPlacement(obj)
           const parent = asObj(obj.parent)
@@ -352,6 +360,7 @@ function checkDemoFixtureJson(file: string, content: string): Violation[] {
           checkName('executionTargetId', obj.executionTargetId, true)
           const botChat = asObj(asObj(obj.bot)?.chat)
           if (botChat) checkName('title', botChat.title)
+          checkId('hostId', asObj(obj.runContext)?.hostId)
           const source = asObj(obj.sourceContext)
           if (source) {
             checkId('hostId', source.hostId)

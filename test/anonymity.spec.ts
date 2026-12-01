@@ -193,6 +193,10 @@ const automationWith = (sourceContext: Record<string, unknown>) => ({
   automations: [{ id: DEMO_UUID, name: 'auto-1', enabled: true, sourceContext }],
   items: [],
 })
+const automationWithRun = (runContext: Record<string, unknown>) => ({
+  automations: [{ id: DEMO_UUID, name: 'auto-1', enabled: true, runContext }],
+  items: [],
+})
 const itemShowWithImage = (name: string) => ({
   item: { uid: DEMO_UUID, number: 1, status: 'done', title: 'Demo item' },
   events: [{ id: 'ev-1', kind: 'commented', at: 1, data: { text: 'see image', images: [{ name, path: '/demo/image-1', bytes: 1 }] } }],
@@ -208,6 +212,11 @@ const NAME_PATHS: { path: string; kind: 'id' | 'name'; probe: (value: string) =>
   { path: 'automations[].sourceContext.providerIdentity.repo', kind: 'name', probe: (v) => ['automations list --json', automationWith({ providerIdentity: { owner: 'group-1', provider: 'github', repo: v } })] },
   { path: 'automations[].sourceContext.providerIdentity.owner', kind: 'name', probe: (v) => ['automations list --json', automationWith({ providerIdentity: { owner: v, provider: 'github', repo: 'repo-1' } })] },
   { path: 'automations[].sourceContext.hostId', kind: 'id', probe: (v) => ['automations list --json', automationWith({ hostId: v })] },
+  { path: 'automations[].runContext.hostId', kind: 'id', probe: (v) => ['automations list --json', automationWithRun({ hostId: v })] },
+  { path: 'result.hostScope.omittedHostIds[]', kind: 'id', probe: (v) => [WORKTREE_PS, { hostScope: { hostIds: ['host-1'], omittedHostIds: [v] }, worktrees: [] }] },
+  { path: 'worktrees[].hostId', kind: 'id', probe: (v) => [WORKTREE_PS, worktreeWith({ hostId: v })] },
+  { path: 'worktrees[].identity.executionHostId', kind: 'id', probe: (v) => [WORKTREE_PS, worktreeWith({ identity: { executionHostId: v } })] },
+  { path: 'worktrees[].linkedItems[].origins[].hostId', kind: 'id', probe: (v) => [WORKTREE_PS, worktreeWith({ linkedItems: [{ origins: [{ hostId: v }] }] })] },
   { path: 'bot item show events[].data.images[].name', kind: 'name', probe: (v) => ['bot item show 1 --json', itemShowWithImage(v)] },
 ]
 
