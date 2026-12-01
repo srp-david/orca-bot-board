@@ -1,6 +1,7 @@
 // Loose parsers for Orca CLI JSON outputs (docs/design.md 11, 12.1).
-// Unknown fields are dropped; malformed list records are skipped, and `dropped` counts them at
-// every depth (list entries, events, decisions, replies, questions, options).
+// Unknown fields are dropped; malformed records are skipped, and `dropped` counts them at every
+// depth: list entries (items, events, decisions, replies, questions, options) and single nested
+// records that were objects but lack a required key (owner, chat, question, wait, actor, ...).
 // Only missing or mistyped required fields fail a record (or the whole parse for top-level / item detail).
 
 export type ParseOk<T> = { ok: true; value: T; dropped: number }
@@ -303,15 +304,26 @@ function parseList<T>(raw: unknown, parseOne: (entry: unknown, drops: Drops) => 
   return items
 }
 
+/**
+ * One nested record that is not in a list. A missing or null value is simply absent (not counted);
+ * an object `parseOne` rejects was a record that got thrown away, so it adds to `drops`.
+ */
+function parseSingle<T>(raw: unknown, parseOne: (record: Rec, drops: Drops) => T | null, drops: Drops): T | null {
+  if (!isRecord(raw)) return null
+  const parsed = parseOne(raw, drops)
+  if (parsed === null) drops.count++
+  return parsed
+}
+
 // --- Shared record parsers -----------------------------------------------------------------
 
-function parseOwner(raw: unknown): RawItemOwner | null {
-  if (!isRecord(raw) || !nonEmpty(raw.botId)) return null
+function parseOwner(raw: Rec): RawItemOwner | null {
+  if (!nonEmpty(raw.botId)) return null
   return { botId: raw.botId, name: optNonEmpty(raw.name) }
 }
 
-function parseItemChat(raw: unknown): RawItemChat | null {
-  if (!isRecord(raw) || !nonEmpty(raw.id)) return null
+function parseItemChat(raw: Rec): RawItemChat | null {
+  if (!nonEmpty(raw.id)) return null
   return { id: raw.id, kind: optNonEmpty(raw.kind), title: strOrEmpty(raw.title) }
 }
 
@@ -337,8 +349,8 @@ function parseItemDecision(raw: unknown, drops: Drops): RawItemDecision | null {
   return { question: raw.question, replies, multi: boolOrFalse(raw.multi) }
 }
 
-function parseItemQuestion(raw: unknown, drops: Drops): RawItemQuestion | null {
-  if (!isRecord(raw) || !nonEmpty(raw.eventId) || typeof raw.text !== 'string') return null
+function parseItemQuestion(raw: Rec, drops: Drops): RawItemQuestion | null {
+  if (!nonEmpty(raw.eventId) || typeof raw.text !== 'string') return null
   const decisions = parseList(raw.decisions, parseItemDecision, drops)
   return {
     eventId: raw.eventId,
@@ -348,8 +360,8 @@ function parseItemQuestion(raw: unknown, drops: Drops): RawItemQuestion | null {
   }
 }
 
-function parseItemWait(raw: unknown): RawItemWait | null {
-  if (!isRecord(raw) || !nonEmpty(raw.note)) return null
+function parseItemWait(raw: Rec): RawItemWait | null {
+  if (!nonEmpty(raw.note)) return null
   return { note: raw.note }
 }
 
@@ -362,11 +374,11 @@ function parseRawItem(raw: unknown, drops: Drops): RawItem | null {
     number: raw.number,
     status: raw.status,
     title: raw.title,
-    owner: parseOwner(raw.owner),
-    chat: parseItemChat(raw.chat),
-    madeBy: parseOwner(raw.madeBy),
-    question: parseItemQuestion(raw.question, drops),
-    wait: parseItemWait(raw.wait),
+    owner: parseSingle(raw.owner, parseOwner, drops),
+    chat: parseSingle(raw.chat, parseItemChat, drops),
+    madeBy: parseSingle(raw.madeBy, parseOwner, drops),
+    question: parseSingle(raw.question, parseItemQuestion, drops),
+    wait: parseSingle(raw.wait, parseItemWait, drops),
     links: parseList(raw.links, parseItemLink, drops),
     createdAt: optInt(raw.createdAt),
     lastActivityAt: optInt(raw.lastActivityAt),
@@ -400,22 +412,18 @@ function parseAskQuestion(raw: unknown, drops: Drops): RawAskQuestion | null {
   return { prompt: raw.prompt, options, recommended, multi: boolOrFalse(raw.multi) }
 }
 
-function parseEventAsk(raw: unknown, drops: Drops): RawItemEventAsk | null {
-  if (!isRecord(raw) || typeof raw.context !== 'string') return null
+function parseEventAsk(raw: Rec, drops: Drops): RawItemEventAsk | null {
+  if (typeof raw.context !== 'string') return null
   const questions = parseList(raw.questions, parseAskQuestion, drops)
   return { context: raw.context, questions }
 }
 
 function parseItemEvent(raw: unknown, drops: Drops): RawItemEvent | null {
   if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.kind) || !isInt(raw.at)) return null
-  const actor =
-    isRecord(raw.actor) && nonEmpty(raw.actor.kind)
-      ? {
-          kind: raw.actor.kind,
-          botId: optNonEmpty(raw.actor.botId),
-          chatId: optNonEmpty(raw.actor.chatId),
-        }
-      : null
+  const actor = parseSingle<RawItemEventActor>(raw.actor, (a) => {
+    if (!nonEmpty(a.kind)) return null
+    return { kind: a.kind, botId: optNonEmpty(a.botId), chatId: optNonEmpty(a.chatId) }
+  }, drops)
   const data = isRecord(raw.data)
     ? {
         text: optString(raw.data.text),
@@ -424,7 +432,7 @@ function parseItemEvent(raw: unknown, drops: Drops): RawItemEvent | null {
         from: optNonEmpty(raw.data.from),
         to: optNonEmpty(raw.data.to),
         answers: optString(raw.data.answers),
-        ask: parseEventAsk(raw.data.ask, drops),
+        ask: parseSingle(raw.data.ask, parseEventAsk, drops),
       }
     : null
   return { id: raw.id, kind: raw.kind, at: raw.at, actor, data }
@@ -513,10 +521,10 @@ export function parseBotWorkList(input: unknown): ParseResult<RawBotWorkList> {
   const drops: Drops = { count: 0 }
   const workItems = parseList<RawWorkItem>(env.result.items, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.state)) return null
-    const source =
-      isRecord(raw.source) && nonEmpty(raw.source.source)
-        ? { source: raw.source.source, title: strOrEmpty(raw.source.title) }
-        : null
+    const source = parseSingle(raw.source, (src) => {
+      if (!nonEmpty(src.source)) return null
+      return { source: src.source, title: strOrEmpty(src.title) }
+    }, drops)
     return {
       id: raw.id,
       dispatchId: optNonEmpty(raw.dispatchId),
@@ -583,14 +591,14 @@ export function parseWorktreePs(input: unknown): ParseResult<RawWorktreePs> {
     if (!isRecord(raw) || !nonEmpty(raw.worktreeId) || typeof raw.path !== 'string') return null
     const agents = parseList<RawWorktreeAgent>(raw.agents, (a) => {
       if (!isRecord(a) || !nonEmpty(a.paneKey) || !nonEmpty(a.state)) return null
-      const mainAgent =
-        isRecord(a.mainAgent) && nonEmpty(a.mainAgent.state)
-          ? {
-              state: a.mainAgent.state,
-              outcome: optNonEmpty(a.mainAgent.outcome),
-              stateStartedAt: optInt(a.mainAgent.stateStartedAt),
-            }
-          : null
+      const mainAgent = parseSingle(a.mainAgent, (main) => {
+        if (!nonEmpty(main.state)) return null
+        return {
+          state: main.state,
+          outcome: optNonEmpty(main.outcome),
+          stateStartedAt: optInt(main.stateStartedAt),
+        }
+      }, drops)
       return {
         paneKey: a.paneKey,
         orcaSessionId: optNonEmpty(a.orcaSessionId),
@@ -640,7 +648,7 @@ export function parseAutomationsList(input: unknown): ParseResult<RawAutomations
   const drops: Drops = { count: 0 }
   const automations = parseList<RawAutomation>(env.result.automations, (raw) => {
     if (!isRecord(raw) || !nonEmpty(raw.id) || !nonEmpty(raw.name)) return null
-    const bot = isRecord(raw.bot) && nonEmpty(raw.bot.botId) ? { botId: raw.bot.botId } : null
+    const bot = parseSingle(raw.bot, (b) => (nonEmpty(b.botId) ? { botId: b.botId } : null), drops)
     return {
       id: raw.id,
       name: raw.name,

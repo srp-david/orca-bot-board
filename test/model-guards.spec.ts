@@ -489,6 +489,68 @@ test('dropped counts bad records at every depth: items, events, decisions, repli
   if (showRes.ok) assert.equal(showRes.dropped, 3)
 })
 
+/** Sample payload of `parse` with `value` written at `path` (path starts under `result`). */
+function sampleWith(parse: (input: unknown) => ParseResult<unknown>, path: (string | number)[], value: unknown): unknown {
+  const sample = SAMPLE_PAYLOADS.find((s) => s.parse === parse)
+  assert.ok(sample)
+  const payload = structuredClone(sample.payload) as { result: unknown }
+  let node = payload.result as Record<string | number, unknown>
+  for (const key of path.slice(0, -1)) node = node[key] as Record<string | number, unknown>
+  node[path[path.length - 1]] = value
+  return payload
+}
+
+function readAt(value: unknown, path: (string | number)[]): unknown {
+  let node = value
+  for (const key of path) node = (node as Record<string | number, unknown> | null)?.[key]
+  return node
+}
+
+/**
+ * One single (non-list) nested record: a valid object, and an object of the same kind whose
+ * required key is missing or mistyped. `out` is where the record lands in the parsed value.
+ */
+const SINGLE_RECORDS: {
+  name: string
+  parse: (input: unknown) => ParseResult<unknown>
+  at: (string | number)[]
+  out: (string | number)[]
+  valid: unknown
+  broken: unknown
+}[] = [
+  { name: 'bot item list item.owner', parse: parseBotItemList, at: ['items', 0, 'owner'], out: ['items', 0, 'owner'], valid: { botId: U1, name: 'hub' }, broken: { botId: null, name: 'hub' } },
+  { name: 'bot item list item.chat', parse: parseBotItemList, at: ['items', 0, 'chat'], out: ['items', 0, 'chat'], valid: { id: U3, kind: 'home', title: 'hub-1' }, broken: { id: '', kind: 'home', title: 'hub-1' } },
+  { name: 'bot item list item.madeBy', parse: parseBotItemList, at: ['items', 0, 'madeBy'], out: ['items', 0, 'madeBy'], valid: { botId: U1, name: 'hub' }, broken: { name: 'hub' } },
+  { name: 'bot item list item.question', parse: parseBotItemList, at: ['items', 0, 'question'], out: ['items', 0, 'question'], valid: { eventId: 'ev-1', text: 'Pick one?', gist: 'Pick', decisions: [] }, broken: { eventId: null, text: 'Pick one?', gist: 'Pick', decisions: [] } },
+  { name: 'bot item list item.wait', parse: parseBotItemList, at: ['items', 1, 'wait'], out: ['items', 1, 'wait'], valid: { note: 'Waiting for bot-a' }, broken: { note: '' } },
+  { name: 'bot item show item.question', parse: parseBotItemShow, at: ['item', 'question'], out: ['item', 'question'], valid: { eventId: 'ev-1', text: 'Pick one?', gist: 'Pick', decisions: [] }, broken: { eventId: null, text: 'Pick one?', gist: 'Pick', decisions: [] } },
+  { name: 'bot item show item.owner', parse: parseBotItemShow, at: ['item', 'owner'], out: ['item', 'owner'], valid: { botId: U1, name: 'hub' }, broken: { botId: 7, name: 'hub' } },
+  { name: 'bot item show events[].actor', parse: parseBotItemShow, at: ['events', 0, 'actor'], out: ['events', 0, 'actor'], valid: { kind: 'bot', botId: U1, chatId: U3 }, broken: { kind: null, botId: U1, chatId: U3 } },
+  { name: 'bot item show events[].data.ask', parse: parseBotItemShow, at: ['events', 0, 'data', 'ask'], out: ['events', 0, 'data', 'ask'], valid: { context: 'ctx', questions: [] }, broken: { context: 5, questions: [] } },
+  { name: 'bot work list items[].source', parse: parseBotWorkList, at: ['items', 0, 'source'], out: ['items', 0, 'source'], valid: { source: 'app', title: 'home-1' }, broken: { source: '', title: 'home-1' } },
+  { name: 'worktree ps agents[].mainAgent', parse: parseWorktreePs, at: ['worktrees', 0, 'agents', 0, 'mainAgent'], out: ['worktrees', 0, 'agents', 0, 'mainAgent'], valid: { state: 'working', outcome: null, stateStartedAt: T0 }, broken: { state: null, outcome: 'success' } },
+  { name: 'automations list automations[].bot', parse: parseAutomationsList, at: ['automations', 0, 'bot'], out: ['automations', 0, 'bot'], valid: { botId: U1 }, broken: { botId: null } },
+]
+
+for (const { name, parse, at, out, valid, broken } of SINGLE_RECORDS) {
+  test(`dropped counts a broken single record (${name}) but not a valid or null one`, () => {
+    const parsedRecord = (value: unknown) => {
+      const res = parse(sampleWith(parse, at, value))
+      assert.equal(res.ok, true, `${name} parses`)
+      if (!res.ok) throw new Error('unreachable')
+      return { record: readAt(res.value, out), dropped: res.dropped }
+    }
+
+    const ok = parsedRecord(valid)
+    assert.notEqual(ok.record, null, 'valid record is kept')
+    assert.equal(ok.dropped, 0, 'valid record is not counted')
+
+    assert.deepEqual(parsedRecord(null), { record: null, dropped: 0 }, 'null record is absent, not dropped')
+
+    assert.deepEqual(parsedRecord(broken), { record: null, dropped: 1 }, 'broken record is dropped and counted')
+  })
+}
+
 test('treats missing or mistyped optional inferred fields (multi, wait) as absent without failing', () => {
   const payload = structuredClone(SAMPLE_PAYLOADS[1].payload) as {
     result: { items: Array<Record<string, unknown>> }
