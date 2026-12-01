@@ -44,8 +44,8 @@ export type Exec = (file: string, args: readonly string[], options: ExecOptions)
 /** The real executor: Node's `execFile`, which takes a file and an argument array. */
 export const execOrca: Exec = (file, args, options) =>
   new Promise((resolve) => {
-    execFile(file, [...args], options, (error, stdout, stderr) => {
-      resolve({ error: error as ExecError | null, stdout, stderr })
+    execFile(file, [...args], options, (error: ExecError | null, stdout: string, stderr: string) => {
+      resolve({ error, stdout, stderr })
     })
   })
 
@@ -75,7 +75,7 @@ export function createOrcaReader(deps: ReaderDeps = {}): OrcaReader {
   const env = deps.env ?? process.env
   const home = deps.home ?? homedir()
   const execPath = deps.execPath ?? process.execPath
-  const settings = deps.settings ?? (() => ({}))
+  const settings = deps.settings ?? ((): ReaderSettings => ({}))
 
   const fail = (code: ErrorCode, message: string): Result => ({
     ok: false,
