@@ -132,6 +132,31 @@ test('Windows: a PATH folder that is not itself under a drive or UNC root is nev
   assert.deepEqual(asked('Q:;Q:\\tools;\\\\server;\\\\server\\share'), ['Q:\\tools\\orca.exe', '\\\\server\\share\\orca.exe'])
 })
 
+test('Windows: the app folder and LOCALAPPDATA are checked before a name is joined, and skipped when relative', () => {
+  const asked = (env: Record<string, string>, execPath: string, home = '') => {
+    const fs = fakeFiles([])
+    findOrcaExe({ platform: 'win32', env, home, execPath, isFile: fs.isFile })
+    return fs.asked
+  }
+  // A drive-relative or incomplete UNC folder would become a root path once a name is joined
+  // (`Q:` → `Q:\Programs\…`, `\\server` → `\\server\Programs\…`), so the candidate is skipped.
+  for (const LOCALAPPDATA of ['Q:', '\\\\server', '\\\\server\\', '\\server', 'AppData\\Local']) {
+    assert.deepEqual(asked({ LOCALAPPDATA }, 'Orca.exe', WIN_HOME), [], LOCALAPPDATA)
+  }
+  for (const execPath of ['Q:Orca.exe', 'Orca.exe']) {
+    assert.deepEqual(asked({}, execPath), [], execPath)
+  }
+  // Absolute folders are still looked in.
+  assert.deepEqual(asked({ LOCALAPPDATA: 'Q:\\' }, 'Q:\\Orca.exe'), [
+    'Q:\\resources\\bin\\orca.exe',
+    'Q:\\Programs\\orca\\resources\\bin\\orca.exe',
+  ])
+  assert.deepEqual(asked({ LOCALAPPDATA: '\\\\server\\share\\Local' }, '\\\\server\\share\\Orca\\Orca.exe'), [
+    '\\\\server\\share\\Orca\\resources\\bin\\orca.exe',
+    '\\\\server\\share\\Local\\Programs\\orca\\resources\\bin\\orca.exe',
+  ])
+})
+
 test('Windows: the file name is matched without letter case and the path comes back normalized', () => {
   const orcaCli = 'E:/Tools/./CLI/../ORCA.EXE'
   assert.deepEqual(win(['E:\\Tools\\ORCA.EXE'], { orcaCli }).result, { ok: true, path: 'E:\\Tools\\ORCA.EXE' })

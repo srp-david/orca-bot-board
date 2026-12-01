@@ -62,15 +62,21 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
     }
   }
 
+  /**
+   * `parts` joined onto `folder`, or no candidate when `folder` itself is not absolute: joining
+   * turns a drive-relative `Q:` into `Q:\…` and an incomplete `\\server` into `\\server\<part>\…`.
+   */
+  const under = (folder: string, ...parts: string[]): string[] =>
+    absolute(folder) ? [path.join(folder, ...parts)] : []
+
+  const appFolder = path.dirname(execPath)
   const candidates = [
-    windows || platform !== 'darwin'
-      ? path.join(path.dirname(execPath), 'resources', 'bin', exeName)
-      : path.join(path.dirname(execPath), '..', 'Resources', 'bin', exeName),
-    ...defaultInstall(platform, env, home),
-    // The folder itself is checked: joining a name onto a drive-relative `Q:` makes `Q:\orca.exe`.
-    ...pathFolders(platform, env)
-      .filter(absolute)
-      .map((folder) => path.join(folder, exeName)),
+    ...(windows || platform !== 'darwin'
+      ? under(appFolder, 'resources', 'bin', exeName)
+      : under(appFolder, '..', 'Resources', 'bin', exeName)),
+    ...(platform === 'darwin' ? [MAC_DEFAULT] : []),
+    ...(windows ? under(localAppData(env, home), 'Programs', 'orca', 'resources', 'bin', exeName) : []),
+    ...pathFolders(platform, env).flatMap((folder) => under(folder, exeName)),
   ]
   for (const candidate of candidates) {
     const accepted = accept(candidate)
@@ -79,11 +85,9 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
   return { ok: false, message: `${exeName} was not found beside Orca, in its install folder or on PATH` }
 }
 
-function defaultInstall(platform: NodeJS.Platform, env: Env, home: string): string[] {
-  if (platform === 'darwin') return [MAC_DEFAULT]
-  if (platform !== 'win32') return []
-  const localAppData = envValue(env, 'LOCALAPPDATA', true) || win32.join(home, 'AppData', 'Local')
-  return [win32.join(localAppData, 'Programs', 'orca', 'resources', 'bin', 'orca.exe')]
+/** Windows `%LOCALAPPDATA%`, or `<home>\AppData\Local` when it is not set. */
+function localAppData(env: Env, home: string): string {
+  return envValue(env, 'LOCALAPPDATA', true) || win32.join(home, 'AppData', 'Local')
 }
 
 /** PATH split into folders; Windows entries may be wrapped in quotes. */
