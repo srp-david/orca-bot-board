@@ -3,6 +3,7 @@
 import { setImmediate as tick } from 'node:timers/promises'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
+import type { PresenceState } from '../src/schedule/presence.ts'
 
 export const START = 1_790_000_000_000
 export const SECOND = 1_000
@@ -122,4 +123,53 @@ export const botOf = (c: Call): string | undefined => ('bot' in c.query ? c.quer
 export function fixedPresence(state: 'visible' | 'hidden') {
   const source = { value: state, state: () => source.value }
   return source
+}
+
+/** A read, and the tier of the bucket it took its token from. */
+export type TokenRead = { at: number; tier: PresenceState }
+
+/**
+ * Which bucket each read takes its token from (design 8.2): the bucket takes the tier of the moment
+ * a batch of reads starts, a turn or a refresh, and every read from then on takes from it until the
+ * next batch starts. The Scheduler asks for its plan input as a batch starts, so a test calls
+ * `batchStarted` from `planInput` and `read` from its Reader, each as it happens.
+ */
+export function tokenTiers(clock: FakeClock, presence: { state(): PresenceState }) {
+  let tier: PresenceState | undefined
+  const batches: TokenRead[] = []
+  const reads: TokenRead[] = []
+  return {
+    batches,
+    reads,
+    batchStarted() {
+      tier = presence.state()
+      batches.push({ at: clock.now(), tier })
+    },
+    read() {
+      if (tier === undefined) throw new Error('a read before any batch started')
+      reads.push({ at: clock.now(), tier })
+    },
+  }
+}
+
+/**
+ * For the limit of any 60 s (design 8.2), set by the bucket each read took its token from: 12 when
+ * every read in it took a hidden token, otherwise 32. The most reads in any closed window
+ * [t, t + 60 s], and the most in any such window whose reads all took hidden tokens.
+ */
+export function mostInAnyMinute(reads: readonly TokenRead[]): { any: number; hiddenOnly: number } {
+  const sorted = [...reads].sort((a, b) => a.at - b.at)
+  let any = 0
+  let hiddenOnly = 0
+  for (let i = 0; i < sorted.length; i++) {
+    let j = i
+    let hidden = 0
+    while (j < sorted.length && sorted[j]!.at - sorted[i]!.at <= MINUTE) {
+      if (sorted[j]!.tier === 'hidden' && hidden === j - i) hidden++
+      j++
+    }
+    any = Math.max(any, j - i)
+    hiddenOnly = Math.max(hiddenOnly, hidden)
+  }
+  return { any, hiddenOnly }
 }
