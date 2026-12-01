@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createScheduler, type PlanInput, type SchedulerSettings } from '../src/schedule/scheduler.ts'
 import {
+  botOf,
   bots,
   isKind,
   MINUTE,
@@ -136,4 +137,65 @@ test('settings set the turn intervals; 1 to 59 background seconds count as 60, o
     await scheduler.stop()
     assert.deepEqual(turnTimes(reader.calls), expected, JSON.stringify(change))
   }
+})
+
+// --- AC-3: urgent bots first and more often, the rest in turn ---------------------------------
+
+/** Item reads per bot, and when each bot's items were first read. */
+function itemReads(calls: readonly Call[]) {
+  const counts = new Map<string, number>()
+  const first = new Map<string, number>()
+  calls.filter(isKind('bot.item.list')).forEach((c, order) => {
+    const bot = botOf(c)!
+    counts.set(bot, (counts.get(bot) ?? 0) + 1)
+    if (!first.has(bot)) first.set(bot, order)
+  })
+  return { counts, first }
+}
+
+for (const botCount of [7, 50]) {
+  test(`${botCount} bots: urgent bots' items are read first and more often; every bot is read within the hour`, async () => {
+    const { clock, reader, scheduler, input } = setup({ botCount, urgent: [3, 5] })
+    await clock.advance(HOUR)
+    await scheduler.stop()
+    const { counts, first } = itemReads(reader.calls.filter((c) => c.at < START + HOUR))
+    const urgent = new Set(input.urgentBotIds)
+    const others = input.botIds.filter((id) => !urgent.has(id))
+
+    assert.equal(counts.size, botCount, 'every bot read at least once')
+    for (const id of urgent) {
+      assert.equal(counts.get(id), 180, 'an urgent bot is read every 20-second turn')
+      assert.ok(first.get(id)! < 2, 'the first two item reads are the urgent bots')
+    }
+    for (const id of others) assert.ok(counts.get(id)! < 180, `bot ${id}: ${counts.get(id)}`)
+    const firstItemAt = reader.calls.find(isKind('bot.item.list'))!.at
+    assert.equal(firstItemAt, START)
+  })
+}
+
+test('with more than two urgent bots, they take turns in two slots and the others still get one', async () => {
+  const { clock, reader, scheduler, input } = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5] })
+  await clock.advance(HOUR)
+  await scheduler.stop()
+  const { counts } = itemReads(reader.calls.filter((c) => c.at < START + HOUR))
+  const urgent = new Set(input.urgentBotIds)
+  const urgentCounts = input.urgentBotIds.map((id) => counts.get(id)!)
+  const otherCounts = input.botIds.filter((id) => !urgent.has(id)).map((id) => counts.get(id) ?? 0)
+  assert.equal(counts.size, 50)
+  assert.ok(Math.min(...urgentCounts) > Math.max(...otherCounts), `${urgentCounts} vs ${Math.max(...otherCounts)}`)
+  // 180 turns: 2 urgent slots shared by 5 bots, 1 slot shared by 45
+  assert.deepEqual(urgentCounts, [72, 72, 72, 72, 72])
+  assert.equal(otherCounts.reduce((a, b) => a + b, 0), 180)
+})
+
+test('a bot that becomes urgent is read in the next turn', async () => {
+  const { clock, reader, scheduler, input } = setup({ botCount: 50 })
+  await clock.advance(5 * MINUTE + SECOND)
+  const late = input.botIds[40]!
+  input.urgentBotIds = [late]
+  const before = reader.calls.length
+  await clock.advance(20 * SECOND)
+  await scheduler.stop()
+  const next = reader.calls.slice(before).filter(isKind('bot.item.list'))
+  assert.equal(botOf(next[0]!), late)
 })

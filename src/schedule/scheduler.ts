@@ -64,6 +64,7 @@ function normalize(settings: SchedulerSettings): SchedulerSettings {
 
 const READS_PER_TURN = 6
 const ITEM_SLOTS = 3
+const URGENT_SLOTS = 2
 const PERIODIC_MS = 60_000
 
 // Limits for the reads that need one (docs/design.md 8.3 leaves the numbers open).
@@ -79,7 +80,9 @@ const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query
 export function createScheduler(deps: SchedulerDeps): Scheduler {
   const { clock, reader } = deps
   const listeners: ((read: RawRead) => void)[] = []
-  const lastRead = new Map<string, number>()
+  /** Per piece of data: when it was last read, and how many reads ago (ties in time are common). */
+  const lastRead = new Map<string, { at: number; seq: number }>()
+  let reads = 0
 
   let presence: PresenceSource | undefined
   let settings = DEFAULT_SETTINGS
@@ -124,7 +127,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       result = { ok: false, error: { code: 'cli_error', message: 'read failed' } }
     }
     const at = clock.now()
-    lastRead.set(keyOf(query), at)
+    lastRead.set(keyOf(query), { at, seq: ++reads })
     for (const cb of listeners) {
       try {
         cb({ query, result, at })
@@ -175,11 +178,12 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
   }
 
   // --- planning a turn ------------------------------------------------------------------------
-  const lastAt = (query: Query) => lastRead.get(keyOf(query)) ?? -Infinity
+  const lastAt = (query: Query) => lastRead.get(keyOf(query))?.at ?? -Infinity
+  const lastSeq = (query: Query) => lastRead.get(keyOf(query))?.seq ?? 0
 
-  /** Least recently read first; never read first of all, in the order given. */
+  /** Least recently read first; never-read ones first of all, in the order given. */
   const oldestFirst = (queries: Query[]) =>
-    queries.map((q, i) => ({ q, i })).sort((a, b) => lastAt(a.q) - lastAt(b.q) || a.i - b.i).map((e) => e.q)
+    queries.map((q, i) => ({ q, i })).sort((a, b) => lastSeq(a.q) - lastSeq(b.q) || a.i - b.i).map((e) => e.q)
 
   function planTurn(now: number): Query[] {
     const input = deps.planInput()
@@ -193,8 +197,13 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
 
     add(INBOX, READS_PER_TURN)
 
-    const items = oldestFirst(input.botIds.map((bot): Query => ({ kind: 'bot.item.list', bot })))
-    for (const query of items) add(query, 1 + ITEM_SLOTS)
+    // Items: up to two urgent bots, then the others in turn; urgent ones again if others run out.
+    const itemQuery = (bot: string): Query => ({ kind: 'bot.item.list', bot })
+    const urgentIds = new Set(input.urgentBotIds)
+    const urgent = oldestFirst(input.urgentBotIds.map(itemQuery))
+    const others = oldestFirst(input.botIds.filter((id) => !urgentIds.has(id)).map(itemQuery))
+    const itemsEnd = plan.length + ITEM_SLOTS
+    for (const query of [...urgent.slice(0, URGENT_SLOTS), ...others, ...urgent]) add(query, itemsEnd)
 
     const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
     const rotation = oldestFirst([
