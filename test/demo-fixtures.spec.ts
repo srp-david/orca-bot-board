@@ -21,6 +21,7 @@ import {
   parseOrchestrationWorkerList,
   parseWorktreePs,
   type ParseResult,
+  type RawBotItemShow,
 } from '../src/model/guards.ts'
 import { anonymityTargets, checkAnonymity, readRepoFile, repoRoot } from './guards.ts'
 
@@ -259,7 +260,7 @@ test('demo fixtures include all six needs_you decision cases in both item list a
   }
 })
 
-test('every response in every demo fixture parses cleanly with guards.ts and survives field mutations', () => {
+test('every response in every demo fixture parses cleanly with guards.ts', () => {
   for (const scenario of SCENARIOS) {
     const fixture = loadCommittedFixture(scenario)
     for (const [cmd, resp] of Object.entries(fixture.responses)) {
@@ -270,51 +271,110 @@ test('every response in every demo fixture parses cleanly with guards.ts and sur
       if (result.ok) assert.equal(result.dropped, 0, `${scenario} :: ${cmd} dropped ${result.dropped}`)
     }
   }
+})
 
-  // Systematic mutation over every field of every response in hub.json (covers all 9 CLI commands & all edge fields)
-  const hub = loadCommittedFixture('hub')
-  const seenParsers = new Set<(input: unknown) => ParseResult<unknown>>()
+type JsonPath = (string | number)[]
+
+function collectPaths(value: unknown, prefix: JsonPath = []): JsonPath[] {
+  const out: JsonPath[] = []
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) out.push([...prefix, i], ...collectPaths(value[i], [...prefix, i]))
+  } else if (typeof value === 'object' && value !== null) {
+    for (const k of Object.keys(value)) {
+      out.push([...prefix, k], ...collectPaths((value as Record<string, unknown>)[k], [...prefix, k]))
+    }
+  }
+  return out
+}
+
+function mutateAt(root: unknown, path: JsonPath, mode: 'delete' | 'replace', replacement?: unknown): unknown {
+  const clone = structuredClone(root)
+  let cur: unknown = clone
+  for (let i = 0; i < path.length - 1; i++) cur = (cur as Record<string | number, unknown>)[path[i]]
+  const last = path[path.length - 1]
+  if (mode === 'delete') {
+    if (Array.isArray(cur) && typeof last === 'number') cur.splice(last, 1)
+    else delete (cur as Record<string, unknown>)[last as string]
+  } else {
+    ;(cur as Record<string | number, unknown>)[last] = replacement
+  }
+  return clone
+}
+
+/** Command parser plus the path with array indices folded to `[]`, e.g. `parseBotList:result.bots[].name`. */
+const normalizedPath = (parse: (input: unknown) => unknown, path: JsonPath) =>
+  `${parse.name}:${path.map((p) => (typeof p === 'number' ? '[]' : p)).join('.').replaceAll('.[]', '[]')}`
+
+/** One representative node per normalized path, taken from the first fixture that has it. */
+function representativeNodes() {
+  const nodes = new Map<string, { scenario: string; parse: (input: unknown) => ParseResult<unknown>; resp: unknown; path: JsonPath }>()
+  for (const scenario of SCENARIOS) {
+    for (const [cmd, resp] of Object.entries(loadCommittedFixture(scenario).responses)) {
+      const parse = parserForCommand(cmd)!
+      for (const path of collectPaths(resp)) {
+        const key = normalizedPath(parse, path)
+        if (!nodes.has(key)) nodes.set(key, { scenario, parse, resp, path })
+      }
+    }
+  }
+  return nodes
+}
+
+const asRecord = (v: unknown): Record<string, unknown> | undefined =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined
+
+/**
+ * The CLI's `recommended` is an index into that question's options. After parsing, the
+ * recommended option must be the one the input pointed at, or none when that option is unusable.
+ */
+function assertRecommendationsFollowInput(input: unknown, parsed: RawBotItemShow, where: string) {
+  const rawEvents = asRecord(asRecord(input)?.result)?.events
+  for (const event of parsed.events) {
+    const rawEvent = Array.isArray(rawEvents) ? rawEvents.find((e) => asRecord(e)?.id === event.id) : undefined
+    const rawQuestions = asRecord(asRecord(asRecord(rawEvent)?.data)?.ask)?.questions
+    for (const question of event.data?.ask?.questions ?? []) {
+      const rawQuestion = Array.isArray(rawQuestions)
+        ? asRecord(rawQuestions.find((q) => asRecord(q)?.prompt === question.prompt))
+        : undefined
+      const rawOptions = rawQuestion?.options
+      const pointed =
+        Array.isArray(rawOptions) && typeof rawQuestion?.recommended === 'number'
+          ? asRecord(rawOptions[rawQuestion.recommended])?.label
+          : undefined
+      const expected = typeof pointed === 'string' && pointed !== '' ? pointed : null
+      const actual = question.recommended === null ? null : (question.options[question.recommended]?.label ?? '(out of range)')
+      assert.equal(actual, expected, `${where}: recommended option of "${question.prompt}"`)
+    }
+  }
+}
+
+test('field mutations over every normalized path of all six fixtures never throw and keep recommendations', () => {
+  const nodes = representativeNodes()
+  // Paths that only some fixtures have must be in the union, not just what one fixture holds.
+  assert.ok(nodes.has('parseBotItemList:result.counts.planned'))
+  assert.ok(nodes.has('parseWorktreePs:result.worktrees[].agents[].mainAgent.outcome'))
+  assert.equal(new Set([...nodes.values()].map((n) => n.parse)).size, 9, 'all 9 command parsers are mutated')
+
   const wrongValues: unknown[] = [null, 0, 'bad', true, [], {}]
-
-  const collectPaths = (val: unknown, prefix: (string | number)[] = []): (string | number)[][] => {
-    const out: (string | number)[][] = []
-    if (Array.isArray(val)) {
-      for (let i = 0; i < val.length; i++) {
-        out.push([...prefix, i], ...collectPaths(val[i], [...prefix, i]))
+  for (const [key, { scenario, parse, resp, path }] of nodes) {
+    const variants: [string, unknown][] = [
+      ['delete', mutateAt(resp, path, 'delete')],
+      ...wrongValues.map((bad): [string, unknown] => [`= ${JSON.stringify(bad)}`, mutateAt(resp, path, 'replace', bad)]),
+    ]
+    for (const [label, input] of variants) {
+      const where = `${scenario} ${key} ${label}`
+      let result: ParseResult<unknown>
+      try {
+        result = parse(input)
+      } catch (error) {
+        assert.fail(`${where} threw: ${String(error)}`)
       }
-    } else if (typeof val === 'object' && val !== null) {
-      for (const k of Object.keys(val)) {
-        out.push([...prefix, k], ...collectPaths((val as Record<string, unknown>)[k], [...prefix, k]))
-      }
-    }
-    return out
-  }
-
-  const mutate = (root: unknown, path: (string | number)[], del: boolean, rep?: unknown): unknown => {
-    const clone = structuredClone(root)
-    let cur: unknown = clone
-    for (let i = 0; i < path.length - 1; i++) cur = (cur as Record<string | number, unknown>)[path[i]]
-    const last = path[path.length - 1]
-    if (del) {
-      if (Array.isArray(cur) && typeof last === 'number') cur.splice(last, 1)
-      else delete (cur as Record<string, unknown>)[last as string]
-    } else {
-      ;(cur as Record<string | number, unknown>)[last] = rep
-    }
-    return clone
-  }
-
-  for (const [cmd, resp] of Object.entries(hub.responses)) {
-    const parse = parserForCommand(cmd)!
-    seenParsers.add(parse)
-    for (const path of collectPaths(resp)) {
-      assert.equal(typeof parse(mutate(resp, path, true)).ok, 'boolean')
-      for (const bad of wrongValues) {
-        assert.equal(typeof parse(mutate(resp, path, false, bad)).ok, 'boolean')
+      assert.equal(typeof result.ok, 'boolean', where)
+      if (parse === parseBotItemShow && result.ok) {
+        assertRecommendationsFollowInput(input, result.value as RawBotItemShow, where)
       }
     }
   }
-  assert.equal(seenParsers.size, 9, 'all 9 CLI command parsers mutated on real fixture payloads')
 })
 
 test('regenerating fixtures via CLI into a temp folder is byte-for-byte identical to committed demo/fixtures/', () => {
