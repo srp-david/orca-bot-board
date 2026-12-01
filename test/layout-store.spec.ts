@@ -359,3 +359,45 @@ test('AC-4: two edits with the same baseRev during the first load: one succeeds,
   assert.deepEqual(groupNames(stored), groupNames(winner.ok ? winner.layout : undefined))
   store.dispose()
 })
+
+test('AC-4: overlapping saves never move the stored rev backwards and flush waits for follow-up writes', async () => {
+  const fake = makeFakeStorage()
+  const { clock } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  await store.load()
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  await store.flush()
+  assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+
+  // Record every main-key write and hold the first write (the reset's backup) until released
+  const mainRevs: number[] = []
+  const realSet = fake.storage.set.bind(fake.storage)
+  fake.storage.set = async (key, value) => {
+    if (key === LAYOUT_STORAGE_KEY) mainRevs.push((value as Layout).rev)
+    await realSet(key, value)
+  }
+  const writes = holdCalls(fake.storage, 'set')
+
+  const first = store.flush()
+  await tick()
+  assert.equal(writes.held.length, 1, 'first save is in progress')
+
+  const b = await store.apply(2, { kind: 'groupCreate', name: 'B' }, CTX)
+  assert.equal(b.ok && b.layout.rev, 3)
+  let secondDone = false
+  const second = store.flush().then(() => (secondDone = true))
+  await tick()
+  assert.equal(secondDone, false, 'flush waits for the write in progress')
+
+  await writes.pump(Promise.all([first, second]))
+  await Promise.all([first, second])
+
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 3, 'latest rev is on disk after both flushes')
+  assert.deepEqual(groupNames(stored), ['B'])
+  assert.equal((await store.load()).rev, 3)
+  for (let i = 1; i < mainRevs.length; i++) {
+    assert.ok(mainRevs[i] >= mainRevs[i - 1], `main key rev never goes back: ${mainRevs.join(',')}`)
+  }
+  store.dispose()
+})

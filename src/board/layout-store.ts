@@ -180,6 +180,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   let dirty = false
   let backupAction: BackupAction = { kind: 'none' }
   let timer: TimerHandle | null = null
+  let writing: Promise<void> | null = null
   const listeners = new Set<(layout: Layout) => void>()
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
@@ -202,36 +203,55 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     if (timer !== null) return
     timer = clock.setTimeout(() => {
       timer = null
-      void flush()
+      // A failed save keeps working from memory and retries on the next change (docs/design.md 11).
+      flush().catch(() => undefined)
     }, SAVE_DEBOUNCE_MS)
   }
 
+  function hasPendingWrites(): boolean {
+    return !readOnly && (dirty || backupAction.kind !== 'none')
+  }
+
+  /** The only writer: writes the latest state, then again while changes arrived during the write. */
+  async function writePending(): Promise<void> {
+    while (hasPendingWrites()) {
+      const snapshot = dirty ? cloneLayout(current) : null
+      const pendingBackup = backupAction
+      dirty = false
+      backupAction = { kind: 'none' }
+
+      try {
+        if (pendingBackup.kind === 'set') {
+          await storage.set(LAYOUT_BACKUP_KEY, cloneLayout(pendingBackup.layout))
+        }
+        if (snapshot !== null) {
+          await storage.set(LAYOUT_STORAGE_KEY, snapshot)
+        }
+        if (pendingBackup.kind === 'delete') {
+          await storage.delete(LAYOUT_BACKUP_KEY)
+        }
+      } catch (err) {
+        if (snapshot !== null) dirty = true
+        if (backupAction.kind === 'none') backupAction = pendingBackup
+        throw err
+      }
+    }
+  }
+
+  /** Resolves once the write in progress and every write after it are done; rejects if one fails. */
   async function flush(): Promise<void> {
     if (timer !== null) {
       clock.clearTimeout(timer)
       timer = null
     }
-    if (readOnly || (!dirty && backupAction.kind === 'none')) return
-
-    const snapshot = dirty ? cloneLayout(current) : null
-    const pendingBackup = backupAction
-    dirty = false
-    backupAction = { kind: 'none' }
-
-    try {
-      if (pendingBackup.kind === 'set') {
-        await storage.set(LAYOUT_BACKUP_KEY, cloneLayout(pendingBackup.layout))
+    for (;;) {
+      if (writing === null) {
+        if (!hasPendingWrites()) return
+        writing = writePending().finally(() => {
+          writing = null
+        })
       }
-      if (snapshot !== null) {
-        await storage.set(LAYOUT_STORAGE_KEY, snapshot)
-      }
-      if (pendingBackup.kind === 'delete') {
-        await storage.delete(LAYOUT_BACKUP_KEY)
-      }
-    } catch {
-      // Keep working from memory; retry on the next change (docs/design.md 11).
-      if (snapshot !== null) dirty = true
-      if (backupAction.kind === 'none') backupAction = pendingBackup
+      await writing
     }
   }
 
