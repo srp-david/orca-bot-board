@@ -87,6 +87,35 @@ test('Windows: a set orcaCli that is wrong ends the search as not_found without 
   if (!missing.result.ok) assert.match(missing.result.message, /orcaCli/)
 })
 
+test('Windows: only a path under a drive root or a whole \\\\server\\share root is taken', () => {
+  // Every path "exists", so only the path rules decide. execPath and home are relative here,
+  // so the beside-the-app and default-install candidates never count.
+  const run = (extra: Partial<FindExeInput>) =>
+    findOrcaExe({ platform: 'win32', env: {}, home: '', execPath: 'Orca.exe', isFile: () => true, ...extra })
+
+  const good: [string, string][] = [
+    ['E:\\tools\\orca.exe', 'E:\\tools\\orca.exe'],
+    ['e:/tools/orca.exe', 'e:\\tools\\orca.exe'],
+    ['\\\\server\\share\\orca.exe', '\\\\server\\share\\orca.exe'],
+    ['//server/share/tools/orca.exe', '\\\\server\\share\\tools\\orca.exe'],
+  ]
+  for (const [orcaCli, path] of good) assert.deepEqual(run({ orcaCli }), { ok: true, path }, orcaCli)
+
+  const bad = [
+    'E:orca.exe', 'E:tools\\orca.exe', '\\tools\\orca.exe', '/tools/orca.exe', '/E:/tools/orca.exe',
+    '\\\\server\\orca.exe', '\\\\\\server\\share\\orca.exe',
+    '\\\\?\\E:\\tools\\orca.exe', '\\\\.\\E:\\tools\\orca.exe', '//?/E:/tools/orca.exe',
+    '\\\\?\\UNC\\server\\share\\orca.exe', '\\\\.\\pipe\\orca.exe',
+  ]
+  for (const orcaCli of bad) assert.equal(run({ orcaCli }).ok, false, orcaCli)
+
+  // The same holds for PATH folders: an incomplete UNC or a device path is skipped.
+  for (const folder of ['\\\\server', '\\\\server\\', '\\\\?\\E:\\tools', '\\\\.\\E:\\tools', '\\tools', 'E:tools']) {
+    assert.equal(run({ env: { Path: folder } }).ok, false, folder)
+  }
+  assert.deepEqual(run({ env: { Path: '\\\\server\\share' } }), { ok: true, path: '\\\\server\\share\\orca.exe' })
+})
+
 test('Windows: the file name is matched without letter case and the path comes back normalized', () => {
   const orcaCli = 'E:/Tools/./CLI/../ORCA.EXE'
   assert.deepEqual(win(['E:\\Tools\\ORCA.EXE'], { orcaCli }).result, { ok: true, path: 'E:\\Tools\\ORCA.EXE' })

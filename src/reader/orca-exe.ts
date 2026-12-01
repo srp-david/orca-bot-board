@@ -21,6 +21,13 @@ export type FindExeResult = { ok: true; path: string } | { ok: false; message: s
 const MAC_DEFAULT = '/Applications/Orca.app/Contents/Resources/bin/orca'
 
 /**
+ * A Windows root that pins the path down: a drive root `X:\`, or a UNC root `\\server\share\`
+ * with both parts. Not a drive-relative `X:`, a root-relative `\`, or a `\\?\` or `\\.\` device
+ * path.
+ */
+const WINDOWS_ROOT = /^(?:[A-Za-z]:\\|\\\\(?![?.]\\)[^\\]+\\[^\\]+\\)$/
+
+/**
  * The first candidate that is a regular file: the `orcaCli` setting, the CLI beside the running
  * app, the default install folder, then each PATH folder. A set `orcaCli` is the user's choice,
  * so when it is wrong the search stops there instead of running some other orca.
@@ -33,11 +40,12 @@ export function findOrcaExe(input: FindExeInput): FindExeResult {
 
   /** `candidate` normalized when it is absolute and named orca(.exe), otherwise undefined. */
   const accept = (candidate: string): string | undefined => {
-    const absolute = windows ? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(candidate) : candidate.startsWith('/')
-    if (!absolute) return undefined
+    if (!windows && !candidate.startsWith('/')) return undefined
     const normalized = path.normalize(candidate)
-    const name = path.basename(normalized)
-    return (windows ? name.toLowerCase() : name) === exeName ? normalized : undefined
+    const { root, base } = path.parse(normalized)
+    // Checked after normalizing, which can turn an incomplete `\\server` into a bare `\server`.
+    if (windows && !WINDOWS_ROOT.test(root)) return undefined
+    return (windows ? base.toLowerCase() : base) === exeName ? normalized : undefined
   }
 
   if (orcaCli) {
