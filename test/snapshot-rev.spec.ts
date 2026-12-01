@@ -79,3 +79,65 @@ test('a failing source whose last good read moves on is a change, since it is sh
   later.inbox!.lastOkAt = baseTime + 60_000
   assert.equal(build(later, null, baseTime + LATER, first).rev, 2)
 })
+
+const LIMIT = 819_200
+const bytesOf = (snap: Snapshot) => new TextEncoder().encode(JSON.stringify(snap)).length
+
+/**
+ * The hub demo with its open items replaced by 80 needs-you items whose questions are filled so
+ * the first snapshot is exactly 800 KiB: one byte more and something must be cut.
+ */
+function exactlyAtLimit(): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = loadRaw('hub')
+  const reads = Object.values(raw.items!).map((r) => r!.data!)
+  const seed = reads.flatMap((r) => r.items).find((i) => i.status === 'needs_you')!
+  for (const read of reads) {
+    read.items = []
+    read.counts = { needs_you: 0 }
+  }
+  const asks = Array.from({ length: 80 }, (_, i) => {
+    const item = structuredClone(seed)
+    Object.assign(item, { uid: `00000000-0000-4000-8000-6${String(i).padStart(11, '0')}`, number: i + 1 })
+    item.question!.text = ''
+    reads[i % reads.length].items.push(item)
+    reads[i % reads.length].counts.needs_you++
+    return item
+  })
+  let left = LIMIT - bytesOf(build(raw, null, baseTime, null))
+  for (const item of asks) {
+    const wide = Math.min(4000, Math.floor(left / 3))
+    const narrow = Math.min(4000 - wide, left - wide * 3)
+    item.question!.text = '한'.repeat(wide) + 'x'.repeat(narrow)
+    left -= wide * 3 + narrow
+  }
+  assert.equal(left, 0)
+  return { raw, baseTime }
+}
+
+test('at exactly 800 KiB and rev 9, the same reads a millisecond later keep rev 9 and every flow', () => {
+  const { raw, baseTime } = exactlyAtLimit()
+  const prev = { ...build(raw, null, baseTime, null), rev: 9 }
+  assert.equal(bytesOf(prev), LIMIT)
+  assert.ok(!prev.truncated.flows && prev.flows.length > 0)
+
+  // Only the build time moves: the item details read covers 3 of the 80 needs-you items, so that
+  // source is failing and its last good read time is content.
+  const next = build(raw, null, baseTime + 1, prev)
+  assert.equal(next.rev, 9)
+  assert.equal(next.flows.length, prev.flows.length, 'no mail is dropped')
+  assert.deepEqual(next.truncated, prev.truncated)
+  assert.equal(bytesOf(next), LIMIT)
+})
+
+test('at exactly 800 KiB and rev 9, a real change goes to rev 10 and still fits, its extra digit cut from the oldest mail', () => {
+  const { raw, baseTime } = exactlyAtLimit()
+  const prev = { ...build(raw, null, baseTime, null), rev: 9 }
+  const changed = structuredClone(raw)
+  changed.bots!.data!.bots[0].name = changed.bots!.data!.bots[0].name.replace(/.$/, 'z')
+  const next = build(changed, null, baseTime + 1, prev)
+  assert.equal(next.rev, 10)
+  assert.ok(bytesOf(next) <= LIMIT, `${bytesOf(next)} bytes`)
+  assert.equal(next.truncated.flows, true)
+  assert.equal(next.flows.length, prev.flows.length - 1, 'only the oldest mail goes')
+  assert.deepEqual(next.flows, prev.flows.slice(0, -1))
+})

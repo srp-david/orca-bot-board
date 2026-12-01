@@ -685,9 +685,8 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, lastAt: e.lastAt }))
 
-  // Sized with the larger of the two possible revs, so keeping prev's rev never makes it bigger.
-  const snapshot = fitToSize({
-    rev: prev === null ? 1 : prev.rev + 1,
+  const full: Snapshot = {
+    rev: prev === null ? 1 : prev.rev,
     builtAt: now,
     sources: buildSources(raw, index, items),
     bots,
@@ -699,6 +698,10 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     signals: [],
     score: buildScore(items, agents, automations),
     truncated: { items: false, flows: false, agents: false, questions: false },
-  })
-  return prev !== null && contentOf(snapshot) === contentOf(prev) ? { ...snapshot, rev: prev.rev } : snapshot
+  }
+  // Compared at prev's rev first: the same content keeps it. Only new content takes prev.rev + 1,
+  // and is fitted again with it, since one more digit can need one more cut.
+  const same = fitToSize(full)
+  if (prev === null || contentOf(same) === contentOf(prev)) return same
+  return fitToSize({ ...full, rev: prev.rev + 1 })
 }
