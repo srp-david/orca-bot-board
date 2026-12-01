@@ -423,7 +423,7 @@ function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[]):
   )
   return (data(raw.bots)?.bots ?? []).map((bot) => {
     const id = cleanId(bot.id)
-    const counts = data(raw.items?.[bot.id])?.counts ?? {}
+    const counts: Record<string, number> = data(raw.items?.[bot.id])?.counts ?? {}
     const chats = data(raw.chats?.[bot.id])?.chats ?? []
     const activity = [
       ...chats.flatMap((c) => c.lastActivityAt ?? []),

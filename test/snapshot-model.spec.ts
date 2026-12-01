@@ -1,0 +1,54 @@
+// Smaller rules of the Snapshot model that the demo data does not exercise on its own.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { agentKey, build } from '../src/model/snapshot.ts'
+import type { Edge } from '../src/protocol.ts'
+import { loadRaw } from './snapshot-fixtures.ts'
+
+test('a reply has detail only when the CLI gave one, and a decision without multi is single choice', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const decision = raw.items![raw.bots!.data!.bots[0].id]!.data!.items[0].question!.decisions[0]
+  decision.replies[0].detail = '트래픽이 가장 적은 시간대'
+  const replies = build(raw, null, baseTime, null).items.find((i) => i.number === 1)!.question!.decisions[0]
+  assert.deepEqual(replies, {
+    question: '배포 창을 언제로 잡을까요?',
+    replies: [
+      { label: '오늘 저녁', detail: '트래픽이 가장 적은 시간대', recommended: true },
+      { label: '내일 오전', recommended: false },
+      { label: '다음 주', recommended: false },
+    ],
+    multi: false,
+  })
+  assert.equal(Object.hasOwn(replies.replies[1], 'detail'), false)
+})
+
+test('relation edges pass through to graph.edges, except those naming a bot the snapshot does not have', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const [hub, botA, botB] = raw.bots!.data!.bots.map((b) => b.id)
+  const edges: Edge[] = [
+    { from: hub, to: botA, kind: 'delegates', score: 6, mutual: false, lastAt: baseTime },
+    { from: botB, to: hub, kind: 'asks', score: 1, mutual: true, lastAt: baseTime - 1 },
+    { from: hub, to: '00000000-0000-4000-8000-0000000fffff', kind: 'delegates', score: 3, mutual: false, lastAt: baseTime },
+  ]
+  const snap = build(raw, { edges }, baseTime, null)
+  assert.deepEqual(snap.graph.edges, edges.slice(0, 2))
+  assert.deepEqual(build(raw, null, baseTime, null).graph.edges, [])
+  assert.deepEqual(snap.signals, [])
+  assert.ok(snap.bots.every((b) => b.avatarKey === null))
+  assert.ok(snap.items.every((i) => i.related.length === 0))
+})
+
+test('agent keys are short, stable, and never the same for an agent and a worker with the same id', () => {
+  assert.match(agentKey('agent', 'pane-1'), /^ag-[0-9a-f]{8}$/)
+  assert.match(agentKey('worker', 'ctx_1'), /^wk-[0-9a-f]{8}$/)
+  assert.equal(agentKey('agent', 'pane-1'), agentKey('agent', 'pane-1'))
+  assert.notEqual(agentKey('agent', 'same'), agentKey('worker', 'same'))
+  assert.notEqual(agentKey('agent', 'pane-1'), agentKey('agent', 'pane-2'))
+
+  const { raw, baseTime } = loadRaw('hub')
+  const paneKey = raw.worktrees!.data!.worktrees[0].agents[0].paneKey
+  const dispatchId = raw.workers!.data!.workers[0].dispatchId
+  const keys = build(raw, null, baseTime, null).agents.map((a) => a.key)
+  assert.ok(keys.includes(agentKey('agent', paneKey)), 'the Navigator can find an agent again from its paneKey')
+  assert.ok(keys.includes(agentKey('worker', dispatchId)), 'and a worker from its dispatchId')
+})

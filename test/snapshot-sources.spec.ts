@@ -66,7 +66,7 @@ for (const missing of KINDS) {
 }
 
 test('with every source null the snapshot is empty and every source is not ok', () => {
-  const raw: RawInput = Object.fromEntries(KINDS.map((k) => [k, null]))
+  const raw = Object.fromEntries(KINDS.map((k) => [k, null])) as RawInput
   const snap = build(raw, null, 5, null)
   assert.deepEqual(restOf(snap), { bots: 0, items: 0, flows: 0, flowsFromBot: 0, agents: 0, workers: 0, automations: 0, homeBots: 0 })
   assert.deepEqual(snap.score, { working: 0, byProvider: {}, needsYou: 0, blocked: 0, failed: 0 })
