@@ -70,7 +70,7 @@ test('mesh: bots handing work to each other alike stay out of the hierarchy as m
   })
 })
 
-test('isolated is mixed: a small hub over two of four connected bots, and one mutual pair', () => {
+test('isolated is mixed: a small hub over two of the five connected bots (itself included), and one mutual pair', () => {
   assert.deepEqual(inferNamed('isolated'), {
     primary: ['hub->bot-a delegates', 'hub->bot-b delegates'],
     secondary: ['bot-c->bot-d delegates mutual'],
