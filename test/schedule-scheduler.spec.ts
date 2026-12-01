@@ -151,23 +151,48 @@ test('turning off or to demo data in the middle of a turn stops its remaining re
 })
 
 /**
- * 50 bots, 5 urgent, a Reader taking 0.4 s, and one panel that reports once, at 0 s: visible until
- * 45 s, hidden (or off, with `backgroundSeconds = 0`) from 45.001 s.
+ * 50 bots, 5 urgent, a Reader taking 0.4 s (or `delayMs`), and one panel that reports once, at 0 s:
+ * visible until 45 s, hidden (or off, with `backgroundSeconds = 0`) from 45.001 s.
  */
-function lastReportAtStart(backgroundSeconds: number) {
-  const s = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5], delayMs: 400, settings: { ...DEFAULTS, backgroundSeconds } })
+function lastReportAtStart(backgroundSeconds: number, delayMs = 400) {
+  const s = setup({ botCount: 50, urgent: [1, 2, 3, 4, 5], delayMs, settings: { ...DEFAULTS, backgroundSeconds } })
   const presence = createPresence(s.clock)
   presence.report('panel-a')
   s.scheduler.setPresence(presence)
   const finish = async () => {
     const stopping = s.scheduler.stop()
-    await s.clock.advance(400)
+    await s.clock.advance(delayMs)
     await stopping
   }
   return { ...s, presence, finish }
 }
 
 const LAST_REPORT_EXPIRED = START + 45 * SECOND
+
+for (const refreshAt of [44_800, 44_900]) {
+  test(`backgroundSeconds 0: a refresh at ${refreshAt / SECOND} s still going when the last report expires starts no read after 45 s`, async () => {
+    const s = lastReportAtStart(0)
+    await s.clock.advance(refreshAt)
+    assert.equal(s.reader.inFlight(), 0, 'the visible turn at 40 s is over')
+    assert.deepEqual(s.scheduler.refreshNow(), { started: true })
+    await s.clock.advance(15 * SECOND)
+    await s.finish()
+    assert.ok(s.reader.calls.some((c) => c.at === START + refreshAt), 'the refresh read while visible')
+    assert.deepEqual(secondsOf(s.reader.calls.filter((c) => c.at > LAST_REPORT_EXPIRED)), [])
+  })
+}
+
+test('backgroundSeconds 0: a turn\'s read waiting behind a refresh does not start once the last report has expired', async () => {
+  // A 1-second Reader: the refresh at 35 s reads until 46 s, its last read starting at 45 s, still
+  // visible. The turn due at 40 s has been waiting behind it since then.
+  const s = lastReportAtStart(0, 1_000)
+  await s.clock.advance(35 * SECOND)
+  assert.deepEqual(s.scheduler.refreshNow(), { started: true })
+  await s.clock.advance(MINUTE)
+  await s.finish()
+  assert.ok(s.reader.calls.some((c) => c.at === START + 45 * SECOND), 'the refresh read at 45 s, still visible')
+  assert.deepEqual(secondsOf(s.reader.calls.filter((c) => c.at > LAST_REPORT_EXPIRED)), [])
+})
 
 test('leaving demo data starts reading again at once', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 7, settings: { ...DEFAULTS, demoData: true } })

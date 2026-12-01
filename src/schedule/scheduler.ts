@@ -225,8 +225,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
    */
   async function readWithToken(query: Query, planned: number): Promise<'read' | 'skipped' | 'stopped'> {
     for (;;) {
-      syncTier() // a panel's report can expire while waiting: off stops the turn's remaining reads
-      if (stopped || tier === 'off') return 'stopped'
+      if (!mayRead()) return 'stopped'
       if (backingOff(query)) return 'skipped'
       const wait = bucket().msUntilToken()
       if (wait > 0) {
@@ -234,7 +233,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
         continue
       }
       const outcome = await exclusive(async () => {
-        if (stopped || tier === 'off') return 'stopped'
+        if (!mayRead()) return 'stopped'
         if (backingOff(query)) return 'skipped'
         if (!bucket().tryTake()) return 'no token'
         await read(query, planned)
@@ -260,6 +259,15 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     if (next === tier) return
     tier = next
     if (tier === 'visible') somethingNew()
+  }
+
+  /**
+   * Asked just before every read, in turns and refreshes alike. The latest presence and settings:
+   * a panel's last report can expire with nothing else happening, and off stops the reads left.
+   */
+  function mayRead(): boolean {
+    syncTier()
+    return !stopped && tier !== 'off'
   }
 
   /** New content, an event, a refresh or the panel becoming visible: back to the set interval. */
@@ -405,7 +413,7 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       const queries = refreshPlan()
       exclusive(async () => {
         for (const query of queries) {
-          if (budget === 0 || stopped || tier === 'off') return
+          if (budget === 0 || !mayRead()) return
           if (backingOff(query)) continue
           if (!bucket().tryTake()) return
           budget--
