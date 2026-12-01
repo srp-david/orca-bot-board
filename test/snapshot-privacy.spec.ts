@@ -444,19 +444,54 @@ for (const [name, body, shown] of PATH_END_CASES) {
   })
 }
 
+/**
+ * The review's `file:` URL cases (a mail's first line in): a `file:` URL in text ends where a bare
+ * path ends, whatever letters its folder and file names are written in, and becomes `~` whole.
+ */
+const FILE_URL_CASES: [string, string, string][] = [
+  ['a file URL to Korean names under a home', '문서 file:///home/example/검토자료/회의록.txt 확인', '문서 ~ 확인'],
+  ['a file URL to Korean names on a Windows drive', '문서 file:///C:/Users/example/검토자료/회의록.txt 확인', '문서 ~ 확인'],
+  [
+    'the same file URL percent-encoded',
+    '문서 file:///home/example/%EA%B2%80%ED%86%A0%EC%9E%90%EB%A3%8C/%ED%9A%8C%EC%9D%98%EB%A1%9D.txt 확인',
+    '문서 ~ 확인',
+  ],
+  ['a file URL to Korean names in parentheses before a full stop', '(file:///home/example/검토자료/회의록.txt).', '(~).'],
+  ['an https link', '문서 https://example.org/guide 확인', '문서 https://example.org/guide 확인'],
+  ['a short slash text', '문서 a/b 확인', '문서 a/b 확인'],
+  ['the word file: followed by a space', 'Missing file: 회의록 확인', 'Missing file: 회의록 확인'],
+]
+
+for (const [name, body, shown] of FILE_URL_CASES) {
+  test(`${name}: a mail's first line becomes ${JSON.stringify(shown)}`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    const message = raw.inbox!.data!.messages[0]
+    message.body = body
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown)
+    assert.deepEqual(leaks(snap), [])
+  })
+}
+
 /** Made-up names in the generated paths; none may reach the Snapshot. */
-const PRIVATE_FOLDER = 'privdir'
-const FILE_NAME = 'billing'
+const NAMES: { folder: string; file: string }[] = [
+  { folder: 'privdir', file: 'billing' },
+  { folder: '검토자료', file: 'billing' },
+  { folder: 'privdir', file: '회의록' },
+  { folder: 'box📁', file: 'memo📝' },
+]
 const INNER_FOLDERS = ['[slugid]', 'rev(1)', 'v1.2.3', 'my-dir', '문서함', 'part)two', 'part]two']
-const PATH_FORMS: ((folder: string) => string)[] = [
-  (f) => `C:\\Users\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
-  (f) => `d:/data/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
-  (f) => `\\\\fileserver\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
-  (f) => `//fileserver/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
-  (f) => `/home/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
-  (f) => `/Users/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
-  (f) => `\\Users\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
-  (f) => `~/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+const PATH_FORMS: ((name: { folder: string; file: string }, f: string) => string)[] = [
+  (n, f) => `C:\\Users\\example\\${n.folder}\\${f}\\${n.file}.ts`,
+  (n, f) => `d:/data/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `\\\\fileserver\\example\\${n.folder}\\${f}\\${n.file}.ts`,
+  (n, f) => `//fileserver/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `/home/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `/Users/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `\\Users\\example\\${n.folder}\\${f}\\${n.file}.ts`,
+  (n, f) => `~/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `file:///home/example/${n.folder}/${f}/${n.file}.ts`,
+  (n, f) => `file:///C:/Users/example/${n.folder}/${f}/${n.file}.ts`,
 ]
 const BEFORE_PATH = ['', '-I', '/I', '--include=', '=', ':', '(', '[', '"', 'x']
 const AFTER_PATH = ['', ':', ',', '.', '?', ')', ']', ').', '.)', '])', ')]:', '!)?']
@@ -468,28 +503,33 @@ test('a generated path is hidden whatever comes before it, whatever it holds and
   const message = raw.inbox!.data!.messages[0]
   let combos = 0
   for (const form of PATH_FORMS) {
-    for (const folder of INNER_FOLDERS) {
-      for (const before of BEFORE_PATH) {
-        for (const after of AFTER_PATH) {
-          const text = `see ${before}${form(folder)}${after} now`
-          const shown = `see ${before}~${after} now`
-          message.body = text
-          item.title = text
-          raw.automations!.error = { code: 'io', message: text }
-          raw.bots!.data!.bots[0].specialty = text
-          const snap = build(raw, null, baseTime, null)
-          const at = JSON.stringify(text)
-          assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown, at)
-          assert.equal(snap.items.find((i) => i.uid === item.uid)!.title, shown, at)
-          assert.equal(snap.sources.find((s) => s.source === 'automations')!.error!.message, shown, at)
-          assert.equal(snap.bots[0].specialty, shown, at)
-          const all = JSON.stringify(snap)
-          for (const part of ['example', 'fileserver', PRIVATE_FOLDER, FILE_NAME, folder]) assert.ok(!all.includes(part), `${part} left by ${at}`)
-          assert.deepEqual(leaks(snap), [], at)
-          combos++
+    for (const name of NAMES) {
+      for (const folder of INNER_FOLDERS) {
+        for (const before of BEFORE_PATH) {
+          for (const after of AFTER_PATH) {
+            const text = `see ${before}${form(name, folder)}${after} now`
+            const shown = `see ${before}~${after} now`
+            message.body = text
+            item.title = text
+            raw.automations!.error = { code: 'io', message: text }
+            raw.bots!.data!.bots[0].specialty = text
+            const snap = build(raw, null, baseTime, null)
+            const at = JSON.stringify(text)
+            assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown, at)
+            assert.equal(snap.items.find((i) => i.uid === item.uid)!.title, shown, at)
+            assert.equal(snap.sources.find((s) => s.source === 'automations')!.error!.message, shown, at)
+            assert.equal(snap.bots[0].specialty, shown, at)
+            const all = JSON.stringify(snap)
+            for (const part of ['example', 'fileserver', name.folder, name.file, folder]) {
+              assert.ok(!all.includes(part), `${part} left by ${at}`)
+            }
+            assert.deepEqual(leaks(snap), [], at)
+            combos++
+          }
         }
       }
     }
   }
-  assert.equal(combos, PATH_FORMS.length * INNER_FOLDERS.length * BEFORE_PATH.length * AFTER_PATH.length)
+  assert.equal(combos, PATH_FORMS.length * NAMES.length * INNER_FOLDERS.length * BEFORE_PATH.length * AFTER_PATH.length)
+  assert.equal(combos, 33600)
 })
