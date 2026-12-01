@@ -106,10 +106,21 @@ const pairKey = (from: string, to: string) => `${from}|${to}`
 
 const byKey = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** New evidence added to the stored scores at `now`. */
+/** How many counted item keys `seenItems` keeps; the oldest go first. */
+export const SEEN_ITEMS_MAX = 2000
+
+/**
+ * New evidence added to the stored scores at `now`. Mail counts once by `sequence` (only above
+ * `lastSequence`), an item once by its key (`seenItems`), so the same read twice changes nothing.
+ */
 export function ingest(state: RelationsState, evidence: Evidence, now: number): RelationsState {
+  const mails = new Map(evidence.mails.filter((m) => m.sequence > state.lastSequence).map((m) => [m.sequence, m]))
+  const seen = new Set(state.seenItems)
+  const items = new Map(evidence.items.filter((i) => !seen.has(i.key)).map((i) => [i.key, i]))
+  const newKeys = [...items.keys()].sort(byKey)
+
   const added = new Map<string, { delegates: number; asks: number }>()
-  for (const p of [...evidence.mails, ...evidence.items]) {
+  for (const p of [...mails.values(), ...items.values()]) {
     const key = pairKey(p.from, p.to)
     const sum = added.get(key) ?? { delegates: 0, asks: 0 }
     sum[p.kind] += p.points
@@ -126,7 +137,7 @@ export function ingest(state: RelationsState, evidence: Evidence, now: number): 
     schema: 1,
     lastSequence: Math.max(state.lastSequence, evidence.lastSequence ?? -1),
     pairs: Object.fromEntries(Object.keys(pairs).sort(byKey).map((k) => [k, pairs[k]])),
-    seenItems: state.seenItems,
+    seenItems: [...state.seenItems, ...newKeys].slice(-SEEN_ITEMS_MAX),
   }
 }
 
