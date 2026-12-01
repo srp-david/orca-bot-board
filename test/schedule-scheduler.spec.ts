@@ -506,6 +506,36 @@ for (const botCount of [1, 7, 50, 200]) {
   })
 }
 
+// The hour's limit (design 8.2): the bucket starts full, so an hour holds what it gathered plus
+// sixty minutes of refill. The average per minute is read as that total over 60.
+const HOUR_LIMIT = { visible: 20 * 60 + 12, hidden: 6 * 60 + 6 }
+const WINDOW_LIMIT = { visible: 32, hidden: 12 }
+
+test('visible every 15 s, 50 bots, new data every read: an hour stays within its total and any 60 s', async () => {
+  const { clock, reader, scheduler } = setup({ botCount: 50, urgent: [3, 5], settings: { ...DEFAULTS, visibleSeconds: 15 } })
+  await clock.advance(HOUR)
+  await scheduler.stop()
+  const hour = reader.calls.filter((c) => c.at < START + HOUR).length
+  assert.ok(hour <= HOUR_LIMIT.visible, `calls in the hour: ${hour}`)
+  assert.ok(hour >= 15 * 60, `calls in the hour: ${hour}`)
+  assert.ok(maxInAnyMinute(reader.calls) <= WINDOW_LIMIT.visible, `max in 60 s: ${maxInAnyMinute(reader.calls)}`)
+})
+
+for (const presence of ['visible', 'hidden'] as const) {
+  test(`${presence}, default settings, refreshNow every 30 s: an hour stays within its total and any 60 s`, async () => {
+    const { clock, reader, scheduler } = setup({ botCount: 50, urgent: [3, 5], presence })
+    for (let i = 0; i < 120; i++) {
+      assert.equal(scheduler.refreshNow().started, true)
+      await clock.advance(30 * SECOND)
+    }
+    await scheduler.stop()
+    const hour = reader.calls.filter((c) => c.at < START + HOUR).length
+    assert.ok(hour <= HOUR_LIMIT[presence], `calls in the hour: ${hour}`)
+    assert.ok(hour >= HOUR_LIMIT[presence] - 30, `calls in the hour: ${hour}`)
+    assert.ok(maxInAnyMinute(reader.calls) <= WINDOW_LIMIT[presence], `max in 60 s: ${maxInAnyMinute(reader.calls)}`)
+  })
+}
+
 test('hidden: refreshNow takes from the hidden bucket, 6 at most', async () => {
   const { clock, reader, scheduler } = setup({ botCount: 50, presence: 'hidden' })
   assert.equal(scheduler.refreshNow().started, true)
