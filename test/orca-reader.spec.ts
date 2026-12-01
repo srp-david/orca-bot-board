@@ -10,6 +10,7 @@ import {
   type ReaderDeps,
   type Result,
 } from '../src/reader/orca-reader.ts'
+import { isRegularFile } from '../src/reader/orca-exe.ts'
 
 // A made-up Windows computer: home folder with a Korean user name, Orca installed per user.
 const HOME = 'C:' + '\\Users\\' + '사용자'
@@ -257,6 +258,72 @@ test('a read that fails does not stop the reads queued after it', async () => {
   assert.deepEqual(b, { ok: true, data: [1, 2] })
 })
 
+test('a read whose executor rejects with any value answers a failed Result, and later reads still run', async () => {
+  const reasons: unknown[] = [Object.create(null), { toString: () => { throw new Error('no text') } }, null, undefined, 'went away', 7]
+  for (const reason of reasons) {
+    let n = 0
+    const exec: Exec = async () => {
+      n += 1
+      if (n === 1) throw reason
+      return exited('{"n":2}')
+    }
+    const read = reader(exec).read
+    const first = read({ kind: 'bot.list' })
+    const queued = read({ kind: 'plugin.list' })
+    const [a, b] = await Promise.allSettled([first, queued])
+    const later = await Promise.allSettled([read({ kind: 'automations.list' })])
+    assert.equal(a.status, 'fulfilled', String(typeof reason))
+    assert.equal(b.status, 'fulfilled')
+    assert.equal(later[0].status, 'fulfilled')
+    if (a.status !== 'fulfilled' || b.status !== 'fulfilled' || later[0].status !== 'fulfilled') return
+    const error = errorOf(a.value)
+    assert.equal(error.code, 'cli_error')
+    assert.ok(error.message.length > 0)
+    assert.deepEqual(b.value, { ok: true, data: { n: 2 } })
+    assert.deepEqual(later[0].value, { ok: true, data: { n: 2 } })
+    assert.equal(n, 3)
+  }
+})
+
+test('an executor that throws before returning a promise is a failed Result, not a thrown read', async () => {
+  let n = 0
+  const exec: Exec = (() => {
+    n += 1
+    if (n === 1) throw Object.create(null)
+    return Promise.resolve(exited('[]'))
+  }) as Exec
+  const read = reader(exec).read
+  const [a, b] = await Promise.allSettled([read({ kind: 'bot.list' }), read({ kind: 'bot.list' })])
+  assert.equal(a.status, 'fulfilled')
+  assert.equal(b.status, 'fulfilled')
+  if (a.status === 'fulfilled') assert.equal(errorOf(a.value).code, 'cli_error')
+  if (b.status === 'fulfilled') assert.deepEqual(b.value, { ok: true, data: [] })
+})
+
+test('ENOENT while the executable is still a file is a working folder failure, not a missing CLI', async () => {
+  const spawnFailed: ExecOutcome = { error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }
+
+  // The executable is still there: the folder the command runs in is what is missing.
+  const present = fakeExec(() => spawnFailed)
+  const error = errorOf(await reader(present.exec).read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'cli_error')
+  assert.ok(!error.message.includes('사용자'), error.message)
+  assert.ok(error.message.includes('~'), error.message)
+  assert.ok(Array.from(error.message).length <= 160)
+
+  // The executable went away between finding it and running it.
+  let installed = true
+  const gone = fakeExec(() => {
+    installed = false
+    return spawnFailed
+  })
+  const missing = errorOf(
+    await reader(gone.exec, { isFile: (path) => installed && path === EXE }).read({ kind: 'bot.list' }),
+  )
+  assert.equal(missing.code, 'not_found')
+  assert.equal(gone.calls.length, 1)
+})
+
 test('stdout JSON is the data, read as it is', async () => {
   const output = { id: 'local', ok: true, result: { bots: [{ name: 'hub' }] }, _meta: { runtimeId: 'r' } }
   const { exec } = fakeExec(() => exited(JSON.stringify(output, null, 2) + '\n'))
@@ -281,8 +348,13 @@ test('classifies failures: bad_output, timeout, runtime_unavailable, cli_error, 
     ['not_found', { error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }],
   ]
   for (const [code, outcome] of cases) {
-    const { exec } = fakeExec(() => outcome)
-    const error = errorOf(await reader(exec).read({ kind: 'bot.list' }))
+    // The executable is found, then gone by the time the executor answers (only ENOENT asks).
+    let installed = true
+    const { exec } = fakeExec(() => {
+      installed = false
+      return outcome
+    })
+    const error = errorOf(await reader(exec, { isFile: (path) => installed && path === EXE }).read({ kind: 'bot.list' }))
     assert.equal(error.code, code, JSON.stringify(outcome))
     assert.ok(error.message.length > 0)
   }
@@ -298,8 +370,14 @@ test('error messages carry the CLI\'s reason with the home folder masked, cut to
   assert.ok(!error.message.includes('사용자'))
   assert.equal(Array.from(error.message).length, 160)
 
-  const spawn = fakeExec(() => ({ error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }))
-  const missing = errorOf(await reader(spawn.exec).read({ kind: 'bot.list' }))
+  let installed = true
+  const spawn = fakeExec(() => {
+    installed = false
+    return { error: { code: 'ENOENT', message: `spawn ${EXE} ENOENT` }, stdout: '', stderr: '' }
+  })
+  const missing = errorOf(
+    await reader(spawn.exec, { isFile: (path) => installed && path === EXE }).read({ kind: 'bot.list' }),
+  )
   assert.equal(missing.code, 'not_found')
   assert.ok(!missing.message.includes('사용자'), missing.message)
   assert.ok(missing.message.includes('~'))
@@ -359,7 +437,27 @@ test('real process: output past the size limit is bad_output', async () => {
 })
 
 test('real process: an executable that is not there is not_found', async () => {
-  const exec: Exec = (_file, args, options) =>
-    execOrca(process.execPath + '-missing-' + process.pid, args, options)
-  assert.equal(errorOf(await realReader(exec).read({ kind: 'bot.list' })).code, 'not_found')
+  const missing = process.execPath + '-missing-' + process.pid
+  let ran = false
+  const exec: Exec = (_file, args, options) => {
+    ran = true
+    return execOrca(missing, args, options)
+  }
+  // Found before the run; after it, the file check looks at the path that was really run.
+  const read = createOrcaReader({
+    exec,
+    isFile: (path) => (ran ? isRegularFile(missing) : path !== missing),
+    execPath: process.execPath,
+    env: process.env,
+  }).read
+  assert.equal(errorOf(await read({ kind: 'bot.list' })).code, 'not_found')
+})
+
+test('real process: a working folder that is not there is cli_error, not a missing executable', async () => {
+  const home = process.cwd() + '-missing-' + process.pid
+  const exec: Exec = (_file, args, options) => execOrca(process.execPath, ['-e', ''], options)
+  const read = createOrcaReader({ exec, isFile: () => true, execPath: process.execPath, env: process.env, home }).read
+  const error = errorOf(await read({ kind: 'bot.list' }))
+  assert.equal(error.code, 'cli_error')
+  assert.ok(error.message.includes('~'), error.message)
 })

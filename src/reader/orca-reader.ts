@@ -67,6 +67,21 @@ export type OrcaReader = { read(query: Query): Promise<Result> }
 const TIMEOUT_MS = 10_000
 const MAX_OUTPUT = 16 * 1024 * 1024
 const MAX_BUFFER_CODE = 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+const FALLBACK = 'orca could not be run'
+
+/**
+ * The text of whatever a dependency threw or rejected with. Only an Error's own message or a
+ * string is used: turning any other value into text can itself throw.
+ */
+function reasonOf(error: unknown): string {
+  try {
+    if (typeof error === 'string' && error !== '') return error
+    if (error instanceof Error && typeof error.message === 'string' && error.message !== '') return error.message
+  } catch {
+    // An object that throws when looked at gets the default text.
+  }
+  return FALLBACK
+}
 
 export function createOrcaReader(deps: ReaderDeps = {}): OrcaReader {
   const exec = deps.exec ?? execOrca
@@ -95,20 +110,29 @@ export function createOrcaReader(deps: ReaderDeps = {}): OrcaReader {
         env: childEnv({ env, platform, home, orcaDataDir }),
         encoding: 'utf8',
       }
-      return classify(await exec(exe.path, args, options), fail)
+      const outcome = await exec(exe.path, args, options)
+      // Node reports a missing working folder with the same ENOENT as a missing executable.
+      if (outcome.error?.code === 'ENOENT' && isFile(exe.path)) {
+        return fail('cli_error', `orca could not start in the working folder ${home}`)
+      }
+      return classify(outcome, fail)
     } catch (error) {
-      return fail('cli_error', error instanceof Error ? error.message : String(error))
+      return fail('cli_error', reasonOf(error))
     }
   }
 
-  /** The tail of the queue: each command starts after the one before it has settled. */
+  /** The tail of the queue: each command starts after the one before it has settled, however it ended. */
   let last: Promise<unknown> = Promise.resolve()
 
   return {
     read(query) {
       const checked = commandArgs(query)
       if (!checked.ok) return Promise.resolve(fail('rejected', `query rejected: ${checked.reason}`))
-      const result = last.then(() => run(checked.args))
+      // `run` answers every failure itself; the catch keeps `read` from rejecting even if that
+      // answer could not be made, so neither the caller nor the queue is ever left with a rejection.
+      const result = last
+        .then(() => run(checked.args))
+        .catch((): Result => ({ ok: false, error: { code: 'cli_error', message: FALLBACK } }))
       last = result
       return result
     },
