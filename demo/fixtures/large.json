@@ -2049,6 +2049,7 @@
         "botId": "00000000-0000-4000-8000-0000000927c3",
         "botName": "hub",
         "counts": {
+          "done": 0,
           "needs_you": 1
         },
         "items": [
@@ -2137,6 +2138,7 @@
         "botId": "00000000-0000-4000-8000-0000000927c6",
         "botName": "lead-1",
         "counts": {
+          "done": 0,
           "needs_you": 1
         },
         "items": [
@@ -2220,6 +2222,7 @@
         "botId": "00000000-0000-4000-8000-0000000927c8",
         "botName": "lead-2",
         "counts": {
+          "done": 0,
           "needs_you": 1
         },
         "items": [
@@ -2293,7 +2296,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927ca",
         "botName": "lead-3",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -2324,7 +2329,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927cc",
         "botName": "lead-4",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -2355,7 +2362,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927ce",
         "botName": "lead-5",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -2387,6 +2396,7 @@
         "botId": "00000000-0000-4000-8000-0000000927d0",
         "botName": "worker-1",
         "counts": {
+          "done": 0,
           "in_progress": 1,
           "planned": 1
         },
@@ -2515,6 +2525,7 @@
         "botId": "00000000-0000-4000-8000-0000000927d2",
         "botName": "worker-2",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -2643,6 +2654,7 @@
         "botId": "00000000-0000-4000-8000-0000000927d6",
         "botName": "worker-4",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -2707,6 +2719,7 @@
         "botId": "00000000-0000-4000-8000-0000000927d8",
         "botName": "worker-5",
         "counts": {
+          "done": 0,
           "in_progress": 1,
           "planned": 1
         },
@@ -2899,6 +2912,7 @@
         "botId": "00000000-0000-4000-8000-0000000927dc",
         "botName": "worker-7",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -2963,6 +2977,7 @@
         "botId": "00000000-0000-4000-8000-0000000927de",
         "botName": "worker-8",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3027,8 +3042,8 @@
         "botId": "00000000-0000-4000-8000-0000000927e0",
         "botName": "worker-9",
         "counts": {
-          "in_progress": 1,
-          "done": 1
+          "done": 1,
+          "in_progress": 1
         },
         "items": [
           {
@@ -3122,6 +3137,7 @@
         "botId": "00000000-0000-4000-8000-0000000927e2",
         "botName": "worker-10",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3186,6 +3202,7 @@
         "botId": "00000000-0000-4000-8000-0000000927e4",
         "botName": "worker-11",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3314,6 +3331,7 @@
         "botId": "00000000-0000-4000-8000-0000000927e8",
         "botName": "worker-13",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3378,6 +3396,7 @@
         "botId": "00000000-0000-4000-8000-0000000927ea",
         "botName": "worker-14",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3505,7 +3524,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927ee",
         "botName": "worker-16",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -3536,7 +3557,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927f0",
         "botName": "worker-17",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -3567,7 +3590,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927f2",
         "botName": "worker-18",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -3598,7 +3623,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927f4",
         "botName": "worker-19",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -3629,7 +3656,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000927f6",
         "botName": "worker-20",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -3661,6 +3690,7 @@
         "botId": "00000000-0000-4000-8000-0000000927f8",
         "botName": "bot-a",
         "counts": {
+          "done": 0,
           "waiting": 1,
           "planned": 1
         },
@@ -3822,6 +3852,7 @@
         "botId": "00000000-0000-4000-8000-0000000927fc",
         "botName": "bot-c",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -3950,6 +3981,7 @@
         "botId": "00000000-0000-4000-8000-000000092800",
         "botName": "bot-e",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -4078,6 +4110,7 @@
         "botId": "00000000-0000-4000-8000-000000092804",
         "botName": "bot-g",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -4206,6 +4239,7 @@
         "botId": "00000000-0000-4000-8000-000000092808",
         "botName": "bot-i",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -4334,6 +4368,7 @@
         "botId": "00000000-0000-4000-8000-00000009280c",
         "botName": "bot-k",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [
@@ -4461,7 +4496,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092810",
         "botName": "bot-m",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4492,7 +4529,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092812",
         "botName": "bot-n",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4523,7 +4562,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092814",
         "botName": "bot-o",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4554,7 +4595,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092816",
         "botName": "bot-p",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4585,7 +4628,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092818",
         "botName": "bot-q",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4616,7 +4661,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-00000009281a",
         "botName": "bot-r",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4647,7 +4694,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-00000009281c",
         "botName": "bot-s",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4678,7 +4727,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-00000009281e",
         "botName": "bot-t",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4709,7 +4760,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092820",
         "botName": "bot-u",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4740,7 +4793,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092822",
         "botName": "bot-v",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4771,7 +4826,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092824",
         "botName": "bot-w",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -4802,7 +4859,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000092826",
         "botName": "bot-x",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },

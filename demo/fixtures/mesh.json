@@ -302,6 +302,7 @@
         "botId": "00000000-0000-4000-8000-000000061a83",
         "botName": "bot-a",
         "counts": {
+          "done": 0,
           "needs_you": 1
         },
         "items": [
@@ -386,6 +387,7 @@
         "botId": "00000000-0000-4000-8000-000000061a85",
         "botName": "bot-b",
         "counts": {
+          "done": 0,
           "in_progress": 1
         },
         "items": [
@@ -546,7 +548,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000061a89",
         "botName": "bot-d",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -577,7 +581,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-000000061a8b",
         "botName": "bot-e",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },

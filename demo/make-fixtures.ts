@@ -332,7 +332,8 @@ function buildScenario(spec: ScenarioSpec, baseTime: number): FixtureFile {
 
   for (const b of botRecords) {
     const botItems = itemsByBot.get(b.name)!
-    const counts: Record<string, number> = {}
+    // cli-shapes.json always has counts.done; the other keys appear only for statuses in use.
+    const counts: Record<string, number> = { done: 0 }
     for (const it of botItems) {
       const st = it.status as string
       counts[st] = (counts[st] ?? 0) + 1

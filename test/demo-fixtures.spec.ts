@@ -125,6 +125,27 @@ test('generates all 6 scenarios with canonical command keys, 50 bots in large, a
   assert.ok(totalBytes < 2 * 1024 * 1024, `total demo fixture size (${totalBytes}) must be < 2 MB`)
 })
 
+test('every bot item list counts has done and only sampled keys plus the two inferred status keys', () => {
+  // cli-shapes.json: counts.done is always present; canceled, needs_you and planned are optional.
+  // in_progress and waiting come with the inferred item statuses (demo/fixtures/README.md).
+  const allowed = new Set(['canceled', 'done', 'needs_you', 'planned', 'in_progress', 'waiting'])
+  const generated = generateFixtures(DEFAULT_BASE_TIME)
+  let checked = 0
+  for (const [file, text] of Object.entries(generated)) {
+    const fixture = JSON.parse(text) as FixtureFile
+    for (const [cmd, resp] of Object.entries(fixture.responses)) {
+      if (!cmd.startsWith('bot item list ')) continue
+      const counts = (resp as { result: { counts: Record<string, unknown> } }).result.counts
+      assert.equal(typeof counts.done, 'number', `${file} :: ${cmd} counts.done`)
+      for (const key of Object.keys(counts)) {
+        assert.ok(allowed.has(key), `${file} :: ${cmd} unexpected counts key ${key}`)
+      }
+      checked++
+    }
+  }
+  assert.equal(checked, 5 + 6 + 7 + 5 + 8 + 50)
+})
+
 test('five topology scenarios express flat, hub, layered, mesh, and isolated structures via inbox edges', () => {
   // flat: no bot-to-bot delegation edges
   const flat = resolveBotPairs(loadCommittedFixture('flat'))

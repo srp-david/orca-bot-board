@@ -368,7 +368,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000493e3",
         "botName": "hub",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -400,6 +402,7 @@
         "botId": "00000000-0000-4000-8000-0000000493e5",
         "botName": "lead-1",
         "counts": {
+          "done": 0,
           "needs_you": 1
         },
         "items": [
@@ -482,7 +485,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000493e7",
         "botName": "lead-2",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -514,6 +519,7 @@
         "botId": "00000000-0000-4000-8000-0000000493e9",
         "botName": "worker-1",
         "counts": {
+          "done": 0,
           "in_progress": 1
         },
         "items": [
@@ -610,7 +616,9 @@
       "result": {
         "botId": "00000000-0000-4000-8000-0000000493eb",
         "botName": "worker-2",
-        "counts": {},
+        "counts": {
+          "done": 0
+        },
         "items": []
       }
     },
@@ -642,6 +650,7 @@
         "botId": "00000000-0000-4000-8000-0000000493ed",
         "botName": "worker-3",
         "counts": {
+          "done": 0,
           "waiting": 1
         },
         "items": [
@@ -708,6 +717,7 @@
         "botId": "00000000-0000-4000-8000-0000000493ef",
         "botName": "worker-4",
         "counts": {
+          "done": 0,
           "planned": 1
         },
         "items": [

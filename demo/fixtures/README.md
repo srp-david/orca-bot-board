@@ -22,7 +22,7 @@
 실측 표본에 관찰되지 않아 CLI 도움말에서 추론해 넣은 필드와 값은 아래와 같습니다(#2 실측에서 확인 대상).
 
 1. **여러 개 고르기(`multi`)**: 결정 질문 객체(`item.question.decisions[]`, `events[].data.ask.questions[]`)에 `multi: true`를 선택 필드로 둠(없으면 한 개 고르기).
-2. **기다리는 중 상태(`status`)**: 항목 `status`에 `waiting`과 `in_progress`를 사용.
+2. **기다리는 중 상태(`status`)**: 항목 `status`에 `waiting`과 `in_progress`를 사용. 이 두 상태에 딸려 `bot item list`의 `counts`에도 `in_progress`·`waiting` 키가 생김(표본의 `counts` 키는 늘 있는 `done`과 선택 키 `canceled`·`needs_you`·`planned`뿐이고, 생성기는 `done`을 늘 넣음, 없으면 `0`).
 3. **기다리는 이유(`wait`)**: `waiting` 항목의 `wait`에 `{ "note": "<한 줄 설명>" }`을 둠(그 밖의 항목은 `wait: null`).
 
 보조로, 필드 자체는 실측에 존재하나 표본 시점에 관찰되지 않았던 상태 값(`worktree ps` 에이전트 `state: "blocked"`, `orchestration worker-list`의 `state: "failed"` / `outcome: "failed"`, `orchestration inbox`의 `type: "question"`)도 6.5절 신호·6.2절 질의 흐름을 표현하기 위해 포함했습니다. `src/model/guards.ts`는 추론한 세 필드를 모두 선택 필드로 느슨하게 읽습니다.
