@@ -222,20 +222,32 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
       dirty = false
       backupAction = { kind: 'none' }
 
+      // The main key goes first, so the disk never holds a backup whose reset is not in the main key.
       try {
-        if (pendingBackup.kind === 'set') {
-          await storage.set(LAYOUT_BACKUP_KEY, cloneLayout(pendingBackup.layout))
-        }
         if (snapshot !== null) {
           await storage.set(LAYOUT_STORAGE_KEY, snapshot)
         }
-        if (pendingBackup.kind === 'delete') {
-          await storage.delete(LAYOUT_BACKUP_KEY)
-        }
       } catch (err) {
-        if (snapshot !== null) dirty = true
+        dirty = true
         if (backupAction.kind === 'none') backupAction = pendingBackup
         throw err
+      }
+
+      if (pendingBackup.kind === 'set') {
+        try {
+          await storage.set(LAYOUT_BACKUP_KEY, cloneLayout(pendingBackup.layout))
+        } catch (err) {
+          // The reset is saved; its backup is lost, so restore answers no_backup. Not retried.
+          if (backupAction.kind === 'none') backup = null
+          throw err
+        }
+      } else if (pendingBackup.kind === 'delete') {
+        try {
+          await storage.delete(LAYOUT_BACKUP_KEY)
+        } catch (err) {
+          if (backupAction.kind === 'none') backupAction = pendingBackup
+          throw err
+        }
       }
     }
   }

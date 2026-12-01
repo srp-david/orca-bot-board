@@ -501,3 +501,100 @@ test('AC-5: restore works right after reset (lastSeenAt-only touch keeps it) but
   })
   reopened.dispose()
 })
+
+/** Makes `storage.set(key)` throw while `fail.on` is true; the key keeps its previous value. */
+function failSets(storage: LayoutStorage, key: string) {
+  const realSet = storage.set.bind(storage)
+  const fail = { on: false }
+  storage.set = async (k, value) => {
+    if (k === key && fail.on) throw new Error(`${k} offline`)
+    await realSet(k, value)
+  }
+  return fail
+}
+
+/** Group A saved, group B added, then reset; the shutdown save of the main key fails. */
+async function storageAfterResetWhoseMainSaveFailed() {
+  const fake = makeFakeStorage()
+  const { clock } = makeFakeClock()
+  const failMain = failSets(fake.storage, LAYOUT_STORAGE_KEY)
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  await store.flush()
+  assert.equal((await store.apply(1, { kind: 'groupCreate', name: 'B' }, CTX)).ok, true)
+  assert.equal((await store.apply(2, { kind: 'reset' }, CTX)).ok, true)
+  failMain.on = true
+  await assert.rejects(store.close(), /offline/)
+  failMain.on = false
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 1, 'the reset never reached the main key')
+  assert.deepEqual(groupNames(stored), ['A'])
+  return { fake, clock }
+}
+
+test('AC-5: a reset whose main key save failed cannot later overwrite a saved edit', async () => {
+  const { fake, clock } = await storageAfterResetWhoseMainSaveFailed()
+
+  const restarted = createLayoutStore({ storage: fake.storage, clock })
+  const edit = await restarted.apply(1, { kind: 'groupCreate', name: 'C' }, CTX)
+  assert.equal(edit.ok && edit.layout.rev, 2)
+  await restarted.flush()
+
+  const restore = await restarted.apply(2, { kind: 'restoreBackup' }, CTX)
+  assert.deepEqual(restore, { ok: false, reason: LAYOUT_ERROR_CODES.no_backup })
+  await restarted.close()
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 2)
+  assert.deepEqual(groupNames(stored), ['A', 'C'], 'edit C kept')
+})
+
+test('AC-5: after a failed reset save, edits saved across another restart still block restore', async () => {
+  const { fake, clock } = await storageAfterResetWhoseMainSaveFailed()
+
+  const restarted = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await restarted.apply(1, { kind: 'groupCreate', name: 'C' }, CTX)).ok, true)
+  await restarted.flush()
+  assert.equal((await restarted.apply(2, { kind: 'groupCreate', name: 'D' }, CTX)).ok, true)
+  await restarted.close()
+
+  const reopened = createLayoutStore({ storage: fake.storage, clock })
+  const restore = await reopened.apply(3, { kind: 'restoreBackup' }, CTX)
+  assert.deepEqual(restore, { ok: false, reason: LAYOUT_ERROR_CODES.no_backup })
+  await reopened.close()
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 3)
+  assert.deepEqual(groupNames(stored), ['A', 'C', 'D'], 'edits C and D kept')
+})
+
+test('AC-5: when the main key of a reset is saved but its backup is not, restore is gone', async () => {
+  // An older live backup (group A) is on disk from an earlier reset.
+  const { fake, clock } = await storageAfterReset()
+  const failBackup = failSets(fake.storage, LAYOUT_BACKUP_KEY)
+
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await store.apply(2, { kind: 'groupCreate', name: 'B' }, CTX)).ok, true)
+  assert.equal((await store.apply(3, { kind: 'reset' }, CTX)).ok, true)
+  failBackup.on = true
+  await assert.rejects(store.flush(), /offline/)
+  failBackup.on = false
+
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 4, 'reset saved to the main key')
+  assert.equal(stored.mode, 'auto')
+  assert.deepEqual(groupNames(stored), [])
+  assert.deepEqual(await store.apply(4, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  await store.close()
+
+  const restarted = createLayoutStore({ storage: fake.storage, clock })
+  assert.deepEqual(await restarted.apply(4, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  await restarted.close()
+  const after = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(after.rev, 4, 'stored reset layout unchanged')
+  assert.deepEqual(groupNames(after), [])
+})
