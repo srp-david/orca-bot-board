@@ -678,7 +678,7 @@ export function resolveBoard(graph: InferredGraph, layout: Layout, _now: number)
   }
 }
 
-/** Updates `lastSeenAt` for present bots and prunes bots missing for >= 30 days. */
+/** Updates `lastSeenAt` for present bots and prunes bots missing for more than 30 days. */
 export function touchLayout(
   layout: Layout,
   presentBotIds: readonly string[],
@@ -693,7 +693,7 @@ export function touchLayout(
   const expired = new Set<string>()
 
   for (const [id, entry] of Object.entries(layout.bots)) {
-    if (!presentSet.has(id) && now - entry.lastSeenAt >= BOT_EXPIRE_MS) {
+    if (!presentSet.has(id) && now - entry.lastSeenAt > BOT_EXPIRE_MS) {
       expired.add(id)
     }
   }

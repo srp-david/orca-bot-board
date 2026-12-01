@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   applyEdit,
-  BOT_EXPIRE_MS,
   createEmptyLayout,
   LAYOUT_ERROR_CODES,
   LAYOUT_SCHEMA,
@@ -27,6 +26,8 @@ const BOT_4 = botId(4)
 const BOT_5 = botId(5)
 
 const NOW = 1_790_000_000_000
+// 30 days in ms, written independently of the product constant
+const THIRTY_DAYS_MS = 2_592_000_000
 
 function makeGraph(
   bots: string[],
@@ -484,8 +485,8 @@ test('AC-3: resolveBoard surfaces unplaced bots with suggestedParent and promote
     },
   ])
 
-  // 3) At 30 days absent, touchLayout deletes BOT_1 and promotes BOT_2 to root of g1 cleanly
-  const day30 = NOW + BOT_EXPIRE_MS
+  // 3) Absent for more than 30 days, touchLayout deletes BOT_1 and promotes BOT_2 to root of g1 cleanly
+  const day30 = NOW + THIRTY_DAYS_MS + 1
   const pruned = touchLayout(touchedBefore30.layout, [BOT_2, BOT_3], day30)
   assert.equal(pruned.changed, true)
   assert.equal(pruned.structuralChange, true)
@@ -497,6 +498,35 @@ test('AC-3: resolveBoard surfaces unplaced bots with suggestedParent and promote
   // If BOT_1 reappears after being pruned, it is now unplaced
   const viewAfterPrune = resolveBoard(graphReturned, pruned.layout, day30 + 1000)
   assert.deepEqual(viewAfterPrune.unplaced, [{ botId: BOT_1, suggestedParent: null }])
+})
+
+test('AC-3: a bot absent exactly 30 days is kept; only more than 30 days deletes it', () => {
+  const lastSeen = NOW
+  const layout: Layout = {
+    ...createEmptyLayout(),
+    mode: 'manual',
+    groups: [{ id: 'g-1', name: 'Ops', collapsed: false }],
+    bots: {
+      [BOT_1]: { parent: null, group: 'g-1', order: 0, lastSeenAt: lastSeen },
+      [BOT_2]: { parent: BOT_1, group: null, order: 0, lastSeenAt: lastSeen },
+    },
+  }
+  const kept = (now: number) => Object.hasOwn(touchLayout(layout, [BOT_2], now).layout.bots, BOT_1)
+
+  assert.equal(kept(lastSeen + THIRTY_DAYS_MS - 1), true, '30 days - 1ms: kept')
+  assert.equal(kept(lastSeen + THIRTY_DAYS_MS), true, 'exactly 30 days: kept')
+  assert.equal(kept(lastSeen + THIRTY_DAYS_MS + 1), false, '30 days + 1ms: deleted')
+
+  // Returning at exactly the 30-day instant keeps the original place and the child link
+  const back = touchLayout(layout, [BOT_1, BOT_2], lastSeen + THIRTY_DAYS_MS)
+  assert.equal(back.structuralChange, false)
+  assert.deepEqual(back.layout.bots[BOT_1], {
+    parent: null,
+    group: 'g-1',
+    order: 0,
+    lastSeenAt: lastSeen + THIRTY_DAYS_MS,
+  })
+  assert.equal(back.layout.bots[BOT_2].parent, BOT_1)
 })
 
 test('AC-6 (pure): resolveBoard shows readOnly auto layout when schema is newer', () => {

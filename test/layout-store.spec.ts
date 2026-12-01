@@ -19,6 +19,8 @@ import {
 
 const BOT_1 = '00000000-0000-4000-8000-000000000001'
 const BOT_2 = '00000000-0000-4000-8000-000000000002'
+// 30 days in ms, written independently of the product constant
+const THIRTY_DAYS_MS = 2_592_000_000
 
 function makeFakeStorage(initial: Record<string, unknown> = {}) {
   const data = new Map<string, unknown>(Object.entries(initial))
@@ -255,7 +257,7 @@ test('AC-6: newer unknown schema is read-only, shows auto layout, and never over
   v1Store.dispose()
 })
 
-test('AC-3 (store): touch updates lastSeenAt silently and prunes bots missing >= 30 days', async () => {
+test('AC-3 (store): touch updates lastSeenAt silently and prunes bots missing more than 30 days', async () => {
   const start = 1_790_000_000_000
   const fake = makeFakeStorage()
   const { clock, advance } = makeFakeClock(start)
@@ -280,8 +282,13 @@ test('AC-3 (store): touch updates lastSeenAt silently and prunes bots missing >=
   assert.ok(Object.hasOwn(afterDay15.bots, BOT_1), 'BOT_1 preserved before 30 days')
   assert.deepEqual(changedRevs, [1, 2], 'no onChange when layout structure did not change')
 
-  // Day 30: BOT_1 still absent -> BOT_1 pruned, BOT_2 promoted to root of g-1 in storage
-  const day30 = start + BOT_EXPIRE_MS
+  // Exactly 30 days absent: BOT_1 still kept
+  await store.touch([BOT_2], start + THIRTY_DAYS_MS)
+  assert.ok(Object.hasOwn((await store.load()).bots, BOT_1), 'BOT_1 kept at exactly 30 days')
+  assert.equal((await store.load()).rev, 2)
+
+  // 30 days + 1ms: BOT_1 still absent -> BOT_1 pruned, BOT_2 promoted to root of g-1 in storage
+  const day30 = start + THIRTY_DAYS_MS + 1
   await store.touch([BOT_2], day30)
   await advance(SAVE_DEBOUNCE_MS)
   const afterDay30 = await store.load()
