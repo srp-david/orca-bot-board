@@ -1,5 +1,6 @@
 // AC-4: a Snapshot over 800 KiB (UTF-8 JSON) is cut down: oldest flows first, then agents (idle
-// before working, oldest first), then non-needs-you items (oldest first). Needs-you items all stay,
+// before working, oldest first), then automations (turned off first, then oldest last run first),
+// then non-needs-you items (oldest first). Needs-you items all stay,
 // each with its whole question (up to 4000 code points), unless they alone are too big: then their
 // questions are cut to 400 code points, oldest first, and `truncated.questions` is set. The large
 // demo is far below the limit, so these tests grow it.
@@ -8,7 +9,8 @@ import { test } from 'node:test'
 import type { RawInput } from '../src/model/snapshot.ts'
 import { agentKey, build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
-import { loadRaw } from './snapshot-fixtures.ts'
+import { rawInputFromFixture } from '../src/model/demo-input.ts'
+import { loadFixture, loadRaw } from './snapshot-fixtures.ts'
 
 const LIMIT = 819_200
 const MIN = 60_000
@@ -18,9 +20,13 @@ const bytesOf = (snap: Snapshot) => new TextEncoder().encode(JSON.stringify(snap
 const hangul = (codePoints: number, seed: number) =>
   Array.from({ length: codePoints }, (_, i) => String.fromCodePoint(0xac00 + ((seed * 31 + i) % 2000))).join('')
 
-type Growth = { flows?: number; agents?: number; items?: number; needsYou?: number }
+type Growth = { flows?: number; agents?: number; automations?: number; items?: number; needsYou?: number }
 
-/** The large demo with extra mail, workspace agents, open items and needs-you decisions, all older than the demo's own. */
+/**
+ * The large demo with extra mail, workspace agents, automations, open items and needs-you
+ * decisions, all older than the demo's own. Extra automation `i` last ran `i` minutes before the
+ * oldest extra agent, and every third one is turned off.
+ */
 function grownLarge(growth: Growth): { raw: RawInput; baseTime: number } {
   const { raw, baseTime } = loadRaw('large')
   const bots = raw.bots!.data!.bots
@@ -46,6 +52,18 @@ function grownLarge(growth: Growth): { raw: RawInput; baseTime: number } {
       state: i % 3 === 0 ? 'working' : 'done',
       stateStartedAt: baseTime - (300 + i) * MIN,
       taskTitle: hangul(120, i + 2),
+    })
+  }
+
+  const automationList = raw.automations!.data!
+  const automationTemplate = automationList.automations[0]
+  for (let i = 0; i < (growth.automations ?? 0); i++) {
+    automationList.automations.push({
+      ...automationTemplate,
+      id: `00000000-0000-4000-8000-6${String(i).padStart(11, '0')}`,
+      name: hangul(160, i + 5),
+      enabled: i % 3 !== 0,
+      lastRunAt: baseTime - (600 + i) * MIN,
     })
   }
 
@@ -83,7 +101,7 @@ test('the large demo is under 800 KiB and nothing is cut', () => {
   const { raw, baseTime } = loadRaw('large')
   const snap = build(raw, null, baseTime, null)
   assert.ok(bytesOf(snap) < LIMIT, `large demo is ${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: false, agents: false, questions: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: false, agents: false, automations: false, questions: false })
 })
 
 test('over the limit, the oldest flows go first and only flows are cut when that is enough', () => {
@@ -92,7 +110,7 @@ test('over the limit, the oldest flows go first and only flows are cut when that
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: false, questions: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: false, automations: false, questions: false })
   assert.equal(snap.agents.length, full.agents.length, 'agents untouched')
   assert.equal(snap.items.length, full.items.length, 'items untouched')
   assert.ok(snap.flows.length > 38 && snap.flows.length < 38 + 1200, `kept ${snap.flows.length} flows`)
@@ -108,7 +126,7 @@ test('when cutting all flows is not enough, agents go next: idle ones first, old
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, questions: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, automations: false, questions: false })
   assert.equal(snap.flows.length, 0, 'all flows go before any agent')
   assert.equal(snap.items.length, 23, 'items untouched')
 
@@ -132,14 +150,46 @@ test('when cutting all flows is not enough, agents go next: idle ones first, old
   }
 })
 
-test('when cutting flows and agents is not enough, non-needs-you items go oldest first, and needs-you items all stay whole', () => {
-  const { raw, baseTime } = grownLarge({ flows: 1200, agents: 1500, items: 2000, needsYou: 20 })
+test('when cutting flows and agents is not enough, automations go next: turned-off ones first, then oldest last run first', () => {
+  const { raw, baseTime } = grownLarge({ flows: 1200, agents: 1500, automations: 1800 })
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: true, flows: true, agents: true, questions: false })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, automations: true, questions: false })
+  assert.equal(snap.flows.length, 0, 'all flows go before any automation')
+  assert.equal(snap.agents.length, 0, 'all agents go before any automation')
+  assert.equal(snap.items.length, 23, 'items untouched')
+
+  // Every automation the input holds, with the last run time the snapshot shows: the usage
+  // summary's when there is one, else the automation's own.
+  const list = raw.automations!.data!
+  const usage = new Map(list.items.map((u) => [u.automationId, u.usageSummary]))
+  const all = list.automations.map((a) => ({ id: a.id, enabled: a.enabled, lastRunAt: usage.get(a.id)?.lastRunAt ?? a.lastRunAt }))
+  assert.ok(snap.automations.length > 0 && snap.automations.length < all.length, `kept ${snap.automations.length} of ${all.length}`)
+  const kept = idsOf(snap.automations, (a) => a.id)
+  const removed = all.filter((a) => !kept.has(a.id))
+  assert.ok(removed.some((a) => !a.enabled), 'turned-off automations are cut')
+  if (removed.some((a) => a.enabled)) assert.ok(snap.automations.every((a) => a.enabled), 'a turned-on automation goes only after every turned-off one')
+  for (const r of removed) {
+    for (const k of snap.automations.filter((a) => a.enabled === r.enabled)) {
+      assert.ok((r.lastRunAt ?? -Infinity) <= (k.lastRunAt ?? -Infinity), 'within the same kind, the oldest last run goes first')
+    }
+  }
+  // The demo's own automations ran last. Its three turned-on ones stay; its turned-off one goes,
+  // newer than every extra one though it is.
+  const demo = list.automations.slice(0, 4)
+  assert.deepEqual(demo.map((a) => [a.enabled, kept.has(a.id)]), [[true, true], [true, true], [true, true], [false, false]])
+})
+
+test('when cutting flows, agents and automations is not enough, non-needs-you items go oldest first, and needs-you items all stay whole', () => {
+  const { raw, baseTime } = grownLarge({ flows: 1200, agents: 1500, automations: 300, items: 2000, needsYou: 20 })
+  const snap = build(raw, null, baseTime, null)
+
+  assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
+  assert.deepEqual(snap.truncated, { items: true, flows: true, agents: true, automations: true, questions: false })
   assert.equal(snap.flows.length, 0)
   assert.equal(snap.agents.length, 0)
+  assert.equal(snap.automations.length, 0, 'all automations go before any item')
 
   const needsYou = snap.items.filter((i) => i.status === 'needs_you')
   assert.equal(needsYou.length, 3 + 20, 'every needs-you item stays')
@@ -162,7 +212,7 @@ test('when cutting flows and agents is not enough, non-needs-you items go oldest
 })
 
 test('cutting is deterministic: the same input gives the same snapshot', () => {
-  const growth = { flows: 1200, agents: 1500, items: 2000, needsYou: 20 }
+  const growth = { flows: 1200, agents: 1500, automations: 300, items: 2000, needsYou: 20 }
   const a = grownLarge(growth)
   const b = grownLarge(growth)
   assert.equal(JSON.stringify(build(a.raw, null, a.baseTime, null)), JSON.stringify(build(b.raw, null, b.baseTime, null)))
@@ -199,7 +249,7 @@ test('when only needs-you items are left, their questions shrink to 400 code poi
   const snap = build(raw, null, baseTime, null)
 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
-  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, questions: true })
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, automations: true, questions: true })
   assert.deepEqual(snap.items.map((i) => i.number), Array.from({ length: 90 }, (_, i) => i + 1), 'all 90 needs-you items stay, oldest first')
 
   const short = snap.items.filter((i) => [...i.question!.text].length === 400)
@@ -240,5 +290,49 @@ test('up to 438 needs-you items of the hub shape fit; 439 come back over the lim
   assert.ok(bytesOf(over) > LIMIT, `439 items: ${bytesOf(over)} bytes`)
   assert.equal(over.items.length, 439, 'no needs-you item is dropped')
   assert.ok(over.items.every((i) => i.question!.text === hangul(399, i.number) + '…'), 'every question is cut to 400')
-  assert.deepEqual(over.truncated, { items: false, flows: true, agents: true, questions: true })
+  assert.deepEqual(over.truncated, { items: false, flows: true, agents: true, automations: true, questions: true })
+})
+
+/**
+ * The review's case: the hub demo with no open item at all and `count` automations, each named 160
+ * code points, read through the fixture the way a real `automations list --json` reply comes in.
+ * Automation `i` last ran `i` minutes before the demo's own, and every third one is turned off.
+ */
+function manyAutomations(count: number): { raw: RawInput; baseTime: number } {
+  const fixture = loadFixture('hub')
+  const env = fixture.responses['automations list --json'] as {
+    result: { automations: Record<string, unknown>[]; items: Record<string, unknown>[] }
+  }
+  const template = env.result.automations[0]
+  const usage = env.result.items[0]
+  env.result.automations = Array.from({ length: count }, (_, i) => ({
+    ...template,
+    id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    name: '가'.repeat(155) + String(i).padStart(5, '0'),
+    enabled: i % 3 !== 0,
+    lastRunAt: fixture.baseTime - (i + 1) * MIN,
+  }))
+  env.result.items = env.result.automations.map((a) => ({
+    ...usage,
+    automationId: a.id,
+    usageSummary: { ...(usage.usageSummary as object), lastRunAt: a.lastRunAt },
+  }))
+  for (const [key, reply] of Object.entries(fixture.responses)) {
+    if (!key.startsWith('bot item list ')) continue
+    const result = (reply as { result: { items: unknown[]; counts: Record<string, number> } }).result
+    result.items = []
+    result.counts = { done: 0 }
+  }
+  return { raw: rawInputFromFixture(fixture), baseTime: fixture.baseTime }
+}
+
+test('with no needs-you item, 1,800 automations named 160 characters are cut to 800 KiB and truncated.automations is set', () => {
+  const { raw, baseTime } = manyAutomations(1800)
+  assert.equal(raw.automations!.error, null)
+  const snap = build(raw, null, baseTime, null)
+  assert.equal(snap.score.needsYou, 0)
+  assert.equal(snap.items.length, 0)
+  assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
+  assert.equal(snap.truncated.automations, true)
+  assert.ok(snap.automations.length > 0 && snap.automations.length < 1800, `kept ${snap.automations.length} automations`)
 })

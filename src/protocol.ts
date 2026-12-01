@@ -26,7 +26,7 @@ export type Snapshot = {
   signals: Signal[] // stale or unusual states
   score: Score
   // what was cut to fit 800 KiB; `questions`: some needs-you questions were cut to 400 characters
-  truncated: { items: boolean; flows: boolean; agents: boolean; questions: boolean }
+  truncated: { items: boolean; flows: boolean; agents: boolean; automations: boolean; questions: boolean }
 }
 
 export type Bot = {

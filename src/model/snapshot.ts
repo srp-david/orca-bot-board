@@ -566,7 +566,7 @@ export const MAX_SNAPSHOT_BYTES = 800 * 1024
 
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length
 
-type Cuttable = 'items' | 'flows' | 'agents'
+type Cuttable = 'items' | 'flows' | 'agents' | 'automations'
 
 /**
  * Drops `snapshot[key]` entries in `order` (indices) until the JSON fits. An entry's share of the
@@ -630,17 +630,21 @@ function shortenQuestions(snapshot: Snapshot, size: number): { snapshot: Snapsho
 
 /**
  * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
- * first), then items that do not need you (oldest first). Needs-you items are never dropped: when
- * only they are left, their questions are cut to 400 code points, oldest first. A snapshot whose
- * needs-you items alone are still too big is returned as it is, over the limit.
+ * first), then automations (turned off before on, oldest last run first), then items that do not
+ * need you (oldest first). Needs-you items are never dropped: when only they are left, their
+ * questions are cut to 400 code points, oldest first. Bots are never dropped. A snapshot whose bots
+ * and needs-you items alone are still too big is returned as it is, over the limit.
  */
 function fitToSize(snapshot: Snapshot): Snapshot {
   let state = { snapshot, size: utf8Length(JSON.stringify(snapshot)) }
   if (state.size <= MAX_SNAPSHOT_BYTES) return snapshot
   const since = (a: Agent) => a.since ?? -Infinity
+  const lastRun = (a: Automation) => a.lastRunAt ?? -Infinity
   state = cut(state.snapshot, state.size, 'flows', [...state.snapshot.flows.keys()].reverse())
   state = cut(state.snapshot, state.size, 'agents', dropOrder(state.snapshot.agents, (a, b) =>
     Number(a.state === 'working') - Number(b.state === 'working') || since(a) - since(b)))
+  state = cut(state.snapshot, state.size, 'automations', dropOrder(state.snapshot.automations, (a, b) =>
+    Number(a.enabled) - Number(b.enabled) || lastRun(a) - lastRun(b)))
   state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
     a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
   state = shortenQuestions(state.snapshot, state.size)
@@ -697,7 +701,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     graph: { edges },
     signals: [],
     score: buildScore(items, agents, automations),
-    truncated: { items: false, flows: false, agents: false, questions: false },
+    truncated: { items: false, flows: false, agents: false, automations: false, questions: false },
   }
   // Compared at prev's rev first: the same content keeps it. Only new content takes prev.rev + 1,
   // and is fitted again with it, since one more digit can need one more cut.

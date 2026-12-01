@@ -520,6 +520,7 @@
     "items": false,
     "flows": false,
     "agents": false,
+    "automations": false,
     "questions": false
   }
 }
