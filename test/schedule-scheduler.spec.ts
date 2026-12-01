@@ -461,6 +461,19 @@ test('the hidden interval is not stretched', async () => {
   assert.deepEqual(turnTimes(reader.calls), Array.from({ length: 16 }, (_, i) => i * 60))
 })
 
+for (const botCount of [1, 7]) {
+  test(`hidden, ${botCount} bots: the rotation (automations, bot work, bot chats) is not read`, async () => {
+    const { clock, reader, scheduler, input } = setup({ botCount, presence: 'hidden' })
+    input.chatCountChanged = [input.botIds[0]!]
+    await clock.advance(10 * MINUTE)
+    await scheduler.stop()
+    for (const kind of ['automations.list', 'bot.work.list', 'bot.chats'] as const) {
+      assert.equal(reader.calls.filter(isKind(kind)).length, 0, kind)
+    }
+    assert.ok(reader.calls.filter(isKind('orchestration.inbox')).length >= 10, 'hidden turns do read')
+  })
+}
+
 test('changed content brings the interval back from the turn that read it', async () => {
   const version = { now: 1 }
   const respond: Respond = () => ({ ok: true, data: { version: version.now } })

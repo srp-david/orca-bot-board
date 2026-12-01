@@ -298,15 +298,19 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     const soon = worktreeSoon ? [WORKTREE_PS] : []
     worktreeSoon = false
     const periodic = oldestFirst([BOT_LIST, WORKTREE_PS, WORKER_LIST].filter((q) => now - lastAt(q) >= PERIODIC_MS))
-    const rotation = oldestFirst([
-      AUTOMATIONS,
-      ...input.botIds.flatMap((bot): Query[] => [
-        { kind: 'bot.work.list', bot },
-        { kind: 'bot.chats', bot },
-      ]),
-    ])
+    // The rotation is read only while visible: hidden turns keep the status bar's numbers (8.3).
+    const rotating = tier === 'visible'
+    const rotation = rotating
+      ? oldestFirst([
+          AUTOMATIONS,
+          ...input.botIds.flatMap((bot): Query[] => [
+            { kind: 'bot.work.list', bot },
+            { kind: 'bot.chats', bot },
+          ]),
+        ])
+      : []
     // The wide slots, plus any item slot there were not enough bots for.
-    const chatsChanged = input.chatCountChanged.map((bot): Query => ({ kind: 'bot.chats', bot }))
+    const chatsChanged = rotating ? input.chatCountChanged.map((bot): Query => ({ kind: 'bot.chats', bot })) : []
     for (const query of [...soon, ...periodic, ...chatsChanged, ...rotation]) add(query, READS_PER_TURN)
     return plan
   }
