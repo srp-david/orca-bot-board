@@ -598,3 +598,128 @@ test('AC-5: when the main key of a reset is saved but its backup is not, restore
   assert.equal(after.rev, 4, 'stored reset layout unchanged')
   assert.deepEqual(groupNames(after), [])
 })
+
+/** Makes backup-key sets wait for `release`, then fail when `fail.on` is set. */
+function holdBackupSets(storage: LayoutStorage) {
+  const realSet = storage.set.bind(storage)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  storage.set = async (key, value) => {
+    if (key === LAYOUT_BACKUP_KEY) {
+      started.resolve()
+      await release.promise
+      throw new Error(`${key} offline`)
+    }
+    await realSet(key, value)
+  }
+  return { started: started.promise, release: () => release.resolve() }
+}
+
+test('AC-4: a failed reset backup does not stop saving an edit accepted after it; close reports it', async () => {
+  const fake = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+  assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+  const backupSets = holdBackupSets(fake.storage)
+
+  // The 1 s auto save writes the reset (rev 2) to the main key, then waits on the backup
+  await advance(SAVE_DEBOUNCE_MS)
+  await backupSets.started
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+
+  const c = await store.apply(2, { kind: 'groupCreate', name: 'C' }, CTX)
+  assert.equal(c.ok && c.layout.rev, 3)
+  const closing = store.close()
+  await tick()
+  backupSets.release()
+  await assert.rejects(closing, /layout\.backup\.v1 offline/)
+
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 3, 'the accepted edit C reached the main key')
+  assert.deepEqual(groupNames(stored), ['C'])
+  assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false)
+
+  const reopened = createLayoutStore({ storage: fake.storage, clock })
+  assert.equal((await reopened.load()).rev, 3)
+  assert.deepEqual(await reopened.apply(3, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  await reopened.close()
+})
+
+for (const method of ['flush', 'close'] as const) {
+  test(`AC-5: a backup that failed in the auto save rejects the next ${method}() once`, async () => {
+    const fake = makeFakeStorage()
+    const { clock, advance } = makeFakeClock()
+    const store = createLayoutStore({ storage: fake.storage, clock })
+    assert.equal((await store.apply(0, { kind: 'groupCreate', name: 'A' }, CTX)).ok, true)
+    await store.flush()
+    assert.equal((await store.apply(1, { kind: 'reset' }, CTX)).ok, true)
+    const failBackup = failSets(fake.storage, LAYOUT_BACKUP_KEY)
+    failBackup.on = true
+
+    await advance(SAVE_DEBOUNCE_MS)
+    await tick()
+    const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+    assert.equal(stored.rev, 2, 'the auto save wrote the reset')
+    assert.equal(stored.mode, 'auto')
+    assert.equal(fake.data.has(LAYOUT_BACKUP_KEY), false)
+    assert.deepEqual(await store.apply(2, { kind: 'restoreBackup' }, CTX), {
+      ok: false,
+      reason: LAYOUT_ERROR_CODES.no_backup,
+    })
+
+    await assert.rejects(store[method](), /layout\.backup\.v1 offline/)
+    // Reported once: the next explicit call does not throw the same error again
+    await store.flush()
+    if (method === 'flush') await store.close()
+  })
+}
+
+test('AC-5: a failed backup delete after restore does not stop saving an edit accepted after it', async () => {
+  const { fake } = await storageAfterReset()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage: fake.storage, clock })
+  const restored = await store.apply(2, { kind: 'restoreBackup' }, CTX)
+  assert.equal(restored.ok && restored.layout.rev, 3)
+
+  const realDelete = fake.storage.delete.bind(fake.storage)
+  const started = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  let failing = true
+  fake.storage.delete = async (key) => {
+    if (failing) {
+      started.resolve()
+      await release.promise
+      throw new Error(`${key} offline`)
+    }
+    await realDelete(key)
+  }
+
+  // The auto save writes the restored layout (rev 3), then waits on the backup delete
+  await advance(SAVE_DEBOUNCE_MS)
+  await started.promise
+  assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 3)
+
+  const d = await store.apply(3, { kind: 'groupCreate', name: 'D' }, CTX)
+  assert.equal(d.ok && d.layout.rev, 4)
+  const closing = store.close()
+  await tick()
+  release.resolve()
+  await assert.rejects(closing, /layout\.backup\.v1 offline/)
+
+  const stored = fake.data.get(LAYOUT_STORAGE_KEY) as Layout
+  assert.equal(stored.rev, 4, 'the accepted edit D reached the main key')
+  assert.deepEqual(groupNames(stored), ['A', 'D'])
+
+  failing = false
+  const reopened = createLayoutStore({ storage: fake.storage, clock })
+  assert.deepEqual(await reopened.apply(4, { kind: 'restoreBackup' }, CTX), {
+    ok: false,
+    reason: LAYOUT_ERROR_CODES.no_backup,
+  })
+  await reopened.close()
+  assert.deepEqual(groupNames(fake.data.get(LAYOUT_STORAGE_KEY) as Layout), ['A', 'D'])
+})

@@ -51,8 +51,10 @@ export type LayoutStore = {
   touch(botIds: readonly string[], now?: number): Promise<void>
   onChange(cb: (layout: Layout) => void): () => void
   isReadOnly(): boolean
+  /** Saves pending changes. Rejects if a save fails, or once with the error of a backup an
+   *  earlier save lost (reported after the main key writes still pending were tried). */
   flush(): Promise<void>
-  /** Stops taking edits, waits for accepted ones, saves, and disposes; rejects if the save fails. */
+  /** Stops taking edits, waits for accepted ones, saves, and disposes; rejects as flush does. */
   close(): Promise<void>
   dispose(): void
 }
@@ -183,6 +185,8 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   let backupAction: BackupAction = { kind: 'none' }
   let timer: TimerHandle | null = null
   let writing: Promise<void> | null = null
+  // A lost backup's write error no flush or close has reported yet.
+  let unreported: { error: unknown } | null = null
   const listeners = new Set<(layout: Layout) => void>()
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
@@ -206,7 +210,8 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     timer = clock.setTimeout(() => {
       timer = null
       // A failed save keeps working from memory and retries on the next change (docs/design.md 11).
-      flush().catch(() => undefined)
+      // A lost backup's error stays in `unreported` for the next flush or close.
+      writeAll().catch(() => undefined)
     }, SAVE_DEBOUNCE_MS)
   }
 
@@ -214,13 +219,21 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     return !readOnly && (dirty || backupAction.kind !== 'none')
   }
 
-  /** The only writer: writes the latest state, then again while changes arrived during the write. */
+  /**
+   * The only writer: writes the latest state, then again while changes arrived during the write.
+   * A failed backup write never holds up the main key writes after it: a lost backup goes to
+   * `unreported`, and a failed delete stays pending for the next flush and is thrown at the end.
+   */
   async function writePending(): Promise<void> {
-    while (hasPendingWrites()) {
+    let failedDelete: BackupAction | null = null
+    let deleteError: { error: unknown } | null = null
+    const backupDue = (): boolean => backupAction.kind !== 'none' && backupAction !== failedDelete
+
+    while (!readOnly && (dirty || backupDue())) {
       const snapshot = dirty ? cloneLayout(current) : null
-      const pendingBackup = backupAction
+      const pendingBackup: BackupAction = backupDue() ? backupAction : { kind: 'none' }
       dirty = false
-      backupAction = { kind: 'none' }
+      if (pendingBackup.kind !== 'none') backupAction = { kind: 'none' }
 
       // The main key goes first, so the disk never holds a backup whose reset is not in the main key.
       try {
@@ -239,25 +252,25 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
         } catch (err) {
           // The reset is saved; its backup is lost, so restore answers no_backup. Not retried.
           if (backupAction.kind === 'none') backup = null
-          throw err
+          unreported ??= { error: err }
         }
       } else if (pendingBackup.kind === 'delete') {
         try {
           await storage.delete(LAYOUT_BACKUP_KEY)
         } catch (err) {
-          if (backupAction.kind === 'none') backupAction = pendingBackup
-          throw err
+          if (backupAction.kind === 'none') {
+            backupAction = pendingBackup
+            failedDelete = pendingBackup
+          }
+          deleteError ??= { error: err }
         }
       }
     }
+    if (deleteError !== null) throw deleteError.error
   }
 
   /** Resolves once the write in progress and every write after it are done; rejects if one fails. */
-  async function flush(): Promise<void> {
-    if (timer !== null) {
-      clock.clearTimeout(timer)
-      timer = null
-    }
+  async function writeAll(): Promise<void> {
     for (;;) {
       if (writing === null) {
         if (!hasPendingWrites()) return
@@ -266,6 +279,20 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
         })
       }
       await writing
+    }
+  }
+
+  /** Writes everything pending, then reports a lost backup no caller has seen yet, once. */
+  async function flush(): Promise<void> {
+    if (timer !== null) {
+      clock.clearTimeout(timer)
+      timer = null
+    }
+    await writeAll()
+    if (unreported !== null) {
+      const { error } = unreported
+      unreported = null
+      throw error
     }
   }
 

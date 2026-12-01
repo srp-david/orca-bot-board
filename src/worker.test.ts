@@ -1,7 +1,7 @@
 // Runs src/worker.ts's activate(orca) over Orca's mock host (orca plugin test).
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
-import { LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
+import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import * as main from './worker'
 
 const BOT_1 = '00000000-0000-4000-8000-000000000001'
@@ -233,6 +233,60 @@ test('deactivate rejects when the final save fails', async () => {
   assert.equal(applied.layout.rev, 1)
 
   await assert.rejects(worker.deactivate(), /storage offline/)
+})
+
+test('deactivate saves an edit accepted while a reset backup was failing, then reports the backup error', async () => {
+  // A storage that keeps working for the main key; the backup write waits, then fails.
+  const rows = new Map<string, unknown>()
+  const backupStarted = Promise.withResolvers<void>()
+  const backupRelease = Promise.withResolvers<void>()
+  const results = {
+    'storage.get': ({ key }: { key: string }) => ({ value: rows.has(key) ? structuredClone(rows.get(key)) : null }),
+    'storage.set': async ({ key, value }: { key: string; value: unknown }) => {
+      if (key === LAYOUT_BACKUP_KEY) {
+        backupStarted.resolve()
+        await backupRelease.promise
+        throw hostError('unavailable', 'backup offline')
+      }
+      rows.set(key, structuredClone(value))
+      return { ok: true }
+    },
+    'storage.delete': ({ key }: { key: string }) => {
+      rows.delete(key)
+      return { ok: true }
+    },
+  }
+
+  const worker = await mountWorker(main, { host: mockHost({ results }) })
+  await worker.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'A' } })
+  await worker.request('layout.apply', { baseRev: 1, op: { kind: 'reset' } })
+  // The auto save writes the reset (rev 2) to the main key, then waits on the backup
+  await backupStarted.promise
+  assert.equal((rows.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
+
+  // The mock host answers a request only once its host calls are idle, so C is sent first
+  // and awaited after the backup write fails.
+  const c = worker.request('layout.apply', {
+    baseRev: 2,
+    op: { kind: 'groupCreate', name: 'C' },
+  }) as Promise<{ layout: Layout }>
+  await new Promise((resolve) => setImmediate(resolve))
+  // The module's own deactivate, as in the tests above; the mock's would drop handlers first.
+  const stopping = main.deactivate()
+  await new Promise((resolve) => setImmediate(resolve))
+  backupRelease.resolve()
+  assert.equal((await c).layout.rev, 3, 'edit C was accepted')
+  await assert.rejects(stopping, /backup offline/)
+  await worker.deactivate()
+
+  const reopened = await mountWorker(main, { host: mockHost({ results }) })
+  try {
+    const layout = (await reopened.request('layout.get')) as Layout
+    assert.equal(layout.rev, 3, 'the accepted edit C survived the restart')
+    assert.deepEqual(layout.groups.map((g) => g.name), ['C'])
+  } finally {
+    await reopened.deactivate()
+  }
 })
 
 test('the bot context provider belongs to one activation: deactivate releases it', async () => {
