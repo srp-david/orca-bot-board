@@ -2163,8 +2163,7 @@
             "taskId": "task_00203",
             "terminal": "structworker:worker-3",
             "terminalState": "released",
-            "workspace": "ws-3",
-            "outcome": "succeeded"
+            "workspace": "ws-3"
           }
         ]
       }

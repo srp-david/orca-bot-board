@@ -6773,8 +6773,7 @@
             "taskId": "task_00604",
             "terminal": "structworker:worker-4",
             "terminalState": "released",
-            "workspace": "ws-4",
-            "outcome": "succeeded"
+            "workspace": "ws-4"
           }
         ]
       }

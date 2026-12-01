@@ -147,6 +147,19 @@ test('every bot item list counts has done and only sampled keys plus the two inf
   assert.equal(checked, 5 + 6 + 7 + 5 + 8 + 50)
 })
 
+test('worker outcomes are the sampled in_progress or the failed value README lists as inferred', () => {
+  const allowed = new Set(['in_progress', 'failed'])
+  for (const [file, text] of Object.entries(generateFixtures(DEFAULT_BASE_TIME))) {
+    const fixture = JSON.parse(text) as FixtureFile
+    const resp = fixture.responses['orchestration worker-list --limit 100 --json'] as {
+      result: { workers: Array<{ outcome?: unknown }> }
+    }
+    for (const worker of resp.result.workers) {
+      if ('outcome' in worker) assert.ok(allowed.has(String(worker.outcome)), `${file}: outcome ${String(worker.outcome)}`)
+    }
+  }
+})
+
 test('five topology scenarios express flat, hub, layered, mesh, and isolated structures via inbox edges', () => {
   // flat: no bot-to-bot delegation edges
   const flat = resolveBotPairs(loadCommittedFixture('flat'))

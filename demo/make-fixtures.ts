@@ -72,7 +72,7 @@ type WorkerSpec = {
   agent: Provider
   state: 'ready' | 'stopped' | 'succeeded' | 'failed'
   liveness: 'live' | 'exited'
-  outcome?: 'in_progress' | 'succeeded' | 'failed'
+  outcome?: 'in_progress' | 'failed'
   terminal: string
 }
 
@@ -808,7 +808,7 @@ function hubSpec(): ScenarioSpec {
     workers: [
       { workspace: 'ws-1', agent: 'claude', state: 'ready', liveness: 'live', outcome: 'in_progress', terminal: 'worker-1' },
       { workspace: 'ws-2', agent: 'codex', state: 'failed', liveness: 'exited', outcome: 'failed', terminal: 'worker-2' },
-      { workspace: 'ws-3', agent: 'antigravity', state: 'succeeded', liveness: 'exited', outcome: 'succeeded', terminal: 'worker-3' },
+      { workspace: 'ws-3', agent: 'antigravity', state: 'succeeded', liveness: 'exited', terminal: 'worker-3' },
     ],
   }
 }
@@ -1156,7 +1156,7 @@ function largeSpec(): ScenarioSpec {
       { workspace: 'ws-1', agent: 'claude', state: 'ready', liveness: 'live', outcome: 'in_progress', terminal: 'worker-1' },
       { workspace: 'ws-2', agent: 'codex', state: 'ready', liveness: 'live', outcome: 'in_progress', terminal: 'worker-2' },
       { workspace: 'ws-3', agent: 'antigravity', state: 'failed', liveness: 'exited', outcome: 'failed', terminal: 'worker-3' },
-      { workspace: 'ws-4', agent: 'codex', state: 'succeeded', liveness: 'exited', outcome: 'succeeded', terminal: 'worker-4' },
+      { workspace: 'ws-4', agent: 'codex', state: 'succeeded', liveness: 'exited', terminal: 'worker-4' },
     ],
     worktreeLimit: 12,
   }
