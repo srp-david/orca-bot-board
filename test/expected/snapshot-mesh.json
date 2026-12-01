@@ -1,0 +1,477 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 5,
+        "total": 5
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-000000061a83",
+      "name": "bot-a",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "설계 검토",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000061a85",
+      "name": "bot-b",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "구현 검토",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000061a87",
+      "name": "bot-c",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "테스트 검토",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000061a89",
+      "name": "bot-d",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "성능 검토",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000061a8b",
+      "name": "bot-e",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "보안 검토",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-000000061a93",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-000000061a83",
+      "title": "교차 검토 우선순위 선택",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000061a84",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "서로 검토할 항목이 여러 개 쌓였습니다.\n먼저 진행할 교차 검토를 골라 주세요.",
+        "gist": "우선 검토 항목 선택",
+        "decisions": [
+          {
+            "question": "먼저 진행할 교차 검토를 골라 주세요.",
+            "replies": [
+              {
+                "label": "성능 회귀 확인",
+                "recommended": false
+              },
+              {
+                "label": "보안 규칙 확인",
+                "recommended": false
+              }
+            ],
+            "multi": true
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844120000,
+      "createdAt": 1790842920000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-000000061a95",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-000000061a85",
+      "title": "상호 검토 반영",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-000000061a86",
+        "kind": "home",
+        "title": "bot-b-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_400022",
+          "state": "working",
+          "title": "상호 검토 반영"
+        }
+      ],
+      "lastActivityAt": 1790844480000,
+      "createdAt": 1790843280000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-000000061a85",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "상호 검토 반영",
+      "workspace": "bot-b-1",
+      "since": 1790844480000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e6546c59",
+      "botId": "00000000-0000-4000-8000-000000061a8b",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "보안 규칙 확인",
+      "workspace": "bot-e-1",
+      "since": 1790844660000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-c1c11fe7",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": true
+    },
+    {
+      "key": "wk-47c67007",
+      "botId": "00000000-0000-4000-8000-000000061a85",
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "상호 검토 반영",
+      "workspace": "bot-b-1",
+      "since": 1790843400000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-000000061aa9",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-000000061a87",
+      "enabled": true,
+      "nextRunAt": 1790849400000,
+      "lastRunAt": 1790842200000,
+      "lastRun": "ok"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_004010",
+      "at": 1790844480000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a8b"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "subject": "허용목록 수정 요청",
+      "firstLine": "누락된 규칙을 보완해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004009",
+      "at": 1790844240000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a8b"
+      },
+      "subject": "입력 검증 검토 요청",
+      "firstLine": "외부 입력 경계를 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004008",
+      "at": 1790843880000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a83"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a89"
+      },
+      "subject": "예산 기준 검토 요청",
+      "firstLine": "시간 예산 표를 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004007",
+      "at": 1790843640000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a89"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a83"
+      },
+      "subject": "부하 한도 조율",
+      "firstLine": "상한 값을 함께 맞춰 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004006",
+      "at": 1790843400000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a89"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a87"
+      },
+      "subject": "벤치마크 검증 요청",
+      "firstLine": "기준선 변동이 없는지 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004005",
+      "at": 1790843160000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a87"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a89"
+      },
+      "subject": "측정 시나리오 요청",
+      "firstLine": "반복 실행 시간을 재 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004004",
+      "at": 1790842920000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a87"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "subject": "실패 재현 확인 요청",
+      "firstLine": "실패한 케이스 원인을 봐 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004003",
+      "at": 1790842680000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a87"
+      },
+      "subject": "테스트 케이스 요청",
+      "firstLine": "경계 조건 테스트를 부탁합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004002",
+      "at": 1790842440000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a83"
+      },
+      "subject": "구현 변경 검토 요청",
+      "firstLine": "설계와 맞는지 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_004001",
+      "at": 1790842200000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a83"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-000000061a85"
+      },
+      "subject": "설계안 검토 요청",
+      "firstLine": "변경된 인터페이스를 봐 주세요.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 2,
+    "byProvider": {
+      "codex": 2
+    },
+    "needsYou": 1,
+    "blocked": 0,
+    "failed": 0
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false
+  }
+}

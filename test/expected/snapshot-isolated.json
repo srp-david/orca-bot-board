@@ -1,0 +1,453 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 8,
+        "total": 8
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 8,
+        "total": 8
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 8,
+        "total": 8
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-00000007a123",
+      "name": "hub",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "무리 대표",
+      "avatarKey": null,
+      "fallback": "H",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a125",
+      "name": "bot-a",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "연결 작업 A",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a127",
+      "name": "bot-b",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "연결 작업 B",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a129",
+      "name": "bot-c",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "상호 작업 C",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a12b",
+      "name": "bot-d",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "상호 작업 D",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a12d",
+      "name": "bot-e",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "독립 작업 E",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a12f",
+      "name": "bot-f",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "독립 작업 F",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-00000007a131",
+      "name": "bot-g",
+      "provider": "antigravity",
+      "paused": true,
+      "specialty": "독립 작업 G",
+      "avatarKey": null,
+      "fallback": "B",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-00000007a13c",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-00000007a12d",
+      "title": "고립 봇 작업 계속 여부",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-00000007a12e",
+        "kind": "home",
+        "title": "bot-e-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "연결된 다른 봇이 없는 독립 작업입니다.\n이 독립 작업을 계속 진행할까요?",
+        "gist": "계속 진행 여부 확인",
+        "decisions": [
+          {
+            "question": "이 독립 작업을 계속 진행할까요?",
+            "replies": [],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790843100000,
+      "createdAt": 1790841900000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000007a13e",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-00000007a125",
+      "title": "연결 무리 작업 A",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-00000007a126",
+        "kind": "home",
+        "title": "bot-a-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_500031",
+          "state": "working",
+          "title": "연결 무리 작업 A"
+        }
+      ],
+      "lastActivityAt": 1790844600000,
+      "createdAt": 1790843400000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-00000007a141",
+      "number": 3,
+      "botId": "00000000-0000-4000-8000-00000007a12f",
+      "title": "독립 점검 대기",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-00000007a130",
+        "kind": "home",
+        "title": "bot-f-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842800000,
+      "createdAt": 1790841600000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-00000007a125",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "연결 무리 작업 A",
+      "workspace": "bot-a-1",
+      "since": 1790844600000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-85ad12b6",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "done",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": false
+    },
+    {
+      "key": "wk-20b93faa",
+      "botId": "00000000-0000-4000-8000-00000007a125",
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "연결 무리 작업 A",
+      "workspace": "bot-a-1",
+      "since": 1790843520000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-00000007a15b",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-00000007a12f",
+      "enabled": true,
+      "nextRunAt": 1790848200000,
+      "lastRunAt": 1790841000000,
+      "lastRun": "ok"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_005003",
+      "at": 1790844480000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a125"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a123"
+      },
+      "subject": "무리 작업 A 보고",
+      "firstLine": "진행 중입니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_005005",
+      "at": 1790844300000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a12b"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a129"
+      },
+      "subject": "상호 점검 D->C",
+      "firstLine": "수정안을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_005004",
+      "at": 1790844000000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a129"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a12b"
+      },
+      "subject": "상호 점검 C->D",
+      "firstLine": "결과를 교차 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_005002",
+      "at": 1790843520000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a123"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a127"
+      },
+      "subject": "무리 작업 B 위임",
+      "firstLine": "B 구역을 점검해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_005001",
+      "at": 1790843400000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a123"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-00000007a125"
+      },
+      "subject": "무리 작업 A 위임",
+      "firstLine": "A 구역을 점검해 주세요.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 1,
+    "byProvider": {
+      "codex": 1
+    },
+    "needsYou": 1,
+    "blocked": 0,
+    "failed": 0
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false
+  }
+}

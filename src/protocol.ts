@@ -1,0 +1,128 @@
+// Shapes the worker sends to the panel (docs/design.md 5.1). The panel and the worker both import
+// this file, so it holds types only. CLI output never reaches the panel; `Snapshot` is all it gets.
+
+/** The nine read-only CLI reads (docs/design.md 12.1), one name each. */
+export type SourceKind =
+  | 'bots' // bot list
+  | 'items' // bot item list, per bot
+  | 'itemDetails' // bot item show, per item
+  | 'work' // bot work list, per bot
+  | 'chats' // bot chats, per bot
+  | 'worktrees' // worktree ps
+  | 'automations' // automations list
+  | 'inbox' // orchestration inbox
+  | 'workers' // orchestration worker-list
+
+export type Snapshot = {
+  rev: number // goes up only when the content changes
+  builtAt: number // epoch ms
+  sources: SourceStatus[] // what was read when, and what failed
+  bots: Bot[]
+  items: Item[] // open items only (needs_you, in_progress, waiting, planned)
+  agents: Agent[] // agents in workspaces, and supervised workers
+  automations: Automation[]
+  flows: Flow[] // recent mail, newest first
+  graph: { edges: Edge[] } // inferred relations
+  signals: Signal[] // stale or unusual states
+  score: Score
+  truncated: { items: boolean; flows: boolean; agents: boolean }
+}
+
+export type Bot = {
+  id: string // UUID
+  name: string
+  provider: string // 'claude' | 'codex' | ...
+  paused: boolean
+  specialty: string // up to 150 characters
+  avatarKey: string | null // 'mascot:A1' | 'upload:<bot id>:<version>' | null
+  fallback: string // text shown when there is no picture (an emoji or the first letter of the name)
+  home: boolean // whether the home workspace was found (can navigate)
+  counts: { needsYou: number; inProgress: number; waiting: number; planned: number }
+  working: number // agents that are working
+  lastActivityAt: number | null
+  lastSaid: string | null // up to 160 characters
+}
+
+export type Item = {
+  uid: string
+  number: number
+  botId: string
+  title: string // up to 140 characters
+  status: 'needs_you' | 'in_progress' | 'waiting' | 'planned'
+  chat: { id: string; kind: 'home' | 'chat'; title: string }
+  madeByBotId: string | null
+  question: null | {
+    eventId: string
+    text: string // the whole question: up to 4000 characters, marked when cut
+    gist: string
+    decisions: { question: string; replies: { label: string; detail?: string; recommended: boolean }[]; multi: boolean }[]
+  }
+  wait: null | { text: string; at: number }
+  links: { kind: 'dispatch' | 'pr' | 'automation' | 'url'; ref: string; state?: string; title?: string }[]
+  lastActivityAt: number
+  createdAt: number
+  related: string[] // uids of linked items, when grouping is on
+}
+
+export type Agent = {
+  key: string // opaque key the panel sends back to navigate
+  botId: string | null // the bot it works under (null when unknown)
+  kind: 'agent' | 'worker'
+  provider: string
+  state: 'working' | 'blocked' | 'waiting' | 'done' | 'failed' | 'unknown'
+  title: string // up to 120 characters
+  workspace: string // display name
+  since: number | null
+  canFocus: boolean
+}
+
+export type Automation = {
+  id: string
+  name: string
+  botId: string | null
+  enabled: boolean
+  nextRunAt: number | null
+  lastRunAt: number | null
+  lastRun: 'ok' | 'skipped' | 'failed' | 'unknown'
+}
+
+export type Flow = {
+  id: string
+  at: number
+  kind: 'handoff' | 'question' | 'status' | 'worker_done' | 'other'
+  from: Party
+  to: Party
+  subject: string // up to 120 characters
+  firstLine: string // up to 160 characters
+  itemNumbers: number[]
+}
+
+export type Party = { kind: 'bot'; botId: string } | { kind: 'run' | 'worker' | 'items' | 'terminal' | 'unknown' }
+
+export type Edge = {
+  from: string // bot id; `from` hands work to `to`
+  to: string
+  kind: 'delegates' | 'asks'
+  score: number // evidence score after decay
+  mutual: boolean // similar evidence in the other direction too
+  lastAt: number
+}
+
+export type Signal = {
+  kind: 'stale-needs-you' | 'orphan-in-progress' | 'failed-automation' | 'failed-worker' | 'blocked-agent' | 'long-waiting'
+  botId: string | null
+  itemUid?: string
+  agentKey?: string
+  automationId?: string
+  since: number
+}
+
+export type Score = { working: number; byProvider: Record<string, number>; needsYou: number; blocked: number; failed: number }
+
+export type SourceStatus = {
+  source: SourceKind
+  ok: boolean
+  lastOkAt: number | null
+  error: null | { code: string; message: string } // message up to 160 characters, paths hidden
+  coverage?: { done: number; total: number } // how far a per-bot (or per-item) read has got
+}

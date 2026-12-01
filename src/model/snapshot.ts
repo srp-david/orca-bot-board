@@ -1,0 +1,548 @@
+// SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
+// Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
+import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
+import type {
+  RawAutomationsList,
+  RawBotChat,
+  RawBotChats,
+  RawBotItemList,
+  RawBotItemShow,
+  RawBotList,
+  RawBotWorkList,
+  RawItem,
+  RawOrchestrationInbox,
+  RawOrchestrationWorkerList,
+  RawWorkItem,
+  RawWorker,
+  RawWorktree,
+  RawWorktreePs,
+} from './guards.ts'
+
+// --- Input ----------------------------------------------------------------------------------
+
+/**
+ * One read of one source. `data` is the last good parse (null when never read well); `error` is
+ * the latest failure. Both set means "showing the last good value, but failing now" (design 11).
+ */
+export type SourceRead<T> = {
+  data: T | null
+  lastOkAt: number | null
+  error: { code: string; message: string } | null
+}
+
+/** Reads keyed by bot id (items, work, chats) or by item number in decimal (itemDetails). */
+export type SourceReads<T> = Record<string, SourceRead<T> | null | undefined>
+
+/** The nine reads, keyed by `SourceKind`. A missing or null source has not been read. */
+export type RawInput = {
+  bots?: SourceRead<RawBotList> | null
+  items?: SourceReads<RawBotItemList> | null
+  itemDetails?: SourceReads<RawBotItemShow> | null
+  work?: SourceReads<RawBotWorkList> | null
+  chats?: SourceReads<RawBotChats> | null
+  worktrees?: SourceRead<RawWorktreePs> | null
+  automations?: SourceRead<RawAutomationsList> | null
+  inbox?: SourceRead<RawOrchestrationInbox> | null
+  workers?: SourceRead<RawOrchestrationWorkerList> | null
+}
+
+export type Relations = { edges: Edge[] }
+
+// --- Text -----------------------------------------------------------------------------------
+
+/** Code-point limits from design 5.1; text with no limit there gets `other`. */
+const LIMIT = {
+  specialty: 150,
+  itemTitle: 140,
+  question: 4000,
+  agentTitle: 120,
+  subject: 120,
+  other: 160,
+} as const
+
+/** Every text bound for the panel goes through here. */
+function clean(text: string, _max: number): string {
+  return text
+}
+
+/** Ids are not cut, but they still must not carry a local path. */
+function cleanId(id: string): string {
+  return id
+}
+
+function firstLine(text: string): string {
+  return text.split(/\r?\n/).find((line) => line.trim() !== '') ?? ''
+}
+
+// --- Keys -----------------------------------------------------------------------------------
+
+/** 32-bit FNV-1a over UTF-16 code units, as 8 hex digits. */
+function fnv1a(text: string): string {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/**
+ * The opaque `Agent.key` (design 9, `navigate`): a short hash of the agent's `paneKey` or the
+ * worker's `dispatchId`, so no path or raw id reaches the panel. The Navigator hashes its
+ * candidates the same way to find the target again.
+ */
+export function agentKey(kind: Agent['kind'], sourceId: string): string {
+  return `${kind === 'agent' ? 'ag' : 'wk'}-${fnv1a(sourceId)}`
+}
+
+// --- Indexes over the reads -----------------------------------------------------------------
+
+const OPEN_STATUSES: readonly Item['status'][] = ['needs_you', 'in_progress', 'waiting', 'planned']
+const isOpen = (status: string): status is Item['status'] => (OPEN_STATUSES as readonly string[]).includes(status)
+
+const data = <T>(read: SourceRead<T> | null | undefined): T | null => read?.data ?? null
+
+/** What the reads say about bots, chats, dispatches and workspaces, by raw id. */
+type Index = {
+  /** Bot ids in bot-list order; without a bot list, the ids the per-bot reads are keyed by. */
+  botIds: string[]
+  botByNameOrId: Map<string, string>
+  botOfChat: Map<string, string>
+  botOfDispatch: Map<string, string>
+  workOfDispatch: Map<string, RawWorkItem>
+  worktrees: RawWorktree[]
+  worktreeById: Map<string, RawWorktree>
+}
+
+function indexReads(raw: RawInput): Index {
+  const botList = data(raw.bots)
+  const botIds = botList
+    ? botList.bots.map((b) => b.id)
+    : [...new Set([raw.items, raw.work, raw.chats].flatMap((reads) => Object.keys(reads ?? {})))].sort()
+
+  const botByNameOrId = new Map<string, string>()
+  for (const bot of botList?.bots ?? []) {
+    botByNameOrId.set(bot.id, bot.id)
+    if (!botByNameOrId.has(bot.name)) botByNameOrId.set(bot.name, bot.id)
+  }
+
+  const botOfChat = new Map<string, string>()
+  const botOfDispatch = new Map<string, string>()
+  const workOfDispatch = new Map<string, RawWorkItem>()
+  for (const botId of botIds) {
+    for (const chat of data(raw.chats?.[botId])?.chats ?? []) botOfChat.set(chat.id, botId)
+    for (const work of data(raw.work?.[botId])?.items ?? []) {
+      if (work.dispatchId === null) continue
+      botOfDispatch.set(work.dispatchId, botId)
+      workOfDispatch.set(work.dispatchId, work)
+    }
+  }
+
+  const worktrees = (data(raw.worktrees)?.worktrees ?? []).filter((w) => !w.isArchived)
+  return {
+    botIds,
+    botByNameOrId,
+    botOfChat,
+    botOfDispatch,
+    workOfDispatch,
+    worktrees,
+    worktreeById: new Map(worktrees.map((w) => [w.worktreeId, w])),
+  }
+}
+
+// --- Items ----------------------------------------------------------------------------------
+
+const LINK_KINDS: readonly Item['links'][number]['kind'][] = ['dispatch', 'pr', 'automation', 'url']
+
+function toItem(rawItem: RawItem & { status: Item['status'] }, botId: string): Item {
+  const lastActivityAt = rawItem.lastActivityAt ?? rawItem.updatedAt ?? rawItem.createdAt ?? 0
+  const q = rawItem.status === 'needs_you' ? rawItem.question : null
+  return {
+    uid: cleanId(rawItem.uid),
+    number: rawItem.number,
+    botId: cleanId(botId),
+    title: clean(rawItem.title, LIMIT.itemTitle),
+    status: rawItem.status,
+    chat: rawItem.chat
+      ? { id: cleanId(rawItem.chat.id), kind: rawItem.chat.kind === 'home' ? 'home' : 'chat', title: clean(rawItem.chat.title, LIMIT.other) }
+      : { id: '', kind: 'chat', title: '' },
+    madeByBotId: rawItem.madeBy ? cleanId(rawItem.madeBy.botId) : null,
+    question: q
+      ? {
+          eventId: cleanId(q.eventId),
+          text: clean(q.text, LIMIT.question),
+          gist: clean(q.gist, LIMIT.other),
+          decisions: q.decisions.map((d) => ({
+            question: clean(d.question, LIMIT.other),
+            replies: d.replies.map((r) =>
+              r.detail === undefined
+                ? { label: clean(r.label, LIMIT.other), recommended: r.recommended }
+                : { label: clean(r.label, LIMIT.other), detail: clean(r.detail, LIMIT.other), recommended: r.recommended },
+            ),
+            multi: d.multi,
+          })),
+        }
+      : null,
+    wait: rawItem.wait ? { text: clean(rawItem.wait.text, LIMIT.other), at: rawItem.wait.at } : null,
+    links: rawItem.links.flatMap((link) => {
+      const kind = LINK_KINDS.find((k) => k === link.kind)
+      if (kind === undefined || cleanId(link.ref) !== link.ref) return []
+      return [
+        {
+          kind,
+          ref: link.ref,
+          ...(link.state === null ? {} : { state: clean(link.state, LIMIT.other) }),
+          ...(link.title === null ? {} : { title: clean(link.title, LIMIT.other) }),
+        },
+      ]
+    }),
+    lastActivityAt,
+    createdAt: rawItem.createdAt ?? lastActivityAt,
+    related: [],
+  }
+}
+
+const STATUS_RANK: Record<Item['status'], number> = { needs_you: 0, in_progress: 1, waiting: 2, planned: 3 }
+
+/** Needs you first, then in progress, waiting, planned; oldest activity first within each. */
+function compareItems(a: Item, b: Item): number {
+  return (
+    STATUS_RANK[a.status] - STATUS_RANK[b.status] ||
+    a.lastActivityAt - b.lastActivityAt ||
+    a.number - b.number ||
+    (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0)
+  )
+}
+
+function buildItems(raw: RawInput, index: Index): Item[] {
+  const items: Item[] = []
+  for (const botId of index.botIds) {
+    for (const rawItem of data(raw.items?.[botId])?.items ?? []) {
+      const status = rawItem.status
+      if (isOpen(status)) items.push(toItem({ ...rawItem, status }, botId))
+    }
+  }
+  return items.sort(compareItems)
+}
+
+// --- Agents and workers ---------------------------------------------------------------------
+
+const AGENT_STATES: readonly Agent['state'][] = ['working', 'blocked', 'waiting', 'done', 'failed']
+const agentState = (state: string): Agent['state'] => AGENT_STATES.find((s) => s === state) ?? 'unknown'
+
+/** `orchestration worker-list` state, liveness and outcome to one agent state. */
+function workerState(worker: RawWorker): Agent['state'] {
+  if (worker.state === 'failed' || worker.outcome === 'failed') return 'failed'
+  if (worker.state === 'succeeded' || worker.state === 'stopped') return 'done'
+  if (worker.state === 'ready') return worker.liveness === 'exited' ? 'unknown' : 'working'
+  return 'unknown'
+}
+
+/** `bot work list` item state (`working` | `completed`). */
+const workItemState = (state: string): Agent['state'] =>
+  state === 'working' ? 'working' : state === 'completed' ? 'done' : 'unknown'
+
+function botOfWorktree(worktree: RawWorktree, index: Index): string | null {
+  return worktree.bot === null ? null : (index.botByNameOrId.get(worktree.bot) ?? null)
+}
+
+/** A worker's workspace may be a worktree id, which holds a path: show that worktree's name. */
+function workspaceName(workspace: string | null, index: Index): string {
+  if (workspace === null) return ''
+  return clean(index.worktreeById.get(workspace)?.displayName ?? workspace, LIMIT.other)
+}
+
+function buildAgents(raw: RawInput, index: Index): Agent[] {
+  const agents: Agent[] = []
+  for (const worktree of index.worktrees) {
+    for (const a of worktree.agents) {
+      const state = agentState(a.state)
+      const botId = (a.orcaSessionId === null ? undefined : index.botOfChat.get(a.orcaSessionId)) ?? botOfWorktree(worktree, index)
+      agents.push({
+        key: agentKey('agent', a.paneKey),
+        botId: botId === null ? null : cleanId(botId),
+        kind: 'agent',
+        provider: clean(a.agentType ?? 'unknown', LIMIT.other),
+        state,
+        title: clean(a.taskTitle ?? a.displayName ?? '', LIMIT.agentTitle),
+        workspace: clean(worktree.displayName, LIMIT.other),
+        since: a.stateStartedAt,
+        canFocus: a.hasLivePty ?? state !== 'done',
+      })
+    }
+  }
+
+  const listed = new Set<string>()
+  for (const w of data(raw.workers)?.workers ?? []) {
+    listed.add(w.dispatchId)
+    const work = index.workOfDispatch.get(w.dispatchId)
+    const botId = index.botOfDispatch.get(w.dispatchId)
+    agents.push({
+      key: agentKey('worker', w.dispatchId),
+      botId: botId === undefined ? null : cleanId(botId),
+      kind: 'worker',
+      provider: clean(w.agent ?? work?.agent ?? 'unknown', LIMIT.other),
+      state: workerState(w),
+      title: clean(work?.title ?? '', LIMIT.agentTitle),
+      workspace: workspaceName(w.workspace, index),
+      since: work?.startedAt ?? null,
+      canFocus: w.terminal !== null && w.terminalState === 'active',
+    })
+  }
+
+  // Dispatches a bot started that the current run's worker list does not show.
+  for (const botId of index.botIds) {
+    for (const work of data(raw.work?.[botId])?.items ?? []) {
+      if (work.dispatchId !== null && listed.has(work.dispatchId)) continue
+      agents.push({
+        key: agentKey('worker', work.dispatchId ?? work.id),
+        botId: cleanId(botId),
+        kind: 'worker',
+        provider: clean(work.agent ?? 'unknown', LIMIT.other),
+        state: workItemState(work.state),
+        title: clean(work.title, LIMIT.agentTitle),
+        workspace: workspaceName(work.workspace, index),
+        since: work.startedAt,
+        canFocus: false,
+      })
+    }
+  }
+  return agents
+}
+
+// --- Automations ----------------------------------------------------------------------------
+
+/** Design 6.5: only part of the status values is known, so anything else is `unknown`. */
+function lastRunOf(status: string | null): Automation['lastRun'] {
+  if (status === null) return 'unknown'
+  if (status === 'completed') return 'ok'
+  if (status.startsWith('skipped')) return 'skipped'
+  if (/fail|error|timeout/i.test(status)) return 'failed'
+  return 'unknown'
+}
+
+function buildAutomations(raw: RawInput): Automation[] {
+  const list = data(raw.automations)
+  if (!list) return []
+  const usage = new Map(list.items.map((u) => [u.automationId, u.usageSummary]))
+  return list.automations.map((a) => {
+    const summary = usage.get(a.id) ?? null
+    return {
+      id: cleanId(a.id),
+      name: clean(a.name, LIMIT.other),
+      botId: a.bot ? cleanId(a.bot.botId) : null,
+      enabled: a.enabled,
+      nextRunAt: a.nextRunAt,
+      lastRunAt: summary?.lastRunAt ?? a.lastRunAt,
+      lastRun: lastRunOf(summary?.lastRunStatus ?? null),
+    }
+  })
+}
+
+// --- Flows ----------------------------------------------------------------------------------
+
+const SESSION_PREFIX = 'orca_session_id:'
+
+/** Design 6.2: a bot's chat session resolves to that bot; other mailboxes keep their kind. */
+function partyOf(handle: string, index: Index): Party {
+  if (handle.startsWith(SESSION_PREFIX)) {
+    const botId = index.botOfChat.get(handle.slice(SESSION_PREFIX.length))
+    return botId === undefined ? { kind: 'unknown' } : { kind: 'bot', botId: cleanId(botId) }
+  }
+  if (/^run[_:]/.test(handle)) return { kind: 'run' }
+  if (handle.startsWith('structworker:')) return { kind: 'worker' }
+  return { kind: 'unknown' }
+}
+
+const FLOW_KINDS: readonly Flow['kind'][] = ['handoff', 'question', 'status', 'worker_done']
+
+/** Item numbers from the payload's own fields (`itemNumber`, `itemNumbers`); the body is never read. */
+function itemNumbersOf(payload: string | null): number[] {
+  if (payload === null) return []
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(payload)
+  } catch {
+    return []
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return []
+  const fields = parsed as Record<string, unknown>
+  const candidates = [fields.itemNumber, ...(Array.isArray(fields.itemNumbers) ? fields.itemNumbers : [])]
+  const numbers = candidates.filter((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0)
+  return [...new Set(numbers)].sort((a, b) => a - b)
+}
+
+function buildFlows(raw: RawInput, index: Index): Flow[] {
+  const messages = data(raw.inbox)?.messages ?? []
+  const flows = messages.map((m) => {
+    const at = Date.parse(m.created_at)
+    return {
+      sequence: m.sequence,
+      flow: {
+        id: cleanId(m.id),
+        at: Number.isFinite(at) ? at : 0,
+        kind: FLOW_KINDS.find((k) => k === m.type) ?? 'other',
+        from: partyOf(m.from_handle, index),
+        to: partyOf(m.to_handle, index),
+        subject: clean(m.subject, LIMIT.subject),
+        firstLine: clean(firstLine(m.body), LIMIT.other),
+        itemNumbers: itemNumbersOf(m.payload),
+      } satisfies Flow,
+    }
+  })
+  return flows.sort((a, b) => b.flow.at - a.flow.at || b.sequence - a.sequence).map((f) => f.flow)
+}
+
+// --- Bots and score -------------------------------------------------------------------------
+
+/** The first code point of the name, upper-cased when it is an ASCII letter. */
+function fallbackOf(name: string): string {
+  const first = [...name][0] ?? ''
+  return /^[A-Za-z]$/.test(first) ? first.toUpperCase() : first
+}
+
+function lastSaidOf(chats: RawBotChat[]): string | null {
+  const said = chats
+    .filter((c) => c.lastSaid !== null && c.lastSaid.trim() !== '')
+    .sort((a, b) => (b.lastActivityAt ?? -Infinity) - (a.lastActivityAt ?? -Infinity))[0]
+  return said ? clean(firstLine(said.lastSaid ?? ''), LIMIT.other) : null
+}
+
+function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[]): Bot[] {
+  const homeBots = new Set(
+    index.worktrees.filter((w) => w.botHome).flatMap((w) => botOfWorktree(w, index) ?? []),
+  )
+  return (data(raw.bots)?.bots ?? []).map((bot) => {
+    const id = cleanId(bot.id)
+    const counts = data(raw.items?.[bot.id])?.counts ?? {}
+    const chats = data(raw.chats?.[bot.id])?.chats ?? []
+    const activity = [
+      ...chats.flatMap((c) => c.lastActivityAt ?? []),
+      ...items.filter((i) => i.botId === id).map((i) => i.lastActivityAt),
+    ]
+    const name = clean(bot.name, LIMIT.other)
+    return {
+      id,
+      name,
+      provider: clean(bot.agent ?? 'unknown', LIMIT.other),
+      paused: bot.paused,
+      specialty: clean(bot.specialty, LIMIT.specialty),
+      avatarKey: null,
+      fallback: fallbackOf(name),
+      home: homeBots.has(bot.id),
+      counts: {
+        needsYou: counts.needs_you ?? 0,
+        inProgress: counts.in_progress ?? 0,
+        waiting: counts.waiting ?? 0,
+        planned: counts.planned ?? 0,
+      },
+      working: agents.filter((a) => a.kind === 'agent' && a.botId === id && a.state === 'working').length,
+      lastActivityAt: activity.length > 0 ? Math.max(...activity) : null,
+      lastSaid: lastSaidOf(chats),
+    }
+  })
+}
+
+/**
+ * Running and blocked count workspace agents only: a supervised worker also runs as an agent in
+ * a workspace, so counting both would count it twice. Failed counts workers and automations.
+ */
+function buildScore(items: Item[], agents: Agent[], automations: Automation[]): Score {
+  const byProvider: Record<string, number> = {}
+  let working = 0
+  let blocked = 0
+  for (const a of agents) {
+    if (a.kind !== 'agent') continue
+    if (a.state === 'working') {
+      working++
+      byProvider[a.provider] = (byProvider[a.provider] ?? 0) + 1
+    } else if (a.state === 'blocked') blocked++
+  }
+  const failed =
+    agents.filter((a) => a.kind === 'worker' && a.state === 'failed').length +
+    automations.filter((a) => a.lastRun === 'failed').length
+  return {
+    working,
+    byProvider,
+    needsYou: items.filter((i) => i.status === 'needs_you').length,
+    blocked,
+    failed,
+  }
+}
+
+// --- Sources --------------------------------------------------------------------------------
+
+function cleanError(error: SourceRead<unknown>['error']): SourceStatus['error'] {
+  return error === null ? null : { code: clean(error.code, LIMIT.other), message: clean(error.message, LIMIT.other) }
+}
+
+function sourceStatus(source: SourceKind, read: SourceRead<unknown> | null | undefined): SourceStatus {
+  if (!read) return { source, ok: false, lastOkAt: null, error: null }
+  return { source, ok: read.data !== null && read.error === null, lastOkAt: read.lastOkAt, error: cleanError(read.error) }
+}
+
+/**
+ * One status for a read done per bot (or per item): `coverage` counts the keys with data, the
+ * first failure in key order is the error, and `lastOkAt` is the oldest good read.
+ */
+function perKeyStatus(source: SourceKind, reads: SourceReads<unknown> | null | undefined, keys: string[]): SourceStatus {
+  const entries = keys.map((k) => reads?.[k] ?? null)
+  const done = entries.filter((e) => e?.data != null).length
+  const failing = entries.find((e) => e?.error != null)
+  const okTimes = entries.flatMap((e) => e?.lastOkAt ?? [])
+  return {
+    source,
+    ok: reads != null && done === keys.length && failing === undefined,
+    lastOkAt: okTimes.length > 0 ? Math.min(...okTimes) : null,
+    error: cleanError(failing?.error ?? null),
+    coverage: { done, total: keys.length },
+  }
+}
+
+function buildSources(raw: RawInput, index: Index, items: Item[]): SourceStatus[] {
+  const needsYouNumbers = items.filter((i) => i.status === 'needs_you').map((i) => String(i.number))
+  return [
+    sourceStatus('bots', raw.bots),
+    perKeyStatus('items', raw.items, index.botIds),
+    perKeyStatus('itemDetails', raw.itemDetails, needsYouNumbers),
+    perKeyStatus('work', raw.work, index.botIds),
+    perKeyStatus('chats', raw.chats, index.botIds),
+    sourceStatus('worktrees', raw.worktrees),
+    sourceStatus('automations', raw.automations),
+    sourceStatus('inbox', raw.inbox),
+    sourceStatus('workers', raw.workers),
+  ]
+}
+
+// --- Build ----------------------------------------------------------------------------------
+
+/**
+ * The panel's Snapshot from the latest reads. `relations` comes from the relation inference
+ * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
+ */
+export function build(raw: RawInput, relations: Relations | null, now: number, prev: Snapshot | null): Snapshot {
+  const index = indexReads(raw)
+  const items = buildItems(raw, index)
+  const agents = buildAgents(raw, index)
+  const automations = buildAutomations(raw)
+  const bots = buildBots(raw, index, items, agents)
+  const botIds = new Set(bots.map((b) => b.id))
+  const edges = (relations?.edges ?? [])
+    .filter((e) => botIds.has(e.from) && botIds.has(e.to))
+    .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, lastAt: e.lastAt }))
+
+  return {
+    rev: prev === null ? 1 : prev.rev + 1,
+    builtAt: now,
+    sources: buildSources(raw, index, items),
+    bots,
+    items,
+    agents,
+    automations,
+    flows: buildFlows(raw, index),
+    graph: { edges },
+    signals: [],
+    score: buildScore(items, agents, automations),
+    truncated: { items: false, flows: false, agents: false },
+  }
+}

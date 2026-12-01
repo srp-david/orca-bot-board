@@ -1,0 +1,524 @@
+{
+  "rev": 1,
+  "builtAt": 1790845200000,
+  "sources": [
+    {
+      "source": "bots",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "items",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 7,
+        "total": 7
+      }
+    },
+    {
+      "source": "itemDetails",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 1,
+        "total": 1
+      }
+    },
+    {
+      "source": "work",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 7,
+        "total": 7
+      }
+    },
+    {
+      "source": "chats",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null,
+      "coverage": {
+        "done": 7,
+        "total": 7
+      }
+    },
+    {
+      "source": "worktrees",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "automations",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "inbox",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    },
+    {
+      "source": "workers",
+      "ok": true,
+      "lastOkAt": 1790845200000,
+      "error": null
+    }
+  ],
+  "bots": [
+    {
+      "id": "00000000-0000-4000-8000-0000000493e3",
+      "name": "hub",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "최상위 계획",
+      "avatarKey": null,
+      "fallback": "H",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493e5",
+      "name": "lead-1",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "앞단 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 1,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493e7",
+      "name": "lead-2",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "뒷단 리드",
+      "avatarKey": null,
+      "fallback": "L",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493e9",
+      "name": "worker-1",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "모듈 구현 A",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 1,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 1,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493eb",
+      "name": "worker-2",
+      "provider": "antigravity",
+      "paused": false,
+      "specialty": "모듈 구현 B",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493ed",
+      "name": "worker-3",
+      "provider": "codex",
+      "paused": false,
+      "specialty": "데이터 검증 A",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 1,
+        "planned": 0
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    },
+    {
+      "id": "00000000-0000-4000-8000-0000000493ef",
+      "name": "worker-4",
+      "provider": "claude",
+      "paused": false,
+      "specialty": "데이터 검증 B",
+      "avatarKey": null,
+      "fallback": "W",
+      "home": true,
+      "counts": {
+        "needsYou": 0,
+        "inProgress": 0,
+        "waiting": 0,
+        "planned": 1
+      },
+      "working": 0,
+      "lastActivityAt": 1790844900000,
+      "lastSaid": "대기 중인 작업을 점검하고 있습니다."
+    }
+  ],
+  "items": [
+    {
+      "uid": "00000000-0000-4000-8000-0000000493f9",
+      "number": 1,
+      "botId": "00000000-0000-4000-8000-0000000493e5",
+      "title": "인터페이스 변경 승인",
+      "status": "needs_you",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000493e6",
+        "kind": "home",
+        "title": "lead-1-1"
+      },
+      "madeByBotId": null,
+      "question": {
+        "eventId": "ev_1_2",
+        "text": "worker-1과 worker-2 사이 공용 필드 추가 여부를 결정해야 합니다.\n선택 필드를 추가할까요?",
+        "gist": "공용 필드 추가 승인",
+        "decisions": [
+          {
+            "question": "선택 필드를 추가할까요?",
+            "replies": [
+              {
+                "label": "추가 후 하위 호환 유지",
+                "recommended": true
+              },
+              {
+                "label": "기존 형식 유지",
+                "recommended": false
+              }
+            ],
+            "multi": false
+          }
+        ]
+      },
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790844000000,
+      "createdAt": 1790842800000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-0000000493fb",
+      "number": 2,
+      "botId": "00000000-0000-4000-8000-0000000493e9",
+      "title": "모듈 A 작업",
+      "status": "in_progress",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000493ea",
+        "kind": "home",
+        "title": "worker-1-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [
+        {
+          "kind": "dispatch",
+          "ref": "ctx_300028",
+          "state": "working",
+          "title": "모듈 A 작업"
+        }
+      ],
+      "lastActivityAt": 1790844600000,
+      "createdAt": 1790843400000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-0000000493fe",
+      "number": 3,
+      "botId": "00000000-0000-4000-8000-0000000493ed",
+      "title": "스키마 확정 대기",
+      "status": "waiting",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000493ee",
+        "kind": "home",
+        "title": "worker-3-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": {
+        "text": "lead-2의 스키마 확인을 기다립니다.",
+        "at": 1790839800000
+      },
+      "links": [],
+      "lastActivityAt": 1790839800000,
+      "createdAt": 1790838600000,
+      "related": []
+    },
+    {
+      "uid": "00000000-0000-4000-8000-0000000493ff",
+      "number": 4,
+      "botId": "00000000-0000-4000-8000-0000000493ef",
+      "title": "검증 보고서 작성",
+      "status": "planned",
+      "chat": {
+        "id": "00000000-0000-4000-8000-0000000493f0",
+        "kind": "home",
+        "title": "worker-4-1"
+      },
+      "madeByBotId": null,
+      "question": null,
+      "wait": null,
+      "links": [],
+      "lastActivityAt": 1790842200000,
+      "createdAt": 1790841000000,
+      "related": []
+    }
+  ],
+  "agents": [
+    {
+      "key": "ag-e35467a0",
+      "botId": "00000000-0000-4000-8000-0000000493e7",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "검증 결과 취합",
+      "workspace": "lead-2-1",
+      "since": 1790844240000,
+      "canFocus": true
+    },
+    {
+      "key": "ag-e6546c59",
+      "botId": "00000000-0000-4000-8000-0000000493e9",
+      "kind": "agent",
+      "provider": "codex",
+      "state": "working",
+      "title": "모듈 A 구현",
+      "workspace": "worker-1-1",
+      "since": 1790844600000,
+      "canFocus": true
+    },
+    {
+      "key": "wk-6fe1db98",
+      "botId": null,
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "",
+      "workspace": "ws-1",
+      "since": null,
+      "canFocus": true
+    },
+    {
+      "key": "wk-6cdb1b1a",
+      "botId": "00000000-0000-4000-8000-0000000493e9",
+      "kind": "worker",
+      "provider": "codex",
+      "state": "working",
+      "title": "모듈 A 작업",
+      "workspace": "worker-1-1",
+      "since": 1790843520000,
+      "canFocus": false
+    }
+  ],
+  "automations": [
+    {
+      "id": "00000000-0000-4000-8000-000000049416",
+      "name": "auto-1",
+      "botId": "00000000-0000-4000-8000-0000000493e3",
+      "enabled": true,
+      "nextRunAt": 1790848800000,
+      "lastRunAt": 1790841600000,
+      "lastRun": "ok"
+    }
+  ],
+  "flows": [
+    {
+      "id": "msg_003008",
+      "at": 1790844300000,
+      "kind": "question",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493ed"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e3"
+      },
+      "subject": "기준 시각 확인 질의",
+      "firstLine": "층을 건너 기준 시각 규약을 확인합니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003007",
+      "at": 1790843880000,
+      "kind": "status",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e9"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e5"
+      },
+      "subject": "모듈 A 중간 보고",
+      "firstLine": "초안 구현을 마쳤습니다.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003006",
+      "at": 1790842860000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e7"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493ef"
+      },
+      "subject": "데이터 검증 B 위임",
+      "firstLine": "출력 일관성을 확인해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003005",
+      "at": 1790842800000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e7"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493ed"
+      },
+      "subject": "데이터 검증 A 위임",
+      "firstLine": "입력 검증을 돌려 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003004",
+      "at": 1790842560000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e5"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493eb"
+      },
+      "subject": "모듈 B 구현 위임",
+      "firstLine": "모듈 B 구현을 시작해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003003",
+      "at": 1790842500000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e5"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e9"
+      },
+      "subject": "모듈 A 구현 위임",
+      "firstLine": "모듈 A 구현을 시작해 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003002",
+      "at": 1790841720000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e7"
+      },
+      "subject": "뒷단 묶음 위임",
+      "firstLine": "worker-3, worker-4에 검증을 맡겨 주세요.",
+      "itemNumbers": []
+    },
+    {
+      "id": "msg_003001",
+      "at": 1790841600000,
+      "kind": "handoff",
+      "from": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e3"
+      },
+      "to": {
+        "kind": "bot",
+        "botId": "00000000-0000-4000-8000-0000000493e5"
+      },
+      "subject": "앞단 묶음 위임",
+      "firstLine": "worker-1, worker-2에 작업을 배분해 주세요.",
+      "itemNumbers": []
+    }
+  ],
+  "graph": {
+    "edges": []
+  },
+  "signals": [],
+  "score": {
+    "working": 2,
+    "byProvider": {
+      "codex": 2
+    },
+    "needsYou": 1,
+    "blocked": 0,
+    "failed": 0
+  },
+  "truncated": {
+    "items": false,
+    "flows": false,
+    "agents": false
+  }
+}
