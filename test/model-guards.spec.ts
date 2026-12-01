@@ -489,6 +489,21 @@ test('dropped counts bad records at every depth: items, events, decisions, repli
   if (showRes.ok) assert.equal(showRes.dropped, 3)
 })
 
+test('bot item list keeps only known status counts and drops unknown count keys without counting them', () => {
+  const payload = structuredClone(SAMPLE_PAYLOADS[1].payload) as { result: Record<string, unknown> }
+  payload.result.counts = { done: 0, waiting: 2, extraMetric: 17 }
+  const res = parseBotItemList(payload)
+  assert.equal(res.ok, true)
+  if (!res.ok) return
+  assert.deepEqual(res.value.counts, { done: 0, waiting: 2 })
+  assert.equal(res.dropped, 0, 'an unknown count key is a field, not a record')
+
+  payload.result.counts = { canceled: 1, done: 2, needs_you: 3, planned: 4, in_progress: 5, waiting: 6 }
+  const all = parseBotItemList(payload)
+  assert.ok(all.ok)
+  assert.deepEqual(all.value.counts, { canceled: 1, done: 2, needs_you: 3, planned: 4, in_progress: 5, waiting: 6 })
+})
+
 /** Sample payload of `parse` with `value` written at `path` (path starts under `result`). */
 function sampleWith(parse: (input: unknown) => ParseResult<unknown>, path: (string | number)[], value: unknown): unknown {
   const sample = SAMPLE_PAYLOADS.find((s) => s.parse === parse)

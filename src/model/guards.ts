@@ -438,12 +438,19 @@ function parseItemEvent(raw: unknown, drops: Drops): RawItemEvent | null {
   return { id: raw.id, kind: raw.kind, at: raw.at, actor, data }
 }
 
+/**
+ * Item statuses `bot item list` counts: the keys seen in the CLI sample (`cli-shapes.json`) plus
+ * the two inferred statuses `in_progress` and `waiting` (demo/fixtures/README.md, "추론한 필드").
+ */
+const COUNT_KEYS = ['canceled', 'done', 'needs_you', 'planned', 'in_progress', 'waiting'] as const
+
+/** Known status keys with a non-negative integer; any other key is an unknown field and is left out. */
 function parseCounts(raw: unknown): Record<string, number> {
   const counts: Record<string, number> = {}
   if (!isRecord(raw)) return counts
-  for (const [k, v] of Object.entries(raw)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue
-    if (isInt(v) && v >= 0) counts[k] = v
+  for (const key of COUNT_KEYS) {
+    const value = raw[key]
+    if (isInt(value) && value >= 0) counts[key] = value
   }
   return counts
 }
