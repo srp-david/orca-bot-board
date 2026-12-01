@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body {
+        margin: 0;
+        padding: 12px;
+        font: 13px system-ui, sans-serif;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+      }
+      button {
+        margin: 4px 4px 4px 0;
+        color: var(--orca-foreground);
+        background: var(--orca-background);
+        border: 1px solid var(--orca-border);
+      }
+      #drag {
+        margin: 12px 0;
+        padding: 24px 8px;
+        border: 1px dashed var(--orca-border);
+        touch-action: none;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="status">boot</p>
+    <div id="drag">drag box</div>
+    <button id="copy-api" type="button">copy (clipboard API)</button>
+    <button id="copy-exec" type="button">copy (execCommand)</button>
+    <!-- Plain JavaScript, so it runs even if the TypeScript entry below cannot load. -->
+    <script>
+      window.probeLog = (msg) => {
+        const line = new Date().toISOString() + ' ' + msg
+        console.info('[probe] ' + line)
+        return orca.plugin.request('probe.log', { msg: line }).catch(() => {})
+      }
+      probeLog('boot inline-script protocol=' + location.protocol)
+      setTimeout(() => {
+        if (!window.probeMainLoaded) probeLog('main.ts NOT loaded after 3s')
+      }, 3000)
+      window.addEventListener('error', (e) => probeLog('window error: ' + e.message))
+    </script>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

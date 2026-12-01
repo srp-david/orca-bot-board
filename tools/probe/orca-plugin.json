@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-board-probe",
+  "name": "Bot Board Probe",
+  "version": "0.0.1",
+  "description": "Measurement-only plugin for docs/adr/0001-panel-facts.md. Logs panel visibility, pointer capture, copy, held requests and the worker environment.",
+  "engines": { "orca": ">=1.4.259" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "worker.ts",
+  "contributes": {
+    "panels": [{ "id": "probe", "title": "Bot Board Probe", "icon": "bot", "entry": "panel/index.html" }]
+  },
+  "capabilities": [
+    { "kind": "workspace:read" },
+    { "kind": "workspace:write" }
+  ]
+}
