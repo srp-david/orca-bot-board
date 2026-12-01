@@ -1,8 +1,8 @@
 # ADR 0001: 패널·worker·CLI 데이터 실측 결과
 
-- 상태: 일부 확인(실제 패널이 필요한 항목은 다시 재야 함)
+- 상태: 확인함(X3·X6은 관찰할 데이터가 생기면 다시 봄)
 - 날짜: 2026-12-01
-- 확인 환경: Windows 11, Orca 1.4.283, 호스트 API 1.10
+- 확인 환경: Windows 11, Orca 1.4.283(Electron 45.4.1, worker Node v24.22.3), 호스트 API 1.10
 - 관련: [설계서 17절](../design.md#17-구현-전에-실제로-재-볼-것), 이슈 #2
 
 ## 배경
@@ -11,56 +11,67 @@
 
 ## 어떻게 쟀는가
 
-- **CLI로 읽은 것**: `orca bot list`, `orca bot item list`, `orca bot item show`, `orca bot chats`, `orca worktree ps`(모두 읽기 전용 허용목록 명령)의 JSON 출력에서 **키와 타입만** 뽑았습니다. 값은 옮기지 않았습니다.
+- **CLI로 읽은 것**: `orca bot list`, `orca bot item list --all`, `orca bot item show`, `orca bot chats`, `orca worktree ps`(모두 읽기 전용 허용목록 명령)의 JSON 출력에서 **키와 타입만** 뽑았습니다. 값은 옮기지 않았습니다.
 - **검증기로 확인한 것**: 루트 매니페스트를 복사해 한 곳만 바꾼 사본에 `orca plugin validate`를 돌렸습니다.
-- **프로세스 목록으로 확인한 것**: 운영체제의 프로세스 표(실행 파일과 명령줄)에서 Orca의 플러그인 worker 프로세스를 찾았습니다.
-- **실제 패널이 필요한 것**: 확인용 플러그인 [`tools/probe/`](../../tools/probe/README.md)를 만들었지만, 이번 측정 동안 사람이 이 플러그인을 Orca에 불러오지 않았습니다(불러오기와 승인은 사람이 합니다). 그래서 그 항목은 `확인 못 함`입니다. 같은 플러그인으로 다시 잴 수 있습니다.
-- 근거 줄의 이름·경로·id는 `<path>`, `<uuid>`, `<name>`으로 바꿨습니다. 원본 출력은 저장소에 넣지 않았습니다.
+- **실제 패널과 worker로 잰 것**: 사람이 확인용 플러그인 [`tools/probe/`](../../tools/probe/README.md)를 개발 폴더로 불러와 승인한 뒤, 패널을 열고 차례로 ① 오른쪽 사이드바 접기→펴기, ② Orca 창 최소화→복원, ③ 다른 탭으로 바꿨다가 돌아오기, ④ 드래그 상자를 패널 밖까지 끌기와 상자 안 짧은 드래그를 했습니다(약 01:32~01:34 UTC). 다시 연 패널에서 ⑤ 복사 단추 두 개를 누르고 ⑥ 패널을 닫았습니다(약 01:42:00~01:42:05 UTC). 판정은 `orca plugin logs local.bot-board-probe --json`의 줄을 세는 [`tools/probe/summarize-logs.mjs`](../../tools/probe/summarize-logs.mjs)의 출력으로 했고, F1~F14의 근거 줄은 그 출력(F11·F13은 `workspace.list`와 `worktree ps`를 맞춰 본 출력)에서 옮겼습니다. worker 값은 `orca plugin dev request … probe.env`·`probe.workspaces`로, `workspace.open`은 `probe.open`으로 봇 홈 작업공간 하나에 한 번 불렀습니다.
+- 근거 줄의 이름·경로·id는 `<path>`, `<uuid>`, `<id>`, `<n>`으로 바꿨습니다. 원본 출력은 저장소에 넣지 않았습니다.
 
 ## 결과
 
 | ID | 항목 | 기대 | 결과 | 근거 | 고친 설계 절 |
 |---|---|---|---|---|---|
-| F1 | TypeScript 모듈 로드(빌드 없이) | 됨 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F2 | 패널 폴더 밖 모듈(../shared/) | 됨 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F3 | visibilitychange: 사이드바 접기 | 옴 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F4 | visibilitychange: 창 숨기기 | 옴 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F5 | visibilitychange: 다른 탭으로 바꾸기 | 옴 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F6 | visibilitychange: 패널 닫기 | 옴 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F7 | 걸어 둔 요청의 signal(패널 닫기) | 끊김 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F8 | 포인터 이벤트 드래그와 포인터 캡처 | 정상 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F9 | worker의 process.execPath | Orca 앱 실행 파일 | 같음 | `<path>\Orca.exe <path>\resources\app.asar.unpacked\out\main\plugin-host-entry.js` | — |
-| F10 | worker가 받은 환경 변수 이름 목록 | (기대 없음, 목록을 적음) | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F11 | workspace.list에 봇 홈이 나옴 | 됨 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F12 | workspace.open으로 열림 | 됨 | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
-| F13 | workspace.list id와 worktree ps id | 모름 | 확인 못 함(workspace.list를 부를 확인용 플러그인을 불러오지 않음) | `id shapes [ '<uuid>::<path>', 'folder:<uuid>' ]` | — |
-| F14 | 프레임 안 복사(execCommand) | 됨(누를 때) | 확인 못 함(확인용 플러그인을 불러오지 않음) | `local.bot-board-probe: absent (4 plugins listed)` | — |
+| F1 | TypeScript 모듈 로드(빌드 없이) | 됨 | 같음 | `F1F2 boot=7 mainLoaded=7 notLoaded=0 windowError=0` | — |
+| F2 | 패널 폴더 밖 모듈(../shared/) | 됨 | 같음 | `main.ts loaded outside={"from":"shared/outside.ts","typed":true}` | — |
+| F3 | visibilitychange: 사이드바 접기 | 옴 | 다름 | `F3-F6 visibilitychange=0 pagehide=0 resize=0 visibilityStates={"visible/false":19}` | 4.1, 8.2, 8.5, 9, 15 |
+| F4 | visibilitychange: 창 숨기기 | 옴 | 다름 | `F3-F6 frames=7 (a new document every time the panel came back)` | 4.1, 8.2, 8.5, 9, 15 |
+| F5 | visibilitychange: 다른 탭으로 바꾸기 | 옴 | 다름 | `F3-F6 frame5 boot=01:33:27 lastHeard=01:33:37 hb=1` | 4.1, 8.2, 8.5, 9, 15 |
+| F6 | visibilitychange: 패널 닫기 | 옴 | 다름 | `F3-F6 frame7 boot=01:41:59 lastHeard=01:42:02 hb=0` | 4.1, 8.2, 8.5, 9, 15 |
+| F7 | 걸어 둔 요청의 signal(패널 닫기) | 끊김 | 다름 | `F7 holdStart=7 holdAnswer=7 holdAbort=0 panelHoldResolved=0 panelHoldRejected=0` | 4.1, 8.5, 9, 15 |
+| F8 | 포인터 이벤트 드래그와 포인터 캡처 | 정상 | 같음 | `pointerup moves=33 outsideBox=28 outsideFrame=27 releasedOutsideFrame=true` | — |
+| F9 | worker의 process.execPath | Orca 앱 실행 파일 | 같음 | `F9 01:32:00 execName=Orca.exe cliBesideExec=true node=v24.22.3 electron=45.4.1` | — |
+| F10 | worker가 받은 환경 변수 이름 목록 | (기대 없음, 목록을 적음) | 같음 | `envNames(21)=APPDATA,COMSPEC,ELECTRON_RUN_AS_NODE,GIT_TERMINAL_PROMPT,HOMEDRIVE,HOMEPATH,LOCALAPPDATA,LOGONSERVER,NUMBER_OF_PROCESSORS,ORCA_USER_DATA_PATH,PATH,PATHEXT,PROCESSOR_ARCHITECTURE,SYSTEMDRIVE,SystemRoot,TEMP,TMP,USERDOMAIN,USERNAME,USERPROFILE,WINDIR` | — |
+| F11 | workspace.list에 봇 홈이 나옴 | 됨 | 같음 | `bots 5 ws.list rows under .orca/bots 5` | — |
+| F12 | workspace.open으로 열림 | 됨 | 같음 | `workspace.open result={"opened":true}` | — |
+| F13 | workspace.list id와 worktree ps id | 모름 | 다름 | `psRows: 32, wsRows: 32, psIdInWsList: 6, psPathInWsList: 32, sameIdWhenPathMatches: 6` | 10 |
+| F14 | 프레임 안 복사(execCommand) | 됨(누를 때) | 같음 | `copy-exec returned=true marker=bot-board-probe-exec-<n>` | — |
 | F15 | 결정 대기 question 실제 값 | 코드에서 본 모양과 같음 | 같음 | `"question":{"eventId":"string","text":"string","gist":"string","decisions":[{"question":"string","replies":[{"label":"string","recommended":"boolean"}]}]}` | — |
 | F16 | 항목 links의 kind 값 | `dispatch`, `pr`, `automation` | 다름 | `link kinds [ 'url', 'pr', 'automation', 'dispatch' ]` | 5.1 |
 | X1 | 매니페스트 events 표기 | `{ "event": … }` | 다름 | `contributes.events[0].on: must be one of "workspace.created", …; contributes.events[0]: unknown key "event"` | 4.3 |
 | X2 | backgroundSeconds 범위 표현 | 0, 60~600을 매니페스트로 표현 | 다름 | `contributes.settings[2]: unknown key "oneOf"` | 5.4 |
-| X3 | 여러 개 고르기 질문(--multi)의 JSON 표현 | 질문 객체의 `multi: true` | 확인 못 함(관찰 데이터 없음) | `decision keys { question: 3, replies: 3 } reply keys { label: 9, recommended: 9 }` | — |
-| X4 | 기다리는 중 항목의 status 값 | `waiting` | 같음 | `status {"from":"planned","to":"waiting","note":"string"}` | — |
-| X5 | 기다리는 중 항목의 wait 모양 | `wait: { note }`(#4 추론) | 확인 못 함(관찰 데이터 없음) | `118 { 'done madeBy=null wait=null multi=-': 114, 'canceled madeBy=null wait=null multi=-': 4 }` | — |
-| X6 | 다른 봇이 만든 항목의 madeBy 모양 | `madeBy: null`(#4 관찰) | 확인 못 함(관찰 데이터 없음) | `madeBy "null"` | — |
+| X3 | 여러 개 고르기 질문(--multi)의 JSON 표현 | 질문 객체의 `multi: true` | 확인 못 함(관찰 데이터 없음) | `decisions multi absent×2` | — |
+| X4 | 기다리는 중 항목의 status 값 | `waiting` | 같음 | `status planned×2 waiting×1 needs_you×2 done×114 canceled×4` | — |
+| X5 | 기다리는 중 항목의 wait 모양 | `wait: { note }`(#4 추론) | 다름 | `wait null×122 {"text":"string","at":"number"}×1` | 5.1 |
+| X6 | 다른 봇이 만든 항목의 madeBy 모양 | `madeBy: null`(#4 관찰) | 확인 못 함(관찰 데이터 없음) | `madeBy null×123` | — |
 
 ## 항목별 메모
 
-- **F1~F8, F10~F12, F14**: 패널과 worker 안에서만 볼 수 있는 값입니다. `tools/probe/`의 패널은 인라인 스크립트(평범한 JavaScript)로 먼저 로그를 남기고 `main.ts`가 `../shared/outside.ts`를 불러오므로, `main.ts NOT loaded after 3s` 줄이 나오면 F1·F2가 `다름`입니다. 사이드바 접기·창 숨기기·다른 탭·패널 닫기는 사람이 손으로 해야 하고, 각 조작 뒤의 `visibilitychange`·`hb …`(10초마다)·`hold abort …` 줄로 판정합니다. 다시 재는 순서는 그 폴더의 README에 있습니다.
-- **F9**: Orca 앱 프로세스가 띄운 플러그인 worker 프로세스(`plugin-host-entry.js`를 실행하는 프로세스)의 실행 파일이 Orca 앱 실행 파일(`Orca.exe`)이었습니다(측정). Node의 `process.execPath`는 그 프로세스의 실행 파일 경로이므로 worker 안의 값도 같다고 봅니다(추론: 확인용 worker 안에서 값을 직접 찍지는 못함). 같은 폴더 아래 `resources\bin\orca.exe`도 있었습니다(`Test-Path` → `True`). 그래서 12.2절의 실행 파일 후보 2번은 그대로 둡니다.
-- **F13**: `worktree ps`의 `worktreeId`는 `<저장소 uuid>::<경로>`(Git worktree) 또는 `folder:<uuid>`(폴더) 꼴입니다(측정). `workspace.list`의 id와 같은지는 재지 못했습니다. 호스트 API 타입 설명은 이벤트의 `workspaceId`와 따로 `workspaceListId`("`workspace.list`가 주는 id")를 두므로 둘이 다를 수 있습니다(추측). 설계는 이미 경로로 맞추므로(10절) 결과와 상관없이 바꿀 것이 없습니다.
-- **F11 관련 관찰**: `bot list`(`id, name, agent, paused, linked, specialty, chats{count, home}`)와 `bot chats`(`id, title, lastActivityAt, lastAsked, lastSaid, home, self, closed`)에는 봇 홈 **경로**가 없습니다(측정). 10절의 "`workspace.list`에서 봇 홈 경로와 같은 것을 찾음"은 경로를 어디서 얻는지가 아직 정해지지 않았습니다. 이동을 만드는 이슈에서 정해야 합니다.
+- **F1, F2**: 패널이 뜰 때마다(7번) 인라인 스크립트 다음에 `main.ts`가 불렸고, `main.ts`가 패널 폴더 밖의 `../shared/outside.ts`를 불러 그 값을 찍었습니다. 타입 표기가 든 `.ts`가 빌드 없이 돌았습니다(측정).
+- **F3~F6 공통**: 측정 내내 `visibilitychange`·`pagehide`·`resize`가 한 번도 오지 않았고, 찍힌 `document.visibilityState`는 19줄 모두 `visible`(`hidden=false`)이었습니다(측정). 대신 패널 문서가 **7번 새로 떴습니다**(`boot` 줄 7개, 문서마다 걸어 둔 요청이 `seq=1`부터 다시 시작). 가려졌던 패널이 돌아올 때마다 이전 문서는 버려지고 새 문서가 `visible` 상태로 시작한 것입니다(측정). 조작별로 나누면:
+  - **F3 사이드바 접기**: 첫 문서는 10초마다 오던 `hb`가 01:32:40 뒤로 끊겼고, 01:33:18에 새 문서가 떴습니다. 그 사이에 `visibilitychange`는 없었습니다(측정). 끊긴 틈이 사이드바를 접은 동안이라는 것은 조작 순서에서 본 것입니다(추론).
+  - **F4 창 숨기기**: 01:33:18~01:33:27에 문서가 네 번 새로 떴습니다(앞의 셋은 1~6초 만에 다시 바뀜). 창 최소화가 이 가운데 어느 것인지, 최소화만으로 문서가 버려지는지는 로그로 가를 수 없습니다(추측). 다만 이 시간대 전체에 `visibilitychange`가 0건이므로 "창을 숨겨도 오지 않는다"는 판정은 그대로입니다(측정).
+  - **F5 다른 탭**: 01:33:27에 뜬 문서는 01:33:37의 `hb`를 마지막으로 끊겼고 01:33:52에 새 문서가 떴습니다(측정). 그 사이 `visibilitychange`는 없었습니다.
+  - **F6 패널 닫기**: 마지막 문서는 01:42:02의 복사 줄을 끝으로 소식이 없고(01:42:09에 와야 할 `hb`도 없음), 닫힐 때 `visibilitychange`·`pagehide` 줄이 오지 않았습니다(측정).
+  - 그래서 17절 "다르면" 열대로 **보임 판단을 "최근 30초 안에 포인터·키 입력이 있었는지"로** 바꿨습니다(8.5). 창을 최소화해도 문서가 살아 있을 수 있어(F4, 추측) 소식만으로는 보임을 알 수 없기 때문입니다.
+- **F7**: 패널 문서 7개가 건 요청 7개가 모두 100초를 다 채워 worker가 답했고(`after=100002~100025ms`), `hold abort` 줄은 0개였습니다(측정). 패널을 닫은 01:42:05 무렵 뒤에도 그 문서의 요청은 01:43:39에 100초를 채워 답했습니다. 받을 문서가 이미 없으므로 패널 쪽 `hold resolved/rejected` 줄도 0개입니다. Orca는 패널이 닫히거나 문서가 버려져도 그 요청의 `signal`을 끊지 않습니다. 17절 "다르면" 열대로 열림 판단을 **15초 소식 + 45초 받침만으로** 바꾸고 `presence.hold`를 뺐습니다(4.1, 8.5, 9).
+- **F7 관련 관찰(유휴 정리)**: 마지막 요청이 끝난 01:35:32에서 약 6분 뒤인 01:41:23에 Orca가 `worker reaped after idle period`를 찍고 worker를 정리했습니다(측정, 한 번). 걸어 둔 요청이 없어졌으므로, 패널이 모두 닫힌 동안 "안 보임" 단계의 폴링이 이어진다고 기대할 수 없습니다. 8.5에 적었습니다. 이 플러그인 worker에는 타이머가 없었으므로, 타이머로 폴링하는 worker도 정리되는지는 재지 않았습니다.
+- **F8**: 포인터를 누를 때마다(15번) `setPointerCapture` 뒤 `captured=true`, `gotpointercapture`, `lostpointercapture`가 짝을 맞췄고 `pointercancel`은 0번이었습니다. 패널 밖까지 끈 3번은 프레임 밖에서도 `pointermove`가 계속 왔고(14~27개), 프레임 밖에서 놓은 `pointerup`도 받았습니다(측정). `gotpointercapture`는 `pointerdown` 뒤 57~173ms에 왔습니다. 7.2절은 그대로 둡니다.
+- **F9**: worker 안에서 직접 찍은 `process.execPath`의 파일 이름이 `Orca.exe`였고, 그 폴더의 `resources\bin\orca.exe`가 있었습니다(`cliBesideExec=true`, 측정). 앞 측정(프로세스 표)과 같습니다. 12.2절의 실행 파일 후보 2번은 그대로 둡니다.
+- **F10**: worker가 받은 환경 변수는 위 21개 이름이었습니다(값은 적지 않음, 두 번 활성화 모두 같음, 측정). `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, `ORCA_USER_DATA_PATH`, `ELECTRON_RUN_AS_NODE`가 있고 `ORCA_ENVIRONMENT`, `ORCA_PAIRING_CODE`는 없습니다. 12.2절 자식 환경 규칙(없을 때만 채움, `ORCA_USER_DATA_PATH` 유지, `ELECTRON_RUN_AS_NODE` 등 지움)이 이 목록과 어긋나지 않으므로 `같음`으로 적었습니다. 토큰처럼 보이는 이름은 없었습니다.
+- **F11**: `workspace.list`는 32줄이었고 줄마다 `id, kind, name, project, projectId, path, branch, hostId`가 있습니다. 봇 5개마다 `kind: "folder"`, id `folder:<uuid>`, 경로 `<home>\.orca\bots\<slug>`인 줄이 하나씩 있고, 그 줄의 `name`은 봇 이름과 하나씩 맞았습니다. 이 줄들은 `project`, `projectId`, `branch`, `hostId`가 `null`입니다. `folder:` 뒤의 uuid는 봇 id가 아닙니다(측정). `worktree ps`에서도 이 경로의 줄은 `bot` 칸에 봇 **이름**(문자열)을 줍니다. 봇 id로 홈 경로를 바로 얻는 곳은 여전히 없습니다. 이동을 만드는 이슈에서 이름으로 맞출지 정해야 합니다.
+- **F12**: 봇 홈 작업공간 하나의 id로 `workspace.open`을 한 번 불렀고 `{"opened":true}`가 왔습니다. 부르기 전 `worktree ps`에서 `isActive: false`였던 그 경로가 부른 뒤 `isActive: true`가 됐습니다(측정).
+- **F13**: 같은 경로 32개를 맞춰 보면, 폴더 작업공간 6개는 두 id가 같고 Git worktree 26개는 다릅니다. `worktree ps`는 `<uuid>::<path>`, `workspace.list`는 `identity:wt2:local:<uuid>` 꼴입니다(측정). 경로는 32개 모두 맞았습니다. 10절은 이미 경로로 맞추므로 동작은 같고, id로 맞추면 안 된다는 것과 그 이유를 10절에 적었습니다.
+- **F14**: `execCommand('copy')`는 세 번 모두 `true`를 돌려줬고, 측정 뒤 운영체제 클립보드를 한 번 읽어 마지막 마커와 같음을 확인했습니다(측정). 같은 프레임에서 `navigator.clipboard.writeText`는 세 번 모두 `NotAllowedError: … Write permission denied`로 거절됐습니다(측정). 복사는 `execCommand('copy')`로 해야 합니다. 10절에 적었습니다.
 - **F15**: 열린 항목 4건과 `bot item show` 1건에서 `question`은 `eventId, text, gist, decisions[{question, replies[{label, recommended}]}]`였습니다(측정). 5.1절의 정규화 모델과 키가 맞습니다. 선택지에 설명이 없을 때 `detail` 키는 아예 없고, 한 개 고르기 질문에는 `multi` 키가 없습니다. `guards.ts`는 `detail`이 없으면 비우고 `multi`가 없으면 `false`로 읽어야 합니다.
 - **F16**: 실제 `links[].kind`에 `url`이 있습니다(측정). 5.1절의 `links.kind`에 `'url'`을 더했습니다. 데모와 `guards.ts`는 후속 이슈가 맞춥니다.
-- **X1**: 검증기는 `events` 항목에서 `event` 키를 거절하고 `on`을 요구합니다(#1과 같은 결과, 이번에 다시 잼). 4.3절 예시를 `{ "on": … }`로 고쳤습니다.
+- **X1**: 검증기는 `events` 항목에서 `event` 키를 거절하고 `on`을 요구합니다(#1과 같은 결과, 다시 잼). 4.3절 예시를 `{ "on": … }`로 고쳤습니다.
 - **X2**: 설정 항목의 `oneOf`, `anyOf`, `exclusiveMinimum`은 모두 `unknown key`로 거절됩니다(측정). 정수 `enum`은 거절되지 않지만 낱개 값만 늘어놓을 수 있어 60~600 범위를 나타낼 수 없습니다. 5.4절을 "설정 화면은 0~600을 받고 worker가 1~59를 처리(#7)"로 고쳤습니다.
-- **X3**: 열린 항목 4건과 닫힌 항목 118건, 그리고 `bot item show`의 질문 이벤트(`ask: {context, questions[{prompt, options[{label}], recommended}]}`) 어디에도 여러 개 고르기 질문이 없었습니다. 한 개 고르기 질문의 `decisions[]`에는 `multi` 키가 없습니다(측정). 여러 개 고르기일 때 `multi: true`가 붙는지는 관찰하지 못했습니다.
-- **X4**: 지금 기다리는 중인 항목은 없었지만, `bot item show`의 상태 이벤트에 `"to":"waiting"`과 `"note":"string"`이 있었습니다(측정). JSON의 상태 값은 밑줄 꼴(`needs_you`, `in_progress`, `waiting`)이고, CLI 인자 값(`--status needs-you`)과는 다릅니다.
-- **X5**: 항목의 `wait`는 관찰한 122건 모두 `null`이었습니다. 기다리는 이유는 상태 이벤트의 `note`(문자열)로 남습니다. 항목에 붙는 `wait` 객체의 키는 관찰하지 못했습니다. 5.1절의 `wait: { text, at }`와 #4의 `wait: { note }` 가운데 어느 쪽인지는 기다리는 중 항목이 생겼을 때 다시 봅니다.
-- **X6**: 관찰한 122건 모두 `madeBy: null`이었습니다. 다른 봇이 만든 항목이 없어 `null`이 아닐 때의 모양은 관찰하지 못했습니다.
+- **X3**: 봇 5개의 항목 123건(닫힌 것 포함, 다음 쪽 없음)에서 결정 질문은 2개였고 둘 다 `multi` 키가 없는 한 개 고르기 질문이었습니다(측정). 여러 개 고르기일 때 `multi: true`가 붙는지는 관찰하지 못했습니다.
+- **X4**: 기다리는 중 항목 1건의 `status`가 `"waiting"`이었습니다(측정). JSON의 상태 값은 밑줄 꼴(`needs_you`, `in_progress`, `waiting`)이고, CLI 인자 값(`--status needs-you`)과는 다릅니다.
+- **X5**: 기다리는 중 항목 1건의 `wait`는 `{ text: string, at: number }`였고, 나머지 122건은 `null`이었습니다(측정). #4가 데모에서 추론한 `wait: { note }`는 틀렸습니다. 5.1절의 `wait: null | { text: string; at: number }`가 맞으므로 모양은 그대로 두고, 실측임과 `note`가 아님을 5.1절에 적었습니다. 데모와 `guards.ts`는 후속 이슈가 `{ text, at }`로 맞춥니다.
+- **X6**: 123건 모두 `madeBy: null`이었습니다. 다른 봇이 만든 항목이 없어 `null`이 아닐 때의 모양은 관찰하지 못했습니다.
 
 ## 결정
 
-- `다름`인 F16·X1·X2는 설계서의 해당 절(5.1, 4.3, 5.4)을 이 브랜치에서 고쳤습니다. 17절 표에 결과 열을 더하고 이 문서를 가리키게 했습니다.
-- `확인 못 함`인 항목은 설계를 바꾸지 않습니다. 17절 표의 "다르면" 열이 받침 설계이므로, 다시 잰 결과가 `다름`이면 그 열대로 고칩니다.
-- `확인 못 함(확인용 플러그인을 불러오지 않음)` 항목은 사람이 `tools/probe/`를 불러온 뒤 다시 재야 합니다. 패널을 만드는 이슈(보임 감지·드래그·복사)를 시작하기 전에 재는 것이 좋습니다.
+- `다름`인 항목은 설계서의 해당 절을 이 브랜치에서 고쳤습니다: F3~F7은 4.1(Presence), 8.2(안 보임 조건, F3~F6), 8.5(열림·보임 감지), 9(`presence.hold` 삭제, `presence.report` 입력), 15(Presence 테스트), F13은 10(id 대신 경로), F16·X5는 5.1, X1은 4.3, X2는 5.4. `같음`인 F14에서 함께 본 클립보드 API 거절은 10절에 복사 방법으로 적었습니다. 17절 표의 결과 열을 이 문서에 맞췄습니다.
+- `확인 못 함`인 X3·X6은 설계를 바꾸지 않습니다. 여러 개 고르기 질문이나 다른 봇이 만든 항목이 생기면 `orca bot item list --all --json`으로 다시 봅니다.
+- `tools/probe/`는 다시 잴 수 있게 저장소에 남깁니다. 유휴 정리(F7 관련 관찰)는 폴링을 만드는 이슈에서 타이머가 있는 worker로 다시 재야 합니다.
