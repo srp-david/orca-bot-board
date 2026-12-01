@@ -78,9 +78,35 @@ function getAt(root: unknown, path: (string | number)[]): string {
   return node as unknown as string
 }
 
-/** The hub demo with a failure on every source, so error codes and messages are planted too. */
+/** Raw fields typed `string | null` in src/model/guards.ts that the demo data leaves null. */
+const OPTIONAL_STRINGS = new Set([
+  'answers', 'detail', 'from', 'lastAsked', 'lastSaid', 'nextCursor', 'note', 'outcome', 'payload', 'status', 'text',
+  'thread_id', 'to',
+])
+
+/**
+ * Gives every optional string the demo leaves empty a value, and every decision reply a `detail`,
+ * so that planting reaches the fields the demo never fills.
+ */
+function fillOptionalStrings(value: unknown): void {
+  if (Array.isArray(value)) value.forEach(fillOptionalStrings)
+  else if (typeof value === 'object' && value !== null) {
+    const record = value as Record<string, unknown>
+    if ('label' in record && typeof record.recommended === 'boolean' && !('detail' in record)) record.detail = 'reply detail'
+    for (const [key, v] of Object.entries(record)) {
+      if (v === null && OPTIONAL_STRINGS.has(key)) record[key] = `optional ${key}`
+      else fillOptionalStrings(v)
+    }
+  }
+}
+
+/**
+ * The hub demo with its optional strings filled and a failure on every source, so error codes and
+ * messages are planted too.
+ */
 function hubWithErrors(): { raw: RawInput; baseTime: number } {
   const { raw, baseTime } = loadRaw('hub')
+  fillOptionalStrings(raw)
   const error = () => ({ code: 'timeout', message: 'read timed out' })
   for (const source of ['bots', 'worktrees', 'automations', 'inbox', 'workers'] as const) raw[source]!.error = error()
   for (const source of ['items', 'itemDetails', 'work', 'chats'] as const) {
@@ -109,6 +135,22 @@ for (const scenario of SCENARIOS) {
     assert.ok(!JSON.stringify(snap).includes('/demo/'), 'worktree paths are not carried over')
   })
 }
+
+test('planting reaches the optional strings the demo leaves empty', () => {
+  const fields = stringFields(hubWithErrors().raw).map((path) => path.join('.'))
+  const reached = (pattern: RegExp) => fields.some((f) => pattern.test(f))
+  for (const pattern of [
+    /^items\.[^.]+\.data\.items\.\d+\.question\.decisions\.\d+\.replies\.\d+\.detail$/,
+    /^items\.[^.]+\.data\.items\.\d+\.links\.\d+\.(state|title)$/,
+    /^chats\.[^.]+\.data\.chats\.\d+\.lastSaid$/,
+    /^inbox\.data\.messages\.\d+\.payload$/,
+    /^workers\.data\.workers\.\d+\.(workspace|outcome)$/,
+    /^worktrees\.data\.worktrees\.\d+\.displayName$/,
+    /^worktrees\.data\.worktrees\.\d+\.agents\.\d+\.(agentType|taskTitle)$/,
+  ]) {
+    assert.ok(reached(pattern), String(pattern))
+  }
+})
 
 test('a path planted in any one string field of the input leaves no path in the snapshot', () => {
   const { raw: base, baseTime } = hubWithErrors()

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RawInput } from '../src/model/snapshot.ts'
-import { build } from '../src/model/snapshot.ts'
+import { agentKey, build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { loadRaw } from './snapshot-fixtures.ts'
 
@@ -23,6 +23,8 @@ const hubItems = (raw: RawInput) => raw.items![hubId(raw)]!.data!.items
 const firstMessage = (raw: RawInput) => raw.inbox!.data!.messages[0]
 const flowOf = (snap: Snapshot, raw: RawInput) => snap.flows.find((f) => f.id === firstMessage(raw).id)
 const decisionItem = (snap: Snapshot) => snap.items.find((i) => i.number === 1)
+const linkedItem = (raw: RawInput) => hubItems(raw).find((i) => i.number === 7)!
+const firstWorker = (raw: RawInput) => raw.workers!.data!.workers[0]
 
 /** Hub's first item (#1) is its needs-you decision; bot-e (bot 6) owns the waiting item. */
 const FIELDS: Field[] = [
@@ -49,6 +51,46 @@ const FIELDS: Field[] = [
   { name: 'Flow.subject', limit: 120, set: (r, t) => { firstMessage(r).subject = t }, get: (s) => s.flows.find((f) => f.id === 'msg_002001')?.subject },
   { name: 'Flow.firstLine', limit: 160, set: (r, t) => { firstMessage(r).body = t }, get: (s) => s.flows.find((f) => f.id === 'msg_002001')?.firstLine },
   { name: 'Automation.name', limit: 160, set: (r, t) => { r.automations!.data!.automations[0].name = t }, get: (s) => s.automations[0].name },
+  // Optional or seldom-filled text the demo leaves empty or short.
+  { name: 'Bot.provider', limit: 160, set: (r, t) => { r.bots!.data!.bots[0].agent = t }, get: (s) => s.bots[0].provider },
+  {
+    name: 'Item.question.decisions[].question',
+    limit: 160,
+    set: (r, t) => { hubItems(r)[0].question!.decisions[0].question = t },
+    get: (s) => decisionItem(s)?.question?.decisions[0].question,
+  },
+  {
+    name: 'Item.question.decisions[].replies[].detail',
+    limit: 160,
+    set: (r, t) => { hubItems(r)[0].question!.decisions[0].replies[0].detail = t },
+    get: (s) => decisionItem(s)?.question?.decisions[0].replies[0].detail,
+  },
+  {
+    name: 'Item.links[].state',
+    limit: 160,
+    set: (r, t) => { linkedItem(r).links[0].state = t },
+    get: (s) => s.items.find((i) => i.number === 7)?.links[0].state,
+  },
+  {
+    name: 'Item.links[].title',
+    limit: 160,
+    set: (r, t) => { linkedItem(r).links[0].title = t },
+    get: (s) => s.items.find((i) => i.number === 7)?.links[0].title,
+  },
+  { name: 'Agent.provider', limit: 160, set: (r, t) => { r.worktrees!.data!.worktrees[0].agents[0].agentType = t }, get: (s) => s.agents[0].provider },
+  { name: 'Agent.workspace (workspace agent)', limit: 160, set: (r, t) => { r.worktrees!.data!.worktrees[0].displayName = t }, get: (s) => s.agents[0].workspace },
+  {
+    name: 'Agent.workspace (worker)',
+    limit: 160,
+    set: (r, t) => { firstWorker(r).workspace = t },
+    get: (s) => s.agents.find((a) => a.key === agentKey('worker', 'ctx_200061'))?.workspace,
+  },
+  {
+    name: 'SourceStatus.error.code',
+    limit: 160,
+    set: (r, t) => { r.inbox!.error = { code: t, message: 'read timed out' } },
+    get: (s) => s.sources.find((x) => x.source === 'inbox')?.error?.code,
+  },
   {
     name: 'SourceStatus.error.message',
     limit: 160,
@@ -81,4 +123,10 @@ test('the flow subject field picked above is the first inbox message', () => {
   const { raw, baseTime } = loadRaw('hub')
   assert.equal(firstMessage(raw).id, 'msg_002001')
   assert.ok(flowOf(build(raw, null, baseTime, null), raw))
+})
+
+test('the link and worker picked above exist in the hub demo', () => {
+  const { raw } = loadRaw('hub')
+  assert.equal(linkedItem(raw).links.length, 1)
+  assert.equal(firstWorker(raw).dispatchId, 'ctx_200061')
 })
