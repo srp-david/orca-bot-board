@@ -62,11 +62,49 @@ const LIMIT = {
 } as const
 
 /**
- * Where a local path starts: a drive letter (`C:\`, `c:/`), a UNC share (`\\server\`, or
- * `//server/` as Windows also takes it, but not the `//` after a URL scheme's colon), a folder
- * under a home (`/Users/`, `/home/`, `/root/`) or `~/`.
+ * Where a local path starts, whatever comes before it (`-I`, `/I`, `--out=`, `(`, a letter...):
+ * a drive letter (`C:\`, or `c:/` not followed by another `/`, so the `s://` of `ssh://` is not
+ * one), a UNC share (`\\server\`, or `//server/` as Windows also takes it, unless right after a
+ * URL scheme's colon), a folder under a home (`/Users/`, `\Users\`, `/home/`, `/root/`) or `~/`.
  */
-const PATH_START = String.raw`(?:(?<![A-Za-z0-9])[A-Za-z]:[\\/]|(?:\\\\|(?<![\w:/])//)[^\s\\/]+[\\/]|(?<![\w.%-])[\\/](?:Users|home|root)[\\/]|(?<![\w.~-])~[\\/])`
+const PATH_START = String.raw`(?:[A-Za-z]:(?:\\|/(?!/))|(?:\\\\|(?<![A-Za-z][A-Za-z0-9+.\-]*:)//)[^\s\\/]+[\\/]|[\\/](?:Users|home|root)[\\/]|~[\\/])`
+
+/** A bare path runs from its start to a space, a quote, `<` or `>`; `pathLength` then cuts it. */
+const BARE_PATH = String.raw`${PATH_START}[^\s"'${'`'}<>]*`
+
+/** Sentence marks that, at a path's end, belong to the sentence and not to the path. */
+const SENTENCE_MARKS = ',;:.!?'
+
+/**
+ * How much of a bare path match is the path. Brackets and parentheses are part of a folder name
+ * (`C:\p\[id]\b.ts`, `rev(1)`), but a `)` or `]` with no opener before it in the path closes
+ * something outside (`[file](C:/x)`), so the path ends there. Sentence marks at its end are left
+ * out too (`open C:\x.ts: denied`). The start itself ends in a slash, so it is never cut.
+ */
+function pathLength(match: string): number {
+  const open = { '(': 0, '[': 0 }
+  let end = match.length
+  for (let i = 0; i < match.length; i++) {
+    const c = match[i]
+    if (c === '(' || c === '[') open[c]++
+    else if (c === ')' || c === ']') {
+      const opener = c === ')' ? '(' : '['
+      if (open[opener] === 0) {
+        end = i
+        break
+      }
+      open[opener]--
+    }
+  }
+  while (SENTENCE_MARKS.includes(match[end - 1])) end--
+  return end
+}
+
+/**
+ * A bare path match shown as `~` and, after it, what `pathLength` left out, scanned again by
+ * `hide` (it can hold another path: `[a](C:/x)[b](D:/y)`).
+ */
+const hideBare = (match: string, hide: (rest: string) => string): string => `~${hide(match.slice(pathLength(match)))}`
 
 /**
  * The characters a URL in text may hold: RFC 3986's, less the quote `'`, `)` and `]`, since a
@@ -81,22 +119,22 @@ const URL_CHARS = String.raw`[A-Za-z0-9\-._~:/?#[@!$&(*+,;=%]*`
  * 2. a `file://` URL, hidden whole;
  * 3. a local path in quotes (`"`, `'`, `` ` ``), hidden up to the closing quote, so a folder name
  *    with a space goes too;
- * 4. a bare local path, hidden up to the next space, quote, bracket or colon.
+ * 4. a bare local path, hidden as far as `pathLength` says.
  * A hidden part becomes `~` (design 11, 12.4), so what is left never looks like a path again.
  */
 const PATH_OR_URL = new RegExp(
   [
-    String.raw`(\bhttps?://${URL_CHARS})`,
-    String.raw`\bfile://${URL_CHARS}`,
+    String.raw`(https?://${URL_CHARS})`,
+    String.raw`file://${URL_CHARS}`,
     String.raw`(["'${'`'}])${PATH_START}[^\r\n]*?\2`,
-    String.raw`${PATH_START}[^\s'"${'`'}<>|()[\]{},;:]*`,
+    String.raw`(${BARE_PATH})`,
   ].join('|'),
   'gi',
 )
 
 const hidePaths = (text: string): string =>
-  text.replace(PATH_OR_URL, (_match, url: string | undefined, quote: string | undefined) =>
-    url !== undefined ? url : quote !== undefined ? `${quote}~${quote}` : '~',
+  text.replace(PATH_OR_URL, (_match, url: string | undefined, quote: string | undefined, bare: string | undefined) =>
+    url !== undefined ? url : quote !== undefined ? `${quote}~${quote}` : bare !== undefined ? hideBare(bare, hidePaths) : '~',
   )
 
 /** Every text bound for the panel goes through here: paths hidden first, then cut to `max`. */
@@ -685,12 +723,12 @@ function contentOf(snapshot: Snapshot): string {
 /**
  * The second guard on paths, written apart from `PATH_OR_URL` so that a fault there is not
  * repeated here: an http(s) URL ends at a space, a quote, `)`, `]`, `<`, `>` or a backslash, and in
- * what is left any local path shape (`PATH_START`) is hidden up to the next space, quote or bracket.
+ * what is left any local path (`BARE_PATH`, cut by `pathLength`) is hidden.
  */
-const SWEEP = new RegExp(
-  String.raw`(\bhttps?://[^\s"'${'`'})\]<>\\]*)|${PATH_START}[^\s"'${'`'}<>()[\]{}]*`,
-  'gi',
-)
+const SWEEP = new RegExp(String.raw`(https?://[^\s"'${'`'})\]<>\\]*)|${BARE_PATH}`, 'gi')
+
+const sweepText = (text: string): string =>
+  text.replace(SWEEP, (match, url: string | undefined) => url ?? hideBare(match, sweepText))
 
 /**
  * Every string in the built Snapshot once more (design 11, 12.4). Each text was already cleaned on
@@ -698,7 +736,7 @@ const SWEEP = new RegExp(
  * not reach the panel. Hiding only shortens text, so the size limit still holds.
  */
 function sweep<T>(value: T): T {
-  if (typeof value === 'string') return value.replace(SWEEP, (_m, url: string | undefined) => url ?? '~') as T
+  if (typeof value === 'string') return sweepText(value) as T
   if (Array.isArray(value)) return value.map(sweep) as T
   if (typeof value === 'object' && value !== null) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sweep(v)])) as T

@@ -16,15 +16,27 @@ const FORBIDDEN_KEYS = new Set([
 ])
 
 /**
- * Local path shapes: drive letter, UNC (`\\server\` or `//server/`, but not the `//` after a URL
- * scheme's colon), under a home folder, and `~/`.
+ * Local path shapes, found whatever comes before them (`-I`, `/I`, `=`, a letter...): a drive
+ * letter (`C:\`, or `c:/` not followed by another `/`, so the `s://` of `ssh://` is not one), UNC
+ * (`\\server\`, or `//server/` unless right after a URL scheme's colon), a folder under a home
+ * (`/home/`, `/Users/`, `\Users\`, `/root/`) and `~/`. Written apart from the product's rule on
+ * purpose, so a fault there is caught here.
  */
 const PATH_SHAPES: [string, RegExp][] = [
-  ['drive', /(?<![A-Za-z0-9])[A-Za-z]:[\\/]/],
-  ['unc', /(?:\\\\|(?<![\w:/])\/\/)[^\s\\/]+[\\/]/],
-  ['home', /(?<![\w.%-])[\\/](?:Users|home)[\\/][^\s\\/]+/i],
-  ['tilde', /(?<![\w.~-])~[\\/]/],
+  ['drive', /[A-Za-z]:(?:\\|\/(?!\/))/],
+  ['unc', /(?:\\\\|(?<![A-Za-z][A-Za-z0-9+.-]*:)\/\/)[^\s\\/]+[\\/]/],
+  ['home', /[\\/](?:Users|home|root)[\\/]/i],
+  ['tilde', /~[\\/]/],
 ]
+
+/** An http(s) URL in text runs to a space, a quote, `)`, `]`, `<`, `>` or a backslash; it is not a local path. */
+const HTTP_URL = /https?:\/\/[^\s"'`)\]<>\\]*/gi
+
+/** The path shapes left in a text once its http(s) URLs are taken out. */
+function pathShapesIn(text: string): string[] {
+  const rest = text.replace(HTTP_URL, ' ')
+  return PATH_SHAPES.filter(([, pattern]) => pattern.test(rest)).map(([shape]) => shape)
+}
 
 const SAMPLE_PATHS = [
   'C:\\Users\\example\\work\\repo',
@@ -52,8 +64,7 @@ function leaks(snap: Snapshot): string[] {
   const found: string[] = []
   walk(snap, (key, text, at) => {
     if (key !== null && FORBIDDEN_KEYS.has(key)) found.push(`forbidden key ${at}`)
-    const checked = key ?? text ?? ''
-    for (const [shape, pattern] of PATH_SHAPES) if (pattern.test(checked)) found.push(`${shape} path at ${at}`)
+    for (const shape of pathShapesIn(key ?? text ?? '')) found.push(`${shape} path at ${at}`)
   })
   return found
 }
@@ -343,4 +354,118 @@ test('a link whose ref is an https URL followed by a local path is dropped', () 
   hubItem.links = [link('https://example.org/guide)[file](C:/Users/example/private/brief.txt)'), link('https://example.org/guide')]
   const snap = build(raw, null, baseTime, null)
   assert.deepEqual(snap.items.find((i) => i.number === 7)!.links.map((l) => l.ref), ['https://example.org/guide'])
+})
+
+test('the leak check finds a path right after an option or any other text, and not in URLs or plain colons', () => {
+  for (const text of ['cc -I/home/example/x', 'cl /IC:\\build\\x', '--out=d:/data/x', 'x~/notes', 'a\\\\fileserver\\share', '-I//fileserver/share/x']) {
+    assert.ok(pathShapesIn(text).length > 0, text)
+  }
+  for (const text of ['https://example.org/~/guide', 'https://example.org/a:/b', 'ssh://host/path', 'a/b', '1:2', 'ratio 3:4', 'at 12:30']) {
+    assert.deepEqual(pathShapesIn(text), [], text)
+  }
+})
+
+/** The review's six cases (a mail's first line in), with the line the panel gets. */
+const REVIEW_CASES: [string, string, string][] = [
+  ['an https URL and a short slash text', 'see https://example.org/~/guide and a/b', 'see https://example.org/~/guide and a/b'],
+  ['a path after an option and a space', 'cc -I /home/example/private/include', 'cc -I ~'],
+  ['a POSIX path joined to -I', 'cc -I/home/example/private/include', 'cc -I~'],
+  ['a Windows path joined to /I', 'cl /IC:\\build\\private\\include', 'cl /I~'],
+  ['a bare Windows path with a bracketed folder', 'C:\\project\\src\\[id]\\billing.ts', '~'],
+  ['the same path in quotes', '"C:\\project\\src\\[id]\\billing.ts"', '"~"'],
+]
+
+for (const [name, body, shown] of REVIEW_CASES) {
+  test(`${name}: a mail's first line becomes ${JSON.stringify(shown)}`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    const message = raw.inbox!.data!.messages[0]
+    message.body = body
+    const snap = build(raw, null, baseTime, null)
+    assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown)
+    assert.deepEqual(leaks(snap), [])
+  })
+}
+
+test('text that only looks a little like a path stays as it is', () => {
+  const kept = [
+    'https://example.org/~/guide',
+    'https://example.org/a:/b',
+    'ssh://host/path',
+    'a/b',
+    '1:2',
+    'ratio 3:4',
+    'and/or 1/2',
+    'at 12:30',
+  ]
+  const { raw, baseTime } = loadRaw('hub')
+  const message = raw.inbox!.data!.messages[0]
+  message.body = kept.join(' ')
+  raw.bots!.data!.bots[0].specialty = kept.join(' ')
+  const snap = build(raw, null, baseTime, null)
+  assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, kept.join(' '))
+  assert.equal(snap.bots[0].specialty, kept.join(' '))
+})
+
+test('a bracket or parenthesis inside a path is part of it; one that closes from outside is not', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const cases: [string, string][] = [
+    ['[파일](C:/x/y)', '[파일](~)'],
+    ['C:\\p\\[id]\\b.ts', '~'],
+    ['(C:\\p\\(1)\\b.ts) and [/home/example/[id]/b.ts]', '(~) and [~]'],
+    ['open C:\\p\\b.ts: denied, /home/example/x, done.', 'open ~: denied, ~, done.'],
+  ]
+  for (const [text, shown] of cases) {
+    raw.bots!.data!.bots[0].specialty = text
+    assert.equal(build(raw, null, baseTime, null).bots[0].specialty, shown, text)
+  }
+})
+
+/** Made-up names in the generated paths; none may reach the Snapshot. */
+const PRIVATE_FOLDER = 'privdir'
+const FILE_NAME = 'billing'
+const INNER_FOLDERS = ['[slugid]', 'rev(1)', 'v1.2.3', 'my-dir', '문서함']
+const PATH_FORMS: ((folder: string) => string)[] = [
+  (f) => `C:\\Users\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
+  (f) => `d:/data/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+  (f) => `\\\\fileserver\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
+  (f) => `//fileserver/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+  (f) => `/home/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+  (f) => `/Users/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+  (f) => `\\Users\\example\\${PRIVATE_FOLDER}\\${f}\\${FILE_NAME}.ts`,
+  (f) => `~/example/${PRIVATE_FOLDER}/${f}/${FILE_NAME}.ts`,
+]
+const BEFORE_PATH = ['', '-I', '/I', '--include=', '=', ':', '(', '[', '"', 'x']
+const AFTER_PATH = ['', ':', ',', '.', '?', ')', ']']
+
+test('a generated path is hidden whatever comes before it, whatever it holds and whatever punctuation follows it', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const botId = raw.bots!.data!.bots[0].id
+  const item = raw.items![botId]!.data!.items[0]
+  const message = raw.inbox!.data!.messages[0]
+  let combos = 0
+  for (const form of PATH_FORMS) {
+    for (const folder of INNER_FOLDERS) {
+      for (const before of BEFORE_PATH) {
+        for (const after of AFTER_PATH) {
+          const text = `see ${before}${form(folder)}${after} now`
+          const shown = `see ${before}~${after} now`
+          message.body = text
+          item.title = text
+          raw.automations!.error = { code: 'io', message: text }
+          raw.bots!.data!.bots[0].specialty = text
+          const snap = build(raw, null, baseTime, null)
+          const at = JSON.stringify(text)
+          assert.equal(snap.flows.find((f) => f.id === message.id)!.firstLine, shown, at)
+          assert.equal(snap.items.find((i) => i.uid === item.uid)!.title, shown, at)
+          assert.equal(snap.sources.find((s) => s.source === 'automations')!.error!.message, shown, at)
+          assert.equal(snap.bots[0].specialty, shown, at)
+          const all = JSON.stringify(snap)
+          for (const part of ['example', 'fileserver', PRIVATE_FOLDER, FILE_NAME, folder]) assert.ok(!all.includes(part), `${part} left by ${at}`)
+          assert.deepEqual(leaks(snap), [], at)
+          combos++
+        }
+      }
+    }
+  }
+  assert.equal(combos, PATH_FORMS.length * INNER_FOLDERS.length * BEFORE_PATH.length * AFTER_PATH.length)
 })
