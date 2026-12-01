@@ -79,3 +79,30 @@ test('a chat id one bot lists twice still resolves to that bot', () => {
   raw.bots!.data!.bots.reverse()
   assert.deepEqual(fromOf(), { kind: 'bot', botId: a.id })
 })
+
+/** Worker `state`, `liveness`, `outcome` from `orchestration worker-list`, and the agent state shown. */
+const WORKER_STATES: [string, string | null, string | null, string][] = [
+  ['ready', 'live', 'in_progress', 'working'],
+  ['ready', 'live', null, 'working'],
+  ['ready', 'future', 'in_progress', 'unknown'],
+  ['ready', null, 'in_progress', 'unknown'],
+  ['ready', null, null, 'unknown'],
+  ['ready', 'exited', 'success', 'done'],
+  ['ready', 'exited', 'failed', 'failed'],
+  ['ready', 'exited', 'in_progress', 'unknown'],
+  ['ready', 'exited', null, 'unknown'],
+  ['succeeded', 'exited', null, 'done'],
+  ['stopped', 'exited', null, 'done'],
+  ['failed', 'exited', 'failed', 'failed'],
+  ['future', 'live', null, 'unknown'],
+]
+
+for (const [state, liveness, outcome, shown] of WORKER_STATES) {
+  test(`a worker ${state}, liveness ${liveness ?? 'missing'}, outcome ${outcome ?? 'missing'} shows as ${shown}`, () => {
+    const { raw, baseTime } = loadRaw('hub')
+    const worker = raw.workers!.data!.workers[0]
+    Object.assign(worker, { state, liveness, outcome })
+    const agent = build(raw, null, baseTime, null).agents.find((a) => a.key === agentKey('worker', worker.dispatchId))!
+    assert.equal(agent.state, shown)
+  })
+}

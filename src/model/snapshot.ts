@@ -264,11 +264,18 @@ function buildItems(raw: RawInput, index: Index): Item[] {
 const AGENT_STATES: readonly Agent['state'][] = ['working', 'blocked', 'waiting', 'done', 'failed']
 const agentState = (state: string): Agent['state'] => AGENT_STATES.find((s) => s === state) ?? 'unknown'
 
-/** `orchestration worker-list` state, liveness and outcome to one agent state. */
+/**
+ * `orchestration worker-list` state, liveness and outcome to one agent state. A failure in state or
+ * outcome wins, then a finished state. A `ready` worker is working only while its liveness is the
+ * observed `live`; once `exited` its outcome says how it ended, and any other or missing liveness
+ * is unknown.
+ */
 function workerState(worker: RawWorker): Agent['state'] {
   if (worker.state === 'failed' || worker.outcome === 'failed') return 'failed'
   if (worker.state === 'succeeded' || worker.state === 'stopped') return 'done'
-  if (worker.state === 'ready') return worker.liveness === 'exited' ? 'unknown' : 'working'
+  if (worker.state !== 'ready') return 'unknown'
+  if (worker.liveness === 'live') return 'working'
+  if (worker.liveness === 'exited' && (worker.outcome === 'success' || worker.outcome === 'succeeded')) return 'done'
   return 'unknown'
 }
 
