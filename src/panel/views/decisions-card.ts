@@ -60,8 +60,9 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
   const pastToggle = createToggle(document, 'card-toggle', past.el, () => {
     if (view === null) return
     const { item } = view
-    pastOpenFor = isPastOpen(item) ? null : historyKey(item)
-    if (pastOpenFor !== null && deps.history.get(item) === undefined) deps.history.ask(item)
+    const key = historyKey(item)
+    pastOpenFor = pastOpenFor === key ? null : key
+    if (deps.history.get(item) === undefined) deps.history.ask(item)
     update(view)
   })
 
@@ -87,10 +88,6 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
   function say(key: MessageKey) {
     said = { key, at: deps.now() }
     if (view !== null) update(view)
-  }
-
-  function isPastOpen(item: Item) {
-    return pastOpenFor === historyKey(item) && deps.history.get(item) !== undefined
   }
 
   function drawAvatar(bot: Bot | undefined) {
@@ -137,8 +134,9 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
     wholeToggle.update(t('decisions.whole'), whole !== null)
     fillWhole(whole && [whole, decisions, words], () => (whole === null ? [] : createWholeQuestion(document, whole, decisions)))
 
-    pastToggle.update(t('decisions.past'), isPastOpen(item))
-    past.update(isPastOpen(item) ? history : undefined, now)
+    const isPastOpen = pastOpenFor === historyKey(item)
+    pastToggle.update(t('decisions.past'), isPastOpen)
+    past.update(isPastOpen ? history : undefined, now)
 
     const home = bot?.home === true
     setText(move, t('decisions.move'))

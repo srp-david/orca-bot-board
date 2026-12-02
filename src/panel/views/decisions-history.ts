@@ -14,30 +14,19 @@ export type HistoryCache = {
 
 export type HistoryRequest = (botId: string, number: number) => Promise<ItemHistoryAnswer>
 
-const MAX_KEPT = 50
-
 /** A new question of the same item has its own key: what was read for the old one no longer counts. */
 export const historyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? ''}`
 
 export function createHistoryCache(request: HistoryRequest, changed: () => void): HistoryCache {
   const kept = new Map<string, History>()
 
-  function keep(key: string, history: History) {
-    kept.set(key, history)
-    for (const [oldest, { kind }] of kept) {
-      if (kept.size <= MAX_KEPT) return
-      if (kind !== 'reading' && oldest !== key) kept.delete(oldest)
-    }
-  }
-
   async function read(key: string, { botId, number }: Item) {
-    let history: History
+    kept.set(key, { kind: 'reading' })
     try {
-      history = { kind: 'read', answer: await request(botId, number) }
+      kept.set(key, { kind: 'read', answer: await request(botId, number) })
     } catch {
-      history = { kind: 'failed' }
+      kept.set(key, { kind: 'failed' })
     }
-    keep(key, history)
     changed()
   }
 
@@ -46,9 +35,7 @@ export function createHistoryCache(request: HistoryRequest, changed: () => void)
     ask(item) {
       const key = historyKey(item)
       const before = kept.get(key)
-      if (before !== undefined && before.kind !== 'failed') return
-      keep(key, { kind: 'reading' })
-      void read(key, item)
+      if (before === undefined || before.kind === 'failed') void read(key, item)
     },
   }
 }
