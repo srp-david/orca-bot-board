@@ -119,6 +119,18 @@ test('AC-3: mail between no bots links items only by numbers that one item alone
   assert.deepEqual(checkedPairsOf(items, [mail([1, 2, 3], unknown, unknown)]), [['a', 'b', 'medium']])
 })
 
+for (const [those, rows, pairs] of [
+  ['one row has', [['a', 'x']], [['a', 'b', 'medium']]],
+  ['two bots list the one item that has', [['a', 'x'], ['a', 'y']], [['a', 'b', 'medium']]],
+  ['two items share', [['a', 'x'], ['c', 'y']], []],
+] as const) {
+  test(`AC-3: mail between no bots ${pairs.length > 0 ? 'links medium' : 'does not link'} by a number that ${those}`, () => {
+    const unknown: Flow['from'] = { kind: 'unknown' }
+    const items = [...rows.map(([uid, botId]) => item(uid, { number: 137, botId })), item('b', { number: 246, botId: 'x' })]
+    for (const numbers of [[137, 246], [246, 137]]) assert.deepEqual(checkedPairsOf(items, [mail(numbers, unknown, unknown)]), pairs, numbers.join())
+  })
+}
+
 const NAMED = [item('other', { number: 42 }), item('third', { number: 4 })]
 
 for (const [title, linked] of [

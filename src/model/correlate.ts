@@ -79,7 +79,7 @@ function linkNamedTogether(items: readonly Item[], flows: readonly Flow[], link:
     const named = [...new Set(itemNumbers)].map((number) => {
       const those = itemsOfNumber.get(number) ?? []
       if (botIds.length > 0) return those.filter((i) => botIds.includes(i.botId))
-      return those.length === 1 ? those : []
+      return new Set(those.map((i) => i.uid)).size === 1 ? those : []
     })
     for (const [i, those] of named.entries()) {
       const others = named.slice(i + 1).flat()

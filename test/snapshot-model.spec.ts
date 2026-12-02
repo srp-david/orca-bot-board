@@ -318,6 +318,32 @@ test('AC-3: a number past the cut of a title links, but not one inside a local p
   assert.deepEqual(numbersOf(7), [1234])
 })
 
+for (const [those, second, linked] of [
+  ['one row has', null, true],
+  ['two bots list the one item that has', 'the same item', true],
+  ['two items share', 'another item', false],
+] as const) {
+  test(`AC-3: mail between no known bots ${linked ? 'links medium' : 'does not link'} by a number that ${those}`, () => {
+    const { raw, baseTime } = loadRaw('flat')
+    const lists = Object.values(raw.items!).map((read) => read!.data!.items)
+    const [first, next, third] = lists.flat()
+    const plain = { ...first!, title: '', links: [], madeBy: null }
+    const a = { ...plain, number: 137 }
+    const b = { ...plain, uid: next!.uid, number: 246 }
+    for (const list of lists) list.length = 0
+    lists[0]!.push(a, b)
+    if (second !== null) lists[1]!.push({ ...a, uid: second === 'the same item' ? a.uid : third!.uid })
+    raw.inbox!.data!.messages.length = 1
+    Object.assign(raw.inbox!.data!.messages[0]!, { payload: JSON.stringify({ itemNumbers: [137, 246] }), from_handle: 'term_x', to_handle: 'term_y' })
+
+    const { items, flows } = build(raw, null, baseTime, null, undefined, undefined, withLinks)
+    assert.deepEqual(flows.map((f) => [f.from.kind, f.to.kind, f.itemNumbers]), [['unknown', 'unknown', [137, 246]]])
+    const confidencesOf = (number: number) => items.filter((i) => i.number === number).map((i) => i.relatedConfidence)
+    assert.deepEqual(confidencesOf(246), [linked ? { [a.uid]: 'medium' } : undefined])
+    assert.deepEqual(confidencesOf(137), Array(second === null ? 1 : 2).fill(linked ? { [b.uid]: 'medium' } : undefined))
+  })
+}
+
 test('AC-1: without correlateItems, or with it off, no item has links, though the same reads would link some', () => {
   for (const scenario of SCENARIOS) {
     const { raw, baseTime } = linkedRaw(scenario)
