@@ -168,3 +168,115 @@ test('AC-5: current() follows the latest sync: changed avatars, and bots that le
   await store.sync({})
   assert.equal(store.current().size, 0)
 })
+
+const DIR = '/demo/orca/assets'
+const SAFE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>'
+
+/** What `mascot:A1` is with `svg` as its file. */
+async function mascotOf(svg: Bytes, name = 'A1-abcDEF_-.svg', key = 'mascot:A1') {
+  const { fs } = fakeFs('linux', { [`${DIR}/${name}`]: { text: svg } })
+  return (await storeOn('linux', fs, [DIR]).get([key]))[key]
+}
+
+test('AC-1: a safe mascot SVG is a base64 data URI of its own bytes', async () => {
+  // Written out, not computed by the code under test.
+  assert.equal(await mascotOf('<svg/>'), 'data:image/svg+xml;base64,PHN2Zy8+')
+  const safe = [
+    SAFE_SVG, `\n  ${SAFE_SVG}`, `﻿${SAFE_SVG}`, '<SVG></SVG>', '<svg\n/>',
+    '<svg><defs><filter id="f1"/></defs><g filter="url(#f1)"/><g filter="url( \'#f1\' )"/></svg>',
+    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><use href="#a-1"/><use xlink:href = \'#b.2\'/></svg>',
+    '<svg><desc>description of one subscription on a horizon</desc><title>a &amp; b</title></svg>',
+  ]
+  for (const svg of safe) {
+    const uri = await mascotOf(svg)
+    assert.ok(uri?.startsWith('data:image/svg+xml;base64,'), svg)
+    assert.equal(Buffer.from(uri!.split(',')[1]!, 'base64').toString('utf8'), svg)
+  }
+})
+
+test('AC-1: an SVG with a script, handler, javascript:, foreignObject, outside href, @import or outside url() is null', async () => {
+  const inside = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`
+  const bad = [
+    ...[
+      '<script>1</script>', '<SCRIPT/>', '<script\n>1</script>', '<s:script/>', '<g><script href="#a"/></g>',
+      '<foreignObject/>', '<FOREIGNOBJECT>x</FOREIGNOBJECT>', '<s:foreignObject/>',
+      '<g onload="x()"/>', '<g ONLOAD="x()"/>', '<g onclick = \'x()\'/>', '<g x="1"\nonbegin\n=\n"x()"/>',
+      '<a href="javascript:x()"/>', '<a href="JavaScript:x()"/>', '<g x="java\nscript:x()"/>', '<set to="javascript:x()"/>',
+      '<image href="http://example.com/a.png"/>', '<image xlink:href="https://example.com/a.png"/>', '<use href="//example.com/a#b"/>',
+      '<use href="/a.svg#b"/>', '<use href="a.svg#b"/>', '<use href="data:image/svg+xml,x"/>', '<use href=""/>', '<use href=#a/>',
+      '<use x:HREF = "file:///a"/>', '<use href\n=\n"http://example.com"/>', '<use href="#a" xlink:href="a"/>',
+      '<animate attributeName="href" to="http://example.com"/>', '<set attributeName="xlink:href" to="a"/>', '<g xml:base="http://example.com"/>',
+      '<style>@import "a.css";</style>', '<style>@IMPORT url(#a)</style>', '<style>@ import "a"</style>',
+      '<g fill="url(http://example.com)"/>', '<g fill="URL(a.svg#b)"/>', '<g fill="url( \'//example.com\' )"/>', '<g fill="url(data:x)"/>',
+      '<g fill="url(#a) url(b)"/>', '<style>g{fill:url(/**/http://example.com)}</style>', '<style>g{fill:url\n("x")}</style>',
+      '<style>g{background:image-set("http://example.com/a" 1x)}</style>',
+      '<iframe xmlns="http://www.w3.org/1999/xhtml" src="http://example.com"/>',
+    ].map(inside),
+    // Other spellings of the same: references, CSS escapes, comments and CDATA that join what they split.
+    ...[
+      '<a title="&#106;avascript:x"/>', '<g fill="u&#x72;l(http://example.com)"/>', '<g x="&foo;"/>', '<g x="&amp"/>',
+      '<style>g{fill:u\\72l(http://example.com)}</style>', '<style>@\\69mport "a"</style>',
+      '<style>@im<!-- -->port "a"</style>', '<style>@im<![CDATA[port "a"]]></style>', '<!DOCTYPE svg>', '<!ENTITY a "b">', '<?xml-stylesheet href="#a"?>',
+    ].map(inside),
+  ]
+  for (const svg of bad) assert.equal(await mascotOf(svg), null, svg)
+})
+
+test('AC-1: a file that does not start with <svg, or is not UTF-8, is null', async () => {
+  const bad: Bytes[] = [
+    '', ' ', 'svg', '<svgx/>', '<s vg/>', '< svg/>', `<?xml version="1.0"?>${SAFE_SVG}`, `<!-- a -->${SAFE_SVG}`, `x${SAFE_SVG}`,
+    '<html><svg/></html>', '<!DOCTYPE svg><svg/>', '<svg', Buffer.from(SAFE_SVG, 'utf16le'),
+    Buffer.concat([Buffer.from('<svg>'), Buffer.from([0xff, 0xfe]), Buffer.from('</svg>')]),
+  ]
+  for (const svg of bad) assert.equal(await mascotOf(svg), null, String(svg))
+})
+
+test('AC-2: a mascot SVG is at most 64 KB, and its name is the id, 8 characters and .svg', async () => {
+  const sized = (bytes: number) => `<svg>${' '.repeat(bytes - 11)}</svg>`
+  assert.equal(sized(100).length, 100)
+  assert.notEqual(await mascotOf(sized(64 * 1024)), null)
+  assert.equal(await mascotOf(sized(64 * 1024 + 1)), null)
+  assert.notEqual(await mascotOf(SAFE_SVG, 'A1-01234567.svg'), null)
+  const names = ['A1.svg', 'A1-.svg', 'A1-0123456.svg', 'A1-012345678.svg', 'A1-0123456!.svg', 'A1-01234567.SVG', 'A1-01234567.svg.bak', 'A1-01234567.png', 'xA1-01234567.svg', 'a1-01234567.svg', 'B1-01234567.svg']
+  for (const name of names) assert.equal(await mascotOf(SAFE_SVG, name), null, name)
+})
+
+test('AC-2: keys of any other shape are null without a look at the disk', async () => {
+  const { fs, asked } = fakeFs('linux', { [`${DIR}/A1-01234567.svg`]: { text: SAFE_SVG } })
+  const store = storeOn('linux', fs, [DIR])
+  const keys = ['', 'A1', 'mascot:', 'mascot:a1', 'mascot:A12', 'mascot:../A1', 'mascot:A1\n', 'mascot:.*', 'upload:x', `upload:${BOT}`, `upload:${BOT}:a/b`, `upload:${BOT}:..`, '/etc/passwd', '__proto__']
+  for (const key of keys) assert.deepEqual(Object.entries(await store.get([key])), [[key, null]], key)
+  assert.deepEqual(asked, [])
+})
+
+test('AC-2: a mascot folder or file that is a link, not a plain one, or really elsewhere is not used', async () => {
+  const file = `${DIR}/A1-01234567.svg`
+  const entries: Record<string, Entry>[] = [
+    { [file]: { link: '/demo/x.svg' }, '/demo/x.svg': { text: SAFE_SVG } },
+    { [file]: { dir: true } },
+    { [file]: { denied: true } },
+    { [file]: { text: SAFE_SVG, realpath: '/demo/x.svg' } },
+    { [file]: { text: SAFE_SVG, realpath: '/demo/orca/assets-2/A1-01234567.svg' } },
+    { [file]: { text: SAFE_SVG }, [DIR]: { link: '/demo/x' } },
+    { [file]: { text: SAFE_SVG }, [DIR]: { text: 'a file' } },
+    { [file]: { text: SAFE_SVG }, [DIR]: { denied: true } },
+    {},
+  ]
+  for (const e of entries) {
+    assert.deepEqual(await storeOn('linux', fakeFs('linux', e).fs, [DIR]).get(['mascot:A1']), { 'mascot:A1': null }, JSON.stringify(e))
+  }
+})
+
+test('AC-5: folders are tried in order until one has a picture that passes', async () => {
+  const { fs } = fakeFs('linux', {
+    '/demo/bad/A1-01234567.svg': { text: '<svg><script/></svg>' },
+    '/demo/good/A1-00000000.svg': { text: 'not a picture' },
+    '/demo/good/A1-01234567.svg': { text: '<svg/>' },
+    '/demo/later/A1-01234567.svg': { text: SAFE_SVG },
+  })
+  const dirs = ['/demo/missing', 'relative', '/demo/bad', '/demo/good', '/demo/later']
+  assert.deepEqual(await storeOn('linux', fs, dirs).get(['mascot:A1', 'mascot:B2']), {
+    'mascot:A1': 'data:image/svg+xml;base64,PHN2Zy8+',
+    'mascot:B2': null,
+  })
+})

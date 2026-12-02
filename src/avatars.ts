@@ -12,6 +12,8 @@ export type AvatarsStore = {
   sync(raw: RawInput): Promise<void>
   /** Latest metadata map (botId -> { avatarKey, fallback? }) for Snapshot build. */
   current(): ReadonlyMap<string, BotAvatarMeta>
+  /** Resolve up to 8 validated avatar keys to safe data URIs or null. */
+  get(keys: readonly string[]): Promise<Record<string, string | null>>
 }
 
 export type AvatarFs = {
@@ -35,6 +37,7 @@ export type AvatarsOptions = {
 }
 
 const MAX_BOT_JSON_BYTES = 64 * 1024
+const MAX_SVG_BYTES = 64 * 1024
 
 /** Whether `target` is under the folder `baseDir`, by path arithmetic; both must be absolute. */
 export function isInsideDir(baseDir: string, target: string, platform: NodeJS.Platform): boolean {
@@ -60,7 +63,48 @@ function metaOf(botId: string, avatar: unknown): BotAvatarMeta {
   return isDisplayText ? { avatarKey: null, fallback: text } : { avatarKey: null }
 }
 
-export function createAvatarsStore({ platform, fs = realFs }: AvatarsOptions): AvatarsStore {
+async function orNull<T>(read: () => Promise<T | null>): Promise<T | null> {
+  try {
+    return await read()
+  } catch {
+    return null
+  }
+}
+
+const INSIDE_ID = String.raw`#[\w.:-]+`
+const INSIDE_REF = `(?:"${INSIDE_ID}"|'${INSIDE_ID}')`
+
+/**
+ * What no picture may hold (design 12.3). References, backslashes, `<!` and `<?` can spell or join
+ * any of the rest another way, and Orca's own mascots have none of them.
+ */
+const SVG_BANNED: readonly RegExp[] = [
+  /&(?!(?:amp|lt|gt|quot|apos);)/,
+  /\\/,
+  /<[!?]/,
+  /<(?:[^\s<>/:]+:)?script/i,
+  /<(?:[^\s<>/:]+:)?foreignObject/i,
+  /\bon[a-z]+\s*=/i,
+  /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i,
+  new RegExp(`href(?!\\s*=\\s*${INSIDE_REF})`, 'i'),
+  /xml:base/i,
+  /@\s*import/i,
+  new RegExp(`url\\s*\\((?!\\s*(?:${INSIDE_ID}|${INSIDE_REF})\\s*\\))`, 'i'),
+  /image-set\s*\(/i,
+  /1999\/xhtml/i,
+]
+
+function isSafeSvg(bytes: Buffer): boolean {
+  let text: string
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    return false
+  }
+  return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text))
+}
+
+export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: AvatarsOptions): AvatarsStore {
   const path = platform === 'win32' ? win32 : posix
   let metas = new Map<string, BotAvatarMeta>()
 
@@ -81,14 +125,36 @@ export function createAvatarsStore({ platform, fs = realFs }: AvatarsOptions): A
   }
 
   async function readMeta(botId: string, folder: string): Promise<BotAvatarMeta> {
-    try {
+    const meta = await orNull(async () => {
       const bytes = (await isPlainDir(folder)) ? await readPlainFile(folder, 'bot.json', MAX_BOT_JSON_BYTES) : null
-      if (bytes === null) return { avatarKey: null }
+      if (bytes === null) return null
       const { id, avatar } = JSON.parse(bytes.toString('utf8')) as { id?: unknown; avatar?: unknown }
-      return id === botId ? metaOf(botId, avatar) : { avatarKey: null }
-    } catch {
-      return { avatarKey: null }
+      return id === botId ? metaOf(botId, avatar) : null
+    })
+    return meta ?? { avatarKey: null }
+  }
+
+  async function mascotIn(dir: string, fileName: RegExp): Promise<string | null> {
+    if (!(await isPlainDir(dir))) return null
+    for (const name of (await fs.readdir(dir)).filter((n) => fileName.test(n)).sort()) {
+      const bytes = await orNull(() => readPlainFile(dir, name, MAX_SVG_BYTES))
+      if (bytes !== null && isSafeSvg(bytes)) return `data:image/svg+xml;base64,${bytes.toString('base64')}`
     }
+    return null
+  }
+
+  async function mascot(id: string): Promise<string | null> {
+    const fileName = new RegExp(`^${id}-[A-Za-z0-9_-]{8}\\.svg$`)
+    for (const dir of mascotDirs.filter((d) => path.isAbsolute(d)).map((d) => path.resolve(d))) {
+      const found = await orNull(() => mascotIn(dir, fileName))
+      if (found !== null) return found
+    }
+    return null
+  }
+
+  async function pictureOf(key: string): Promise<string | null> {
+    const mascotId = MASCOT.exec(key)?.[1]
+    return mascotId === undefined ? null : await mascot(mascotId)
   }
 
   function folderOf(paths: readonly string[]): string | null {
@@ -110,5 +176,8 @@ export function createAvatarsStore({ platform, fs = realFs }: AvatarsOptions): A
       metas = next
     },
     current: () => metas,
+    async get(keys) {
+      return Object.fromEntries(await Promise.all(keys.map(async (key) => [key, await pictureOf(key)] as const)))
+    },
   }
 }
