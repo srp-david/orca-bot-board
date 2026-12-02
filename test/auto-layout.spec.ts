@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BoardNode, BoardView, Edge } from '../src/board/layout.ts'
 import type { Bot } from '../src/protocol.ts'
-import { layoutNarrow, type NarrowLayoutOptions, type NarrowLayoutResult } from '../src/shared/auto-layout.ts'
+import { inferredGraphOf, layoutNarrow, type NarrowLayoutOptions, type NarrowLayoutResult } from '../src/shared/auto-layout.ts'
 import { STRUCTURES, demoBoard } from './panel-fakes.ts'
 
 const WIDTHS = [300, 420]
@@ -279,6 +279,19 @@ test('a line to a bot that is not on the board is not drawn', () => {
 })
 
 const kinds = (result: NarrowLayoutResult) => result.sections.map((s) => [s.kind, s.nodes.map((n) => n.botId)])
+
+test('the inferred graph has the bots in the order drawn: by state and name, pairs together, those with no relation last', () => {
+  const mutual = { kind: 'asks', mutual: true, primary: false } as const
+  const graph = {
+    structure: 'mixed' as const,
+    edges: [
+      { ...edge('a', 'd', mutual), ...mutual }, { ...edge('d', 'a', mutual), ...mutual },
+      { ...edge('b', 'y'), primary: true }, { ...edge('b', 'x'), primary: true },
+    ],
+  }
+  const bots = [bot('0', { name: 'zero', working: 1 }), bot('y', { name: 'same' }), bot('x', { name: 'same' }), bot('d'), bot('c'), bot('b'), bot('a')]
+  assert.deepEqual(inferredGraphOf({ bots, graph }).bots, ['a', 'd', 'b', 'x', 'y', '0', 'c'])
+})
 
 test('manual: groups in their order, then the bots of no group, then the unplaced ones with the parent they may have', () => {
   const view = board({

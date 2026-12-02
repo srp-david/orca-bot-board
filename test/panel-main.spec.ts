@@ -48,9 +48,9 @@ async function open(options: Options = {}) {
   let drawing = true
   let waitingFrame: (() => void) | null = null
 
-  const worker = {
+  const worker: { snapshot: Snapshot; down: string | null; answers: Record<string, Answer> } = {
     snapshot: options.snapshot ?? hub,
-    down: null as string | null,
+    down: null,
     answers: {
       'presence.report': () => ({ tier: 'visible' }),
       'snapshot.get': (input) => {
@@ -61,7 +61,7 @@ async function open(options: Options = {}) {
       'layout.get': () => LAYOUT,
       'refresh.now': () => ({ started: true }),
       ...options.answers,
-    } as Record<string, Answer>,
+    },
   }
 
   const storage = {
@@ -1189,6 +1189,16 @@ test('an edit refused at once is told until one is taken, also while other saves
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
   await p.makeGroup('새 그룹')
   assert.equal(p.notice(), '')
+})
+
+test('a layout of a rev before the last write told is of a worker that started again, and its saves are told', async () => {
+  const p = await openEditing()
+  await p.post('layout.changed', { rev: 9, saveFailed: 1 })
+  p.setStored(manual({ rev: 4 }))
+  await p.post('layout.changed', { rev: 4 })
+  assert.equal(p.notice(), '', 'what that worker has is written')
+  await p.post('layout.changed', { rev: 5, saveFailed: 1 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
 })
 
 test('a panel that lost the worker forgets how its saves went: the worker tells again when one failed', async () => {

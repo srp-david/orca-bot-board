@@ -86,7 +86,6 @@ function botDropAt(
   return drop({ ...place, before: place.siblings[place.siblings.indexOf(node.botId) + 1] ?? null }, line(y + height + HALF_GAP, node))
 }
 
-/** The box of a bot and its half of the gaps above and below. */
 function withGaps({ x, y, width, height }: LayoutNode): Box {
   return { x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP }
 }

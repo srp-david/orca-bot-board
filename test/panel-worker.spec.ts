@@ -198,7 +198,6 @@ function layoutTimers(t: TestContext) {
   }
 }
 
-/** The bots of the flat demo, all idle, in a list that is not by name. */
 function idleBots(...names: string[]): Fixture {
   const { baseTime, responses } = loadFixture('flat')
   const list = responses['bot list --json'] as { result: { bots: { name: string }[] } }
