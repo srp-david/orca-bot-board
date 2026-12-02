@@ -30,6 +30,7 @@ export function createTabPanels(document: Document, actions: TabPanelActions, de
   const filter = element(document, 'div', { className: 'filter' }, [filterText, clear])
   const board = createBoard(document, actions)
   boardPanel.el.append(filter, board.el)
+  let reconciled: PanelState['snapshot'] = null
 
   return {
     els: panels.map(({ el }) => el),
@@ -42,6 +43,10 @@ export function createTabPanels(document: Document, actions: TabPanelActions, de
       filter.hidden = state.boardFilter === null || state.ui.boardView !== 'list'
       setText(filterText, state.boardFilter === null ? '' : filterLabel(state.boardFilter))
       setAttribute(clear, 'aria-label', t('filter.clear'))
+      if (state.snapshot !== null && state.snapshot !== reconciled) {
+        reconciled = state.snapshot
+        flows.reconcile(state.snapshot)
+      }
       if (state.ui.tab === 'board') board.update(state, now)
       if (state.ui.tab === 'flows') flows.update(state, now)
     },

@@ -792,6 +792,55 @@ test('#12 AC-2: an unfolded run stays unfolded over a new snapshot and over anot
   assert.equal(p.shownPanel().byClass('flow-mail').filter((m) => m.shown()).length, 11)
 })
 
+/** The panel with one unfolded run on the flows tab, `old` the oldest mail of it. */
+async function openUnfolded() {
+  const run = ['new', 'old'].map((id) => ({ ...hub.flows[0], id, subject: id }))
+  const p = await open({ ui: { ...UI, tab: 'flows' }, snapshot: { ...hub, flows: run } })
+  const goTo = (tab: 'board' | 'flows') => p.root.byRole('tab')[tab === 'board' ? 1 : 2].click()
+  const receive = async (rev: number, flows: Snapshot['flows'], cut = false) => {
+    p.worker.snapshot = { ...hub, rev, flows, truncated: { ...hub.truncated, flows: cut } }
+    await p.post('snapshot.changed', { rev })
+  }
+  const shown = () => ({
+    expanded: p.shownPanel().byClass('flow-run-toggle').map((n) => n.getAttribute('aria-expanded')),
+    subjects: p.shownPanel().byClass('flow-subject').filter((n) => n.shown()).map((n) => n.textContent),
+  })
+  p.shownPanel().byClass('flow-run-toggle')[0].click()
+  assert.deepEqual(shown(), { expanded: ['true'], subjects: ['new', 'old'] })
+  return { ...p, run, goTo, receive, shown }
+}
+
+test('#12 AC-2: a run that went away and came back while another tab was shown is folded', async () => {
+  const p = await openUnfolded()
+  p.goTo('board')
+  await p.receive(3, [], true)
+  await p.receive(4, p.run)
+  p.goTo('flows')
+  assert.deepEqual(p.shown(), { expanded: ['false'], subjects: [] })
+})
+
+test('#12 AC-2: a run stays unfolded over another tab, time, and a snapshot that still has it', async () => {
+  const p = await openUnfolded()
+  p.goTo('board')
+  await p.clock.advance(5 * SECOND)
+  p.goTo('flows')
+  assert.deepEqual(p.shown(), { expanded: ['true'], subjects: ['new', 'old'] })
+  p.goTo('board')
+  await p.receive(3, p.run)
+  p.goTo('flows')
+  assert.deepEqual(p.shown(), { expanded: ['true'], subjects: ['new', 'old'] })
+})
+
+test('#12 AC-2: a run newer mail joined while another tab was shown stays unfolded, the other runs folded', async () => {
+  const p = await openUnfolded()
+  const [mail] = p.run
+  const back = ['b2', 'b1'].map((id) => ({ ...mail, id, subject: id, from: mail.to, to: mail.from }))
+  p.goTo('board')
+  await p.receive(3, [...back, { ...mail, id: 'newest', subject: 'newest' }, ...p.run])
+  p.goTo('flows')
+  assert.deepEqual(p.shown(), { expanded: ['false', 'true'], subjects: ['newest', 'new', 'old'] })
+})
+
 const HISTORY = { events: [{ id: 'e1', at: hub.builtAt, kind: 'made', actor: 'hub', text: 'made it' }], more: false }
 const firstCard = (p: Awaited<ReturnType<typeof open>>) => p.root.byClass('decision-card')[0]!
 

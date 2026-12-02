@@ -3,9 +3,14 @@ import type { Bot, Flow, NavigateTarget, Party, Snapshot } from '../../protocol.
 import { t, timeAgo } from '../../shared/i18n/index.ts'
 import { button, createToggle, element, keyed, setAttribute, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
-import { commonKind, flowsSummary, groupFlows, type FlowRun } from './flows-model.ts'
+import { commonKind, flowsSummary, groupFlows, type FlowEntry, type FlowRun } from './flows-model.ts'
 
-export type Flows = { el: HTMLElement; update(state: PanelState, now: number): void }
+export type Flows = {
+  el: HTMLElement
+  update(state: PanelState, now: number): void
+  /** Forgets what was unfolded of the runs a snapshot no longer has, also while nothing is drawn of it. */
+  reconcile(snapshot: Snapshot): void
+}
 
 type Navigate = (target: NavigateTarget) => void
 type Bots = ReadonlyMap<string, Bot>
@@ -19,6 +24,7 @@ export function createFlows(document: Document, navigate: Navigate): Flows {
   const drawMails = createMails(document, navigate)
   let runsMade = 0
   const runOf = keyed(() => createRun(document, `flow-run-${runsMade++}`, navigate))
+  const runsFor = (runs: readonly FlowRun[]) => runOf(runs.map((r) => r.key))
 
   function draw({ bots, flows }: Snapshot, now: number) {
     setText(summary, flowsSummary(flows, now))
@@ -26,9 +32,9 @@ export function createFlows(document: Document, navigate: Navigate): Flows {
     setText(omitted, t('flows.omitted'))
     const byId: Bots = new Map(bots.map((b) => [b.id, b]))
     const entries = groupFlows(flows)
-    const runs = entries.filter((e) => e.kind === 'run')
+    const runs = runsIn(entries)
     const mailEls = drawMails(entries.flatMap((e) => (e.kind === 'single' ? [e.flow] : [])), byId, now).values()
-    const runEls = runOf(runs.map((r) => r.key)).map((run, i) => run.update(runs[i], byId, now)).values()
+    const runEls = runsFor(runs).map((run, i) => run.update(runs[i], byId, now)).values()
     setChildren(list, entries.flatMap((e) => (e.kind === 'single' ? mailEls : runEls).next().value ?? []))
   }
 
@@ -40,8 +46,13 @@ export function createFlows(document: Document, navigate: Navigate): Flows {
       if (snapshot === null) setText(summary, t('score.loading'))
       else draw(snapshot, now)
     },
+    reconcile({ flows }) {
+      runsFor(runsIn(groupFlows(flows)))
+    },
   }
 }
+
+const runsIn = (entries: readonly FlowEntry[]) => entries.filter((e) => e.kind === 'run')
 
 function createRun(document: Document, id: string, navigate: Navigate) {
   const list = element(document, 'ul', { className: 'rows flow-run-mails', id, attributes: { role: 'list' } })
