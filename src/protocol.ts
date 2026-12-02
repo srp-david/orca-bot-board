@@ -62,8 +62,12 @@ export type Item = {
   links: { kind: 'dispatch' | 'pr' | 'automation' | 'url'; ref: string; state?: string; title?: string }[]
   lastActivityAt: number
   createdAt: number
-  related: string[] // uids of linked items, when grouping is on
+  related: string[] // uids of linked items, when grouping is on: the surest first
+  relatedConfidence?: Record<string, CorrelationConfidence> // by the uid in `related`; left out when that is empty
 }
+
+/** How sure it is that two items belong to one job (design 6.6). */
+export type CorrelationConfidence = 'high' | 'medium' | 'low'
 
 export type Agent = {
   key: string // opaque key the panel sends back to navigate

@@ -1141,3 +1141,32 @@ for (const demoData of [true, false]) {
     assert.deepEqual(p.failures, [])
   })
 }
+
+test('#19 AC-3: turning correlateItems on in the settings shows the chips at once, and off takes them away; no number moves', async () => {
+  const linked = structuredClone(hub)
+  for (const [command, reply] of Object.entries(linked.responses)) {
+    if (!command.startsWith('bot item list ')) continue
+    const { items } = (reply as { result: { items: { number: number; title: string; links: unknown[] }[] } }).result
+    for (const item of items) {
+      if (item.number === 2) item.title += ' #1'
+      if (item.number === 3 || item.number === 4) item.links = [{ kind: 'pr', ref: 'https://example.test/pull/1', state: 'open', title: null, active: true }]
+    }
+  }
+  const p = await startWorker({ demoData: true }, linked).then(async (worker) => ({ ...worker, ...(await openPanel(worker)) }))
+  const chips = () => p.root.byClass('related-chip').filter((c) => c.shown()).map((c) => [c.getAttribute('data-confidence'), c.visibleText()])
+  const numbers = () => [...p.root.byClass('score-count'), ...p.root.byClass('badge')].map((el) => el.visibleText())
+  const before = numbers()
+  assert.deepEqual(chips(), [])
+  const set = async (correlateItems: boolean) => {
+    p.host.changeSettings({ correlateItems })
+    await clock.advance(0)
+    await clock.advance(0)
+  }
+  await set(true)
+  const shown = chips()
+  assert.deepEqual([shown.map(([confidence]) => confidence).sort(), numbers()], [['high', 'high', 'low', 'low'], before])
+  assert.ok(shown.every(([confidence, text]) => /^#\d+ bot-\w · |^#\d+ hub · /.test(text!) && text!.endsWith(confidence === 'high' ? ' · 높음' : ' · 낮음')), JSON.stringify(shown))
+  await set(false)
+  assert.deepEqual([chips(), numbers()], [[], before])
+  assert.deepEqual(p.failures, [])
+})

@@ -3,6 +3,7 @@ import type { Bot, Item, NavigateAnswer, NavigateTarget, Signal } from '../../pr
 import { duration, t, type MessageKey } from '../../shared/i18n/index.ts'
 import { avatarDisplayOf, type PanelAvatarCache } from '../avatars.ts'
 import { button, copyText, createFilled, createToggle, element, setAttribute, setText } from '../dom.ts'
+import type { RelatedItem } from './board-model.ts'
 import { createHistoryView, historyKey, type HistoryCache } from './decisions-history.ts'
 import { createChoice, createMultiNote, createWholeQuestion, questionLine, questionText } from './decisions-question.ts'
 import { ruleText } from './decisions-signals.ts'
@@ -22,10 +23,36 @@ export type CardView = {
   /** The Snapshot cut some questions short to fit. */
   someShortened: boolean
   stale: Signal | undefined
+  related: readonly RelatedItem[]
   now: number
 }
 
 export type Card = { el: HTMLElement; update(view: CardView): void }
+
+export type RelatedChips = { el: HTMLElement; update(related: readonly RelatedItem[]): void }
+
+export function createRelatedChips(document: Document): RelatedChips {
+  const el = element(document, 'div', { className: 'related-chips' })
+  const fill = createFilled(el)
+  return {
+    el,
+    update(related) {
+      el.hidden = related.length === 0
+      const label = t('related.label')
+      const chips = related.map((r) => ({ confidence: r.confidence, text: chipText(r) }))
+      fill(el.hidden ? null : [label, chips], () => el.hidden ? [] : [
+        element(document, 'span', { className: 'related-label', text: label }),
+        ...chips.map(({ confidence, text }) =>
+          element(document, 'span', { className: 'related-chip', text, attributes: { 'data-confidence': confidence } })),
+      ])
+    },
+  }
+}
+
+function chipText({ number, bot, sameBot, confidence }: RelatedItem): string {
+  const who = sameBot ? `#${number}` : `#${number} ${bot?.name ?? t('decisions.unknownBot')}`
+  return `${who} · ${t(`related.confidence.${confidence}`)}`
+}
 
 export function createCard(document: Document, idPrefix: string, deps: CardDeps): Card {
   const avatar = element(document, 'span', { className: 'avatar', attributes: { 'aria-hidden': 'true' } })
@@ -41,6 +68,8 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
   const asked = element(document, 'p', { className: 'decision-question' })
   const choices = element(document, 'div', { className: 'decision-choices' })
   const fillChoices = createFilled(choices)
+
+  const relatedChips = createRelatedChips(document)
 
   const wholeEl = element(document, 'div', { className: 'decision-whole', id: `${idPrefix}-whole` })
   const fillWhole = createFilled(wholeEl)
@@ -75,7 +104,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
   const actions = element(document, 'div', { className: 'decision-actions' }, [move, copy, saidText])
 
   const el = element(document, 'article', { className: 'decision-card' }, [
-    head, asked, choices, wholeToggle.el, wholeEl, pastToggle.el, past.el, actions,
+    head, asked, choices, relatedChips.el, wholeToggle.el, wholeEl, pastToggle.el, past.el, actions,
   ])
   let view: CardView | null = null
 
@@ -114,7 +143,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
 
   function update(next: CardView) {
     view = next
-    const { item, bot, someShortened, stale, now } = next
+    const { item, bot, someShortened, stale, related, now } = next
     const { question } = item
     drawAvatar(bot)
     setText(name, bot?.name ?? t('decisions.unknownBot'))
@@ -139,6 +168,8 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
         ? []
         : [...first.replies.map((reply) => createChoice(document, reply)), ...createMultiNote(document, first)],
     )
+
+    relatedChips.update(related)
 
     const history = deps.history.get(item)
     const answer = history?.kind === 'read' ? history.answer : null

@@ -3,6 +3,7 @@ import type { Item, Signal, Snapshot } from '../../protocol.ts'
 import { duration, t } from '../../shared/i18n/index.ts'
 import { createToggle, element, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
+import { relatedItemsIn } from './board-model.ts'
 import { createCard, type Card, type CardDeps } from './decisions-card.ts'
 import { createHistoryCache, type HistoryRequest } from './decisions-history.ts'
 import { createRows, type Part, type Row } from './decisions-rows.ts'
@@ -59,6 +60,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
 
   function updateCards(snapshot: Snapshot, items: readonly Item[], staleOf: ReadonlyMap<string, Signal>, now: number) {
     history.keepOnly(items)
+    const relatedOf = relatedItemsIn(snapshot)
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
@@ -69,6 +71,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
         bot: snapshot.bots.find((b) => b.id === item.botId),
         someShortened: snapshot.truncated.questions,
         stale: staleOf.get(item.uid),
+        related: relatedOf(item),
         now,
       })
       return card.el

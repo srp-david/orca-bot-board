@@ -3,11 +3,12 @@
 // then non-needs-you items (oldest first). Needs-you items all stay,
 // each with its whole question (up to 4000 code points), unless they alone are too big: then their
 // questions are cut to 400 code points, oldest first, and `truncated.questions` is set. Last, the
-// signals other than stale needs-you go, oldest first. The large
-// demo is far below the limit, so these tests grow it.
+// signals other than stale needs-you go, oldest first. Links between items go before all of these,
+// the least sure first. The large demo is far below the limit, so these tests grow it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { RawInput } from '../src/model/snapshot.ts'
+import { correlateItems } from '../src/model/correlate.ts'
 import { agentKey, build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'
@@ -387,4 +388,125 @@ test('when nothing else is left, signals go oldest first; a stale decision keeps
   assert.deepEqual([...kept].sort((a, b) => a - b), Array.from(kept, (_, i) => i), 'the newest ones')
   assert.ok(snap.score.failed >= 6000)
   assert.ok(LIMIT - bytesOf(snap) < 400, 'no more is cut than needed')
+})
+
+const withLinks = { correlateItems: true }
+
+type Pair = { a: string; b: string; confidence: string; at: number }
+
+function checkedLinksOf(snap: Snapshot): Pair[] {
+  const byUid = new Map(snap.items.map((i) => [i.uid, i]))
+  return snap.items.flatMap((i) => {
+    assert.equal(Object.hasOwn(i, 'relatedConfidence'), i.related.length > 0, 'a confidence key only where there are links')
+    assert.deepEqual(Object.keys(i.relatedConfidence ?? {}).sort(), [...i.related].sort())
+    return i.related.flatMap((uid) => {
+      const other = byUid.get(uid)
+      assert.ok(other !== undefined, 'the linked item is there')
+      const confidence = i.relatedConfidence![uid]!
+      assert.equal(other.relatedConfidence?.[i.uid], confidence, 'both sides of a link stay, or neither')
+      return i.uid < uid ? [{ a: i.uid, b: uid, confidence, at: Math.min(i.lastActivityAt, other.lastActivityAt) }] : []
+    })
+  })
+}
+
+const pairKey = ({ a, b }: Pair) => `${a} ${b}`
+
+/**
+ * The large demo with `count` more items in three parts, each item linked to all in its part: by a
+ * PR, by mail, by titles. The parts take turns, so that each has old and new items.
+ */
+function linkedLarge(count: number, growth: Growth = {}): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = grownLarge({ ...growth, items: count })
+  const items = Object.values(raw.items!).flatMap((r) => r!.data!.items).filter((i) => i.number >= 1000)
+  const [byPr, byMail, byTitle] = [0, 1, 2].map((part) => items.filter((_, i) => i % 3 === part))
+  for (const i of items) i.links = []
+  for (const i of byPr) i.links = [{ kind: 'pr', ref: 'https://example.test/pull/1', state: null, title: null, active: true }]
+  Object.assign(raw.inbox!.data!.messages[0], {
+    payload: JSON.stringify({ itemNumbers: byMail.map((i) => i.number) }), from_handle: 'term_unknown', to_handle: 'term_unknown',
+  })
+  for (const i of byTitle) i.title = byTitle.slice(0, 20).map((other) => `#${other.number}`).join(' ')
+  return { raw, baseTime }
+}
+
+const built = ({ raw, baseTime }: ReturnType<typeof linkedLarge>, options = withLinks) =>
+  build(raw, null, baseTime, null, undefined, undefined, options)
+
+test('over the limit, links go first and nothing else is cut when that is enough: the least sure first, then those of the oldest items', () => {
+  // Measured: 180 such items need some of their low links cut, 220 all of these and some medium ones, 360 all of both and some high ones.
+  for (const [count, cutAt] of [[180, 'low'], [220, 'medium'], [360, 'high']] as const) {
+    const input = linkedLarge(count)
+    const [on, off] = [built(input), built(input, { correlateItems: false })]
+    assert.ok(bytesOf(off) < LIMIT)
+    assert.ok(bytesOf(on) <= LIMIT && LIMIT - bytesOf(on) < 200, `${bytesOf(on)} bytes: no more is cut than needed`)
+    assert.deepEqual(on.truncated, { items: false, flows: false, agents: false, automations: false, questions: false })
+    assert.deepEqual(
+      [on.items.length, on.flows, on.agents, on.automations, on.signals, on.score, on.bots],
+      [off.items.length, off.flows, off.agents, off.automations, off.signals, off.score, off.bots],
+    )
+    const kept = checkedLinksOf(on)
+    const keptKeys = new Set(kept.map(pairKey))
+    const gone = allLinks(input).filter((p) => !keptKeys.has(pairKey(p)))
+    assert.ok(gone.some((p) => p.confidence === cutAt) && kept.some((p) => p.confidence === cutAt), `${count} items: cut among the ${cutAt} ones`)
+    const order = ['low', 'medium', 'high']
+    const rank = (p: Pair) => order.indexOf(p.confidence)
+    assert.ok(Math.max(...gone.map(rank)) <= Math.min(...kept.map(rank)), 'no surer link goes before a less sure one')
+    const newestGone = Math.max(...gone.filter((p) => p.confidence === cutAt).map((p) => p.at))
+    assert.ok(kept.filter((p) => p.confidence === cutAt).every((p) => p.at >= newestGone), 'among the equally sure, those of the oldest items go first')
+  }
+})
+
+function allLinks({ raw, baseTime }: ReturnType<typeof linkedLarge>): Pair[] {
+  const { items, flows } = build(raw, null, baseTime, null)
+  const found = correlateItems(items, flows)
+  const at = new Map(items.map((i) => [i.uid, i.lastActivityAt]))
+  return [...found].flatMap(([a, { related, confidence }]) =>
+    related.filter((b) => a < b).map((b) => ({ a, b, confidence: confidence[b]!, at: Math.min(at.get(a)!, at.get(b)!) })))
+}
+
+test('AC-2: a snapshot over the limit without links is the same with correlateItems on: every link went before anything else', () => {
+  for (const growth of [{ flows: 1200 }, { flows: 1200, agents: 1500, automations: 300, needsYou: 20 }]) {
+    for (const count of [30, 2000]) {
+      const input = linkedLarge(count, growth)
+      const [on, off] = [built(input), built(input, { correlateItems: false })]
+      assert.ok(off.truncated.flows)
+      assert.equal(JSON.stringify(on), JSON.stringify(off))
+      assert.deepEqual(checkedLinksOf(on), [])
+    }
+  }
+})
+
+/** `linkedLarge` with every other linked item also in the list of a second bot: one uid, two rows. */
+function listedTwice(count: number, growth: Growth = {}): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = linkedLarge(count, growth)
+  const linked = Object.values(raw.items!).flatMap((r) => r!.data!.items).filter((i) => i.number >= 1000)
+  raw.items![raw.bots!.data!.bots[1].id]!.data!.items.push(...structuredClone(linked.filter((_, i) => i % 2 === 0)))
+  return { raw, baseTime }
+}
+
+test('AC-2: with items that two bots list, a snapshot over the limit without links keeps the same with correlateItems on', () => {
+  const input = listedTwice(60, { flows: 1200 })
+  const [on, off] = [built(input), built(input, { correlateItems: false })]
+  assert.ok(off.items.length > idsOf(off.items, (i) => i.uid).size, 'some uid has two rows')
+  assert.ok(off.truncated.flows && off.flows.length > 0)
+  assert.equal(on.flows.length, off.flows.length)
+  assert.deepEqual([on.flows, on.items, on.signals, on.score], [off.flows, off.items, off.signals, off.score])
+  assert.equal(JSON.stringify(on), JSON.stringify(off))
+})
+
+test('with items that two bots list, no more links are cut than needed, and nothing else', () => {
+  const input = listedTwice(180)
+  const [on, off] = [built(input), built(input, { correlateItems: false })]
+  assert.ok(bytesOf(off) < LIMIT)
+  const kept = new Set(checkedLinksOf(on).map(pairKey)).size
+  assert.ok(kept > 0 && kept < allLinks(input).length, `kept ${kept} links`)
+  // The widest cut takes one link from two rows of each of its items.
+  assert.ok(bytesOf(on) <= LIMIT && LIMIT - bytesOf(on) < 400, `${bytesOf(on)} bytes`)
+  assert.deepEqual(on.truncated, off.truncated)
+  assert.deepEqual([on.items.length, on.flows, on.signals, on.score], [off.items.length, off.flows, off.signals, off.score])
+})
+
+test('links that fit all stay, and cutting them is deterministic', () => {
+  const small = linkedLarge(30)
+  assert.equal(checkedLinksOf(built(small)).length, allLinks(small).length)
+  assert.equal(JSON.stringify(built(linkedLarge(270))), JSON.stringify(built(linkedLarge(270))))
 })

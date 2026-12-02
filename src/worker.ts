@@ -196,12 +196,12 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   })
 
   let demo: DemoFixture | null = null
-  const judging = () => ({ staleNeedsYouMinutes: settings.staleNeedsYouMinutes })
+  const buildOptions = () => ({ staleNeedsYouMinutes: settings.staleNeedsYouMinutes, correlateItems: settings.correlateItems })
   const demoSnapshot = (fixture: DemoFixture, prev: Snapshot | null): Snapshot => {
     const raw = rawInputFromFixture(fixture)
     const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), fixture.baseTime)
     const relations = infer(evidence, resolveHandles(raw).botIds, fixture.baseTime)
-    return build(raw, relations, fixture.baseTime, prev, undefined, undefined, judging())
+    return build(raw, relations, fixture.baseTime, prev, undefined, undefined, buildOptions())
   }
   /** Nothing is waited for between building and showing: the settings may change in a wait. */
   const loadDemoThen = async (prev: () => Snapshot | null, show: (next: Snapshot) => void): Promise<void> => {
@@ -217,7 +217,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     show(next)
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
-    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds(), avatars.current(), judging())
+    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds(), avatars.current(), buildOptions())
 
   if (settings.demoData) await loadDemoThen(() => null, (next) => (snapshot = next))
 
@@ -363,7 +363,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     return outcome
   }
 
-  const rejudged = (): Snapshot => {
+  const rebuilt = (): Snapshot => {
     if (!settings.demoData) return liveSnapshot(snapshot)
     return demo === null ? snapshot : demoSnapshot(demo, snapshot)
   }
@@ -376,7 +376,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     if (scheduler === null) startReading()
     else scheduler.setSettings(settings)
     if (settings.demoData !== before.demoData) publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
-    else if (settings.staleNeedsYouMinutes !== before.staleNeedsYouMinutes) publish(rejudged())
+    else if (settings.staleNeedsYouMinutes !== before.staleNeedsYouMinutes || settings.correlateItems !== before.correlateItems) publish(rebuilt())
     else {
       void statusBar.show(snapshot) // the language may have changed
       void notifier.check(snapshot, settings) // it may have been turned on

@@ -1,7 +1,7 @@
 // SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
 // Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
 import type { BotAvatarMeta } from '../avatars.ts'
-import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Signal, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
+import type { Agent, Automation, Bot, CorrelationConfidence, Edge, Flow, Item, Party, Score, Signal, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
 import type {
   RawAutomationsList,
   RawBotChat,
@@ -19,6 +19,7 @@ import type {
   RawWorktreePs,
 } from './guards.ts'
 import { truncate } from '../shared/text.ts'
+import { correlateItems } from './correlate.ts'
 import { detectSignals, hasFailureAttention } from './signals.ts'
 
 // --- Input ----------------------------------------------------------------------------------
@@ -305,15 +306,25 @@ function compareItems(a: Item, b: Item): number {
   )
 }
 
-function buildItems(raw: RawInput, index: Index): Item[] {
-  const items: Item[] = []
+/** The open items, and each one's title as the CLI gave it: whole, with its local paths. */
+function buildItems(raw: RawInput, index: Index): { items: Item[]; rawTitles: ReadonlyMap<Item, string> } {
+  const rawTitles = new Map<Item, string>()
   for (const botId of index.botIds) {
     for (const rawItem of data(raw.items?.[botId])?.items ?? []) {
       const status = rawItem.status
-      if (isOpen(status)) items.push(toItem({ ...rawItem, status }, botId))
+      if (isOpen(status)) rawTitles.set(toItem({ ...rawItem, status }, botId), rawItem.title)
     }
   }
-  return items.sort(compareItems)
+  return { items: [...rawTitles.keys()].sort(compareItems), rawTitles }
+}
+
+function withRelated(items: Item[], flows: Flow[], rawTitles: ReadonlyMap<Item, string>): Item[] {
+  const fullTitles = new Map([...rawTitles].map(([item, title]) => [item, hidePaths(title)]))
+  const correlations = correlateItems(items, flows, fullTitles)
+  return items.map((item) => {
+    const found = correlations.get(item.uid)
+    return found === undefined ? item : { ...item, related: found.related, relatedConfidence: found.confidence }
+  })
 }
 
 // --- Agents and workers ---------------------------------------------------------------------
@@ -727,6 +738,54 @@ function dropOrder<T>(list: readonly T[], compare: (a: T, b: T) => number, keep:
   return [...list.keys()].filter((i) => !keep(list[i])).sort((a, b) => compare(list[a], list[b]) || a - b)
 }
 
+function keepLinks(item: Item, keep: (uid: string) => boolean): Item {
+  const { relatedConfidence, ...rest } = item
+  if (relatedConfidence === undefined) return item
+  const related = item.related.filter(keep)
+  if (related.length === 0) return { ...rest, related }
+  return { ...rest, related, relatedConfidence: Object.fromEntries(related.map((uid) => [uid, relatedConfidence[uid]])) }
+}
+
+const CUT_FIRST: readonly CorrelationConfidence[] = ['low', 'medium', 'high']
+
+/**
+ * Drops links until the JSON fits: the least sure first, then those of the item with the oldest
+ * activity. A link goes from both of its items, and from every row of an item that two bots list. Its
+ * share of a row's JSON is its uid in `related` and its entry in `relatedConfidence`, each with a comma,
+ * or with that whole key when it is the row's last; so `size` stays exact without serializing again.
+ */
+function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size: number } {
+  const byUid = new Map(snapshot.items.map((i) => [i.uid, i]))
+  const rowsOf = new Map<string, number>()
+  for (const { uid } of snapshot.items) rowsOf.set(uid, (rowsOf.get(uid) ?? 0) + 1)
+  const uidLength = new Map(snapshot.items.map(({ uid }) => [uid, utf8Length(JSON.stringify(uid))]))
+  const links = [...byUid.values()]
+    .flatMap((a) => Object.entries(a.relatedConfidence ?? {}).flatMap(([uid, confidence]) => {
+      const b = byUid.get(uid)
+      return b === undefined || a.uid > uid ? [] : [{ a, b, confidence, at: Math.min(a.lastActivityAt, b.lastActivityAt) }]
+    }))
+    .sort((x, y) => CUT_FIRST.indexOf(x.confidence) - CUT_FIRST.indexOf(y.confidence) || x.at - y.at)
+  const dropped = new Map<string, Set<string>>()
+  for (const { a, b, confidence } of links) {
+    if (size <= MAX_SNAPSHOT_BYTES) break
+    for (const [item, uid] of [[a, b.uid], [b, a.uid]] as const) {
+      const gone = dropped.get(item.uid) ?? new Set()
+      dropped.set(item.uid, gone)
+      const around = item.related.length - gone.size > 1 ? ',,' : ',"relatedConfidence":{}'
+      size -= rowsOf.get(item.uid)! * (2 * uidLength.get(uid)! + `:"${confidence}"${around}`.length)
+      gone.add(uid)
+    }
+  }
+  if (dropped.size === 0) return { snapshot, size }
+  return { snapshot: { ...snapshot, items: snapshot.items.map((i) => keepLinks(i, (uid) => !dropped.get(i.uid)?.has(uid))) }, size }
+}
+
+/** An item that was cut has no chip on those that are left. */
+function withoutLostLinks(snapshot: Snapshot): Snapshot {
+  const uids = new Set(snapshot.items.map((i) => i.uid))
+  return { ...snapshot, items: snapshot.items.map((i) => keepLinks(i, (uid) => uids.has(uid))) }
+}
+
 /** The length a needs-you question is cut to when nothing else is left to drop. */
 const SHORT_QUESTION = 400
 
@@ -758,7 +817,8 @@ function shortenQuestions(snapshot: Snapshot, size: number): { snapshot: Snapsho
 }
 
 /**
- * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
+ * Design 5.1: over the limit, drop links between items first, so that nothing else goes that would
+ * stay without them. Then drop the oldest flows, then agents (idle before working, oldest
  * first), then automations (turned off before on, oldest last run first), then items that do not
  * need you (oldest first). Needs-you items are never dropped: when only they are left, their
  * questions are cut to 400 code points, oldest first. Last go the oldest signals, all but those of
@@ -770,6 +830,7 @@ function fitToSize(snapshot: Snapshot): Snapshot {
   if (state.size <= MAX_SNAPSHOT_BYTES) return snapshot
   const since = (a: Agent) => a.since ?? -Infinity
   const lastRun = (a: Automation) => a.lastRunAt ?? -Infinity
+  state = dropLinks(state.snapshot, state.size)
   state = cut(state.snapshot, state.size, 'flows', [...state.snapshot.flows.keys()].reverse())
   state = cut(state.snapshot, state.size, 'agents', dropOrder(state.snapshot.agents, (a, b) =>
     Number(a.state === 'working') - Number(b.state === 'working') || since(a) - since(b)))
@@ -777,6 +838,7 @@ function fitToSize(snapshot: Snapshot): Snapshot {
     Number(a.enabled) - Number(b.enabled) || lastRun(a) - lastRun(b)))
   state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
     a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
+  if (state.snapshot.truncated.items) state.snapshot = withoutLostLinks(state.snapshot)
   state = shortenQuestions(state.snapshot, state.size)
   state = cut(state.snapshot, state.size, 'signals', dropOrder(state.snapshot.signals, (a, b) =>
     a.since - b.since, (s) => s.kind === 'stale-needs-you'))
@@ -835,7 +897,7 @@ const SWEEP = new RegExp(String.raw`(https?://[^\s"'${'`'})\]<>\\]*)|${FILE_URL}
 const sweepText = (text: string): string => text.replace(SWEEP, (match, url: string | undefined) => url ?? hidePath(match))
 
 /**
- * Every string in the built Snapshot once more (design 11, 12.4). Each text was already cleaned on
+ * Every string in the built Snapshot, keys too, once more (design 11, 12.4). Each text was already cleaned on
  * its way in, so this finds nothing unless that cleaning missed a path; then the path still does
  * not reach the panel. Hiding only shortens text, so the size limit still holds.
  */
@@ -843,7 +905,7 @@ function sweep<T>(value: T): T {
   if (typeof value === 'string') return sweepText(value) as T
   if (Array.isArray(value)) return value.map(sweep) as T
   if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sweep(v)])) as T
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [sweepText(k), sweep(v)])) as T
   }
   return value
 }
@@ -855,6 +917,7 @@ function sweep<T>(value: T): T {
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
  * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  * `avatars` are the bots' pictures by key, never the pictures (#16); left out, every bot shows a letter.
+ * `correlateItems` links the items of one job (#19) and changes nothing else; left out, none are linked.
  */
 export function build(
   raw: RawInput,
@@ -863,10 +926,10 @@ export function build(
   prev: Snapshot | null,
   homeBotIds?: ReadonlySet<string>,
   avatars?: ReadonlyMap<string, BotAvatarMeta>,
-  options?: { staleNeedsYouMinutes?: number },
+  options?: { staleNeedsYouMinutes?: number; correlateItems?: boolean },
 ): Snapshot {
   const index = indexReads(raw)
-  const items = buildItems(raw, index)
+  const { items, rawTitles } = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
   const bots = buildBots(raw, index, items, agents, homeBotIds, avatars)
@@ -876,15 +939,17 @@ export function build(
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, primary: e.primary, lastAt: e.lastAt }))
 
+  const flows = buildFlows(raw, index)
+
   const full: Snapshot = {
     rev: prev === null ? 1 : prev.rev,
     builtAt: now,
     sources: buildSources(raw, index, items),
     bots,
-    items,
+    items: options?.correlateItems === true ? withRelated(items, flows, rawTitles) : items,
     agents,
     automations,
-    flows: buildFlows(raw, index),
+    flows,
     graph: { edges, structure: relations?.structure ?? 'flat' },
     signals,
     score: buildScore(items, agents, signals),
