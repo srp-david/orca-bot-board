@@ -587,3 +587,116 @@ test('wide: lines of two parents over one gap turn at heights of their own', () 
   assert.equal(turnOf('p1'), turnOf('p2'))
   assert.notEqual(turnOf('p1'), turnOf('q1'))
 })
+
+/** A pair stands side by side, with room between for an arrow each way, and the line is there. */
+function assertPair(result: BoardLayoutResult, left: string, right: string) {
+  const [a, b] = [at(result, left), at(result, right)]
+  assert.deepEqual([a.y, a.height, a.depth, a.sectionId], [b.y, b.height, b.depth, b.sectionId])
+  assert.equal(b.x - (a.x + a.width), 24)
+  assert.ok(!result.nodes.some((n) => n.y === a.y && n.x > a.x && n.x < b.x), 'nothing between')
+  const lines = inline(result).filter((e) => [e.from, e.to].includes(left) && [e.from, e.to].includes(right))
+  assert.ok(lines.length > 0, `${left} and ${right} are joined`)
+  for (const { points } of lines) {
+    assert.equal(points.length, 2)
+    assert.equal(points[0].y, points[1].y)
+    assert.deepEqual(points.map((p) => p.x).sort((x, y) => x - y), [a.x + a.width, b.x])
+  }
+}
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide mesh at ${width}px: two bots that hand work to each other are side by side, joined by a two-way line`, () => {
+    const { view, snapshot, id } = demoBoard('mesh')
+    const result = layoutWide(view, snapshot.bots, { width })
+    for (const [left, right] of [['bot-a', 'bot-b'], ['bot-c', 'bot-d']]) {
+      assertPair(result, id(left), id(right))
+      assert.deepEqual([at(result, id(left)).partner, at(result, id(right)).partner], [id(right), id(left)])
+    }
+    assert.equal(result.secondaryEdges.length, 5, 'the other mutual lines are still drawn')
+    assertApart(result, width)
+  })
+
+  test(`wide at ${width}px, auto: two mutual bots of one layer are side by side also under different parents`, () => {
+    const view = board({
+      ungrouped: [node('r', node('a'), node('x1'), node('x2')), node('s', node('b'), node('y1'), node('y2'))],
+      edges: [mutual('a', 'b')],
+    })
+    const result = layWide(view, { width })
+    assertPair(result, 'a', 'b')
+    assert.equal(at(result, 'a').partner, 'b')
+    assertApart(result, width)
+    for (const line of result.primaryEdges) assertCrossesNoBox(result, line.points)
+  })
+
+  test(`wide at ${width}px, manual: only neighbours in the saved order under one parent are paired, and stay on one line`, () => {
+    const view = (edges: Edge[]) => board({
+      mode: 'manual', ungrouped: [node('r', node('a'), node('b'), node('c'), node('d')), node('s', node('e'))], edges,
+    })
+    const apart = layWide(view([mutual('a', 'c'), mutual('d', 'e')]), { width })
+    assert.deepEqual(order(apart), ['r', 's', 'a', 'b', 'c', 'd', 'e'])
+    assert.deepEqual(apart.secondaryEdges.map((e) => [e.mutual, e.inlinePair]), [[true, false], [true, false]])
+    assert.ok(apart.nodes.every((n) => n.partner === null))
+    const beside = layWide(view([mutual('c', 'b'), mutual('s', 'r')]), { width })
+    assert.deepEqual(order(beside), ['r', 's', 'a', 'b', 'c', 'd', 'e'])
+    assertPair(beside, 'b', 'c')
+    assertPair(beside, 'r', 's')
+    const [line] = beside.secondaryEdges
+    assert.deepEqual([line.from, line.points[0].x], ['c', at(beside, 'c').x], 'the line still starts at the bot it is from')
+    assertApart(beside, width)
+  })
+}
+
+test('wide: mutual bots that come to stand next to each other are joined there, pair or not', () => {
+  const view = board({ ungrouped: roots('a', 'b', 'c'), edges: [mutual('a', 'b'), mutual('b', 'c')] })
+  const result = layWide(view, { width: 800 })
+  assert.deepEqual(rowsOf(result), [['a', 'b', 'c']])
+  assertPair(result, 'a', 'b')
+  assertPair(result, 'b', 'c')
+})
+
+test('wide: mutual bots of different layers are joined in the margin', () => {
+  const view = board({ ungrouped: [node('r', node('a', node('b')))], edges: [mutual('r', 'b')] })
+  assert.deepEqual(layWide(view).secondaryEdges.map((e) => [e.from, e.to, e.mutual, e.inlinePair]), [['r', 'b', true, false]])
+})
+
+test('wide: a relation that is not between neighbours goes over the lines of bots into the margin, through no box', () => {
+  for (const width of WIDE_WIDTHS) {
+    for (const { view, bots } of [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]) {
+      const result = layWide(view, { width }, bots)
+      assert.equal(result.secondaryEdges.length, layoutNarrow(view, bots, { width: 300 }).secondaryEdges.length)
+      for (const { from, to, points, d, inlinePair } of result.secondaryEdges) {
+        const xs = [...d.matchAll(/([0-9.]+) [0-9.]+/g)].map((m) => Number(m[1]))
+        assert.ok(Math.min(...xs) >= 0 && Math.max(...xs) <= width, d)
+        for (const [botId, end] of [[from, points[0]], [to, points.at(-1)!]] as const) {
+          const n = at(result, botId)
+          assert.ok(end.x >= n.x && end.x <= n.x + n.width && end.y >= n.y && end.y <= n.y + n.height, `${d} touches its bot`)
+        }
+        if (inlinePair) continue
+        const turn = points.findIndex((p) => p.x === Math.max(...points.map((q) => q.x)))
+        assert.ok(result.nodes.every((n) => n.x + n.width <= points[turn].x), 'the curve is right of every bot')
+        assert.equal(points[turn + 1].x, points[turn].x, 'and ends there too')
+        assertCrossesNoBox(result, points.slice(0, turn + 1))
+        assertCrossesNoBox(result, points.slice(turn + 1))
+      }
+    }
+  }
+})
+
+test('wide: the rules of the secondary lines are those of the narrow layout', () => {
+  const wide = (count: number, options: Partial<NarrowLayoutOptions> = {}) => layWide(star(count), options)
+  assert.deepEqual([wide(8).secondaryEdges.length, wide(8).secondaryEdgesHiddenCount], [8, 0])
+  assert.deepEqual([wide(9).secondaryEdges.length, wide(9).secondaryEdgesHiddenCount], [0, 9])
+  const one = wide(9, { selectedBotId: 'b4' })
+  assert.deepEqual(one.secondaryEdges.map((e) => [e.from, e.to, e.clippedByLimit]), [['hub', 'b4', true]])
+  assert.equal(one.secondaryEdgesHiddenCount, 8)
+  const { view, snapshot } = demoBoard('mesh')
+  const off = layoutWide(view, snapshot.bots, { width: 800, showSecondaryEdges: false })
+  assert.deepEqual([off.secondaryEdges, off.secondaryEdgesHiddenCount], [[], 0])
+  assert.deepEqual(off.nodes, layoutWide(view, snapshot.bots, { width: 800 }).nodes, 'the pairs stay where they are')
+  const shown = board({
+    mode: 'manual', ungrouped: [node('a', node('b')), node('c')], edges: [edge('a', 'b'), edge('b', 'a', { kind: 'asks' }), edge('c', 'b')],
+  })
+  assert.deepEqual(layWide(shown).secondaryEdges.map((e) => `${e.from}${e.to} ${e.kind}`), ['ba asks', 'cb delegates'])
+})

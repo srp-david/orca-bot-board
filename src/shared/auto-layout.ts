@@ -107,18 +107,27 @@ const MIN_WIDE_NODE_WIDTH = 188
 export const COL_GAP = 16
 /** Between two lines across, in the wide layout: room for the hierarchy lines to turn. */
 const WIDE_ROW_GAP = 24
+/** What each of two joined neighbours leaves of its cell, for the room of a pair between them. */
+const PAIR_INSET = (PAIR_GAP - COL_GAP) / 2
 
 const nodeHeight = (width: number) => (width >= WIDE_NODE_WIDTH ? WIDE_NODE_HEIGHT : TALL_NODE_HEIGHT)
 
-type Placed = {
-  node: LayoutNode
-  slot: 'whole' | 'left' | 'right'
-  rowX: number
-  parent: string | null
-}
+type OnBoard = { node: LayoutNode; parent: string | null }
+
+type Placed = OnBoard & { slot: 'whole' | 'left' | 'right'; rowX: number }
 
 /** `line` counts the lines across from the top of the board, `column` the cells in one. */
-type InCell = { node: LayoutNode; line: number; column: number; parent: string | null }
+type InCell = OnBoard & {
+  line: number
+  column: number
+  /** Nothing stands between it and the margin. */
+  isLast: boolean
+  /** The neighbours, left or right, it hands work to and from. */
+  joined: readonly string[]
+}
+
+/** One bot, or two to stand side by side. */
+type Unit = readonly BoardNode[]
 
 type Grid = { columns: number; cellWidth: number }
 
@@ -189,7 +198,7 @@ export function layoutNarrow(
   })
 
   const secondary = showSecondaryEdges
-    ? secondaryLines(board.edges, placed, rowsRight, selectedBotId)
+    ? secondaryLines(board.edges, placed, rowsRight, selectedBotId, (from, to) => from.node.partner === to.node.botId, toMargin)
     : { secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
   return { layout: 'narrow', width, height, sections, nodes: [...placed.values()].map(({ node }) => node), card, primaryEdges, ...secondary }
 }
@@ -198,9 +207,10 @@ export function layoutNarrow(
 export function layoutWide(
   board: BoardView,
   bots: Bots,
-  { width, card: open = null }: NarrowLayoutOptions,
+  { width, selectedBotId = null, showSecondaryEdges = true, card: open = null }: NarrowLayoutOptions,
 ): BoardLayoutResult {
   const byId = botsById(bots)
+  const partners = mutualPartners(board.edges)
   const rowsRight = Math.max(0, width - RIGHT_GUTTER)
   const columns = Math.max(2, Math.floor((rowsRight + COL_GAP) / (MIN_WIDE_NODE_WIDTH + COL_GAP)))
   const cellWidth = Math.max(0, Math.floor((rowsRight - (columns - 1) * COL_GAP) / columns))
@@ -211,11 +221,24 @@ export function layoutWide(
   let card: LayoutCard | null = null
   let lines = 0
 
-  function placeLine(section: LayoutSection, line: readonly BoardNode[], depth: number, y: number, extraHeight = 0): number {
-    const height = nodeHeight(cellWidth) + extraHeight
-    for (const [column, { botId, children }] of line.entries()) {
-      const node = { botId, sectionId: section.id, depth, x: column * (cellWidth + COL_GAP), y, width: cellWidth, height, partner: null }
-      const one: InCell = { node, line: lines, column, parent: parentOf.get(botId) ?? null }
+  const areJoined = (left: BoardNode, right: BoardNode) =>
+    partners.get(left.botId)?.has(right.botId) === true &&
+    (board.mode === 'auto' || parentOf.get(left.botId) === parentOf.get(right.botId))
+
+  function placeLine(section: LayoutSection, line: readonly Unit[], depth: number, y: number, extraHeight = 0): number {
+    const across = line.flat()
+    const partnerOf = new Map(line.flatMap((unit) => unit.map(({ botId }, i) => [botId, unit[1 - i]?.botId ?? null])))
+    const joinsLeft = across.map((node, i) => i > 0 && section.kind !== 'unplaced' && areJoined(across[i - 1], node))
+    const cells = across.map((node, column) => {
+      const [left, right] = [joinsLeft[column] ? across[column - 1] : null, joinsLeft[column + 1] ? across[column + 1] : null]
+      const x = column * (cellWidth + COL_GAP) + (left === null ? 0 : PAIR_INSET)
+      const width = Math.max(0, cellWidth - (left === null ? 0 : PAIR_INSET) - (right === null ? 0 : PAIR_INSET))
+      return { node, column, x, width, joined: [left, right].flatMap((other) => other?.botId ?? []) }
+    })
+    const height = nodeHeight(Math.min(...cells.map((cell) => cell.width))) + extraHeight
+    for (const { node: { botId, children }, column, x, width, joined } of cells) {
+      const node = { botId, sectionId: section.id, depth, x, y, width, height, partner: partnerOf.get(botId) ?? null }
+      const one: InCell = { node, line: lines, column, parent: parentOf.get(botId) ?? null, isLast: column === cells.length - 1, joined }
       placed.set(botId, one)
       section.nodes.push(node)
       for (const child of children) parentOf.set(child.botId, botId)
@@ -224,22 +247,24 @@ export function layoutWide(
     }
     lines++
     const bottom = y + height
-    if (open === null || !line.some(({ botId }) => botId === open.botId)) return bottom + WIDE_ROW_GAP
+    if (open === null || !across.some(({ botId }) => botId === open.botId)) return bottom + WIDE_ROW_GAP
     card = { ...open, x: 0, y: bottom + ROW_GAP, width: rowsRight }
     return card.y + open.height + WIDE_ROW_GAP
   }
 
   const { sections, height } = stackSections(board, {
-    tree: (section, roots, top) => layersOf(roots).reduce((y, layer, depth) => {
-      const inOrder = board.mode === 'auto' ? inAutoOrder(layer, byId) : layer
-      return inLines(inOrder, columns).reduce((lineY, line) => placeLine(section, line, depth, lineY), y)
-    }, top),
-    unplaced: (section, top) => inLines(section.unplaced, columns).reduce(
-      (y, line) => placeLine(section, line.map(unplacedNode), 0, y, Math.max(...line.map(suggestionHeight))), top,
+    tree: (section, roots, top) => layersOf(roots).map((families): Unit[] => (
+      board.mode === 'auto' ? autoRows(families.flat(), byId, partners) : families.flatMap((siblings) => pairNeighbours(siblings, partners))
+    )).reduce((y, layer, depth) => inLines(layer, columns).reduce((lineY, line) => placeLine(section, line, depth, lineY), y), top),
+    unplaced: (section, top) => inLines(section.unplaced.map((bot) => [bot]), columns).reduce(
+      (y, line) => placeLine(section, line.map(([bot]) => [unplacedNode(bot)]), 0, y, Math.max(...line.flat().map(suggestionHeight))), top,
     ),
   })
+  const secondary = showSecondaryEdges
+    ? secondaryLines(board.edges, placed, rowsRight, selectedBotId, (from, to) => from.joined.includes(to.node.botId), overLineToMargin)
+    : { secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
   const nodes = [...placed.values()].map(({ node }) => node)
-  return { layout: 'wide', width, height, sections, nodes, card, primaryEdges, secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
+  return { layout: 'wide', width, height, sections, nodes, card, primaryEdges, ...secondary }
 }
 
 /** Down to the line of the child: straight when that is the next one, else past the lines between in the gap of two columns. */
@@ -258,14 +283,29 @@ function stepDown(parent: InCell, child: InCell, lane: number, { columns, cellWi
   return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
 }
 
-function layersOf(roots: readonly BoardNode[]): BoardNode[][] {
-  const layers: BoardNode[][] = []
-  for (let layer = [...roots]; layer.length > 0; layer = layer.flatMap((node) => node.children)) layers.push(layer)
+/** Each layer as the families in it: the children of one bot, or all roots. */
+function layersOf(roots: readonly BoardNode[]): (readonly BoardNode[])[][] {
+  const layers: (readonly BoardNode[])[][] = []
+  for (let layer = [roots]; layer.length > 0;) {
+    layers.push(layer)
+    layer = layer.flat().map((node) => node.children).filter((children) => children.length > 0)
+  }
   return layers
 }
 
-function inLines<T>(those: readonly T[], perLine: number): T[][] {
-  return Array.from({ length: Math.ceil(those.length / perLine) }, (_, i) => those.slice(i * perLine, (i + 1) * perLine))
+/** The two of a pair are never parted by the end of a line. */
+function inLines<T>(units: readonly (readonly T[])[], columns: number): (readonly T[])[][] {
+  const lines: (readonly T[])[][] = []
+  let used = columns
+  for (const unit of units) {
+    if (used + unit.length > columns) {
+      lines.push([])
+      used = 0
+    }
+    lines.at(-1)!.push(unit)
+    used += unit.length
+  }
+  return lines
 }
 
 const botsById = (bots: Bots): ReadonlyMap<string, Bot> =>
@@ -407,7 +447,14 @@ function elbow(parent: Placed, child: Placed): PrimaryEdgePath {
   return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
 }
 
-function secondaryLines(edges: readonly Edge[], placed: ReadonlyMap<string, Placed>, rowsRight: number, selectedBotId: string | null) {
+function secondaryLines<P extends OnBoard>(
+  edges: readonly Edge[],
+  placed: ReadonlyMap<string, P>,
+  rowsRight: number,
+  selectedBotId: string | null,
+  areBeside: (from: P, to: P) => boolean,
+  toMargin: (bot: P, rowsRight: number, kind: Edge['kind']) => Point[],
+) {
   const inHierarchy = (e: Edge) => e.kind === 'delegates' && !e.mutual && placed.get(e.to)?.parent === e.from
   const all = edges.filter((e) => e.from !== e.to && placed.has(e.from) && placed.has(e.to) && !inHierarchy(e))
   const clippedByLimit = all.length > MAX_SECONDARY_EDGES
@@ -416,8 +463,10 @@ function secondaryLines(edges: readonly Edge[], placed: ReadonlyMap<string, Plac
     secondaryEdgesHiddenCount: all.length - drawn.length,
     secondaryEdges: drawn.map((e, i): SecondaryEdgePath => {
       const [from, to] = [placed.get(e.from)!, placed.get(e.to)!]
-      const inlinePair = from.node.partner === e.to
-      const { points, d } = inlinePair ? acrossPair(from, to, e.kind) : arc(from, to, rowsRight, e.kind, i)
+      const inlinePair = areBeside(from, to)
+      const { points, d } = inlinePair
+        ? acrossPair(from, to, e.kind)
+        : arc(toMargin(from, rowsRight, e.kind), toMargin(to, rowsRight, e.kind).reverse(), rowsRight, i)
       return { from: e.from, to: e.to, kind: e.kind, mutual: e.mutual, inlinePair, clippedByLimit, points, d }
     }),
   }
@@ -426,9 +475,9 @@ function secondaryLines(edges: readonly Edge[], placed: ReadonlyMap<string, Plac
 /** The two kinds of relation between the same two bots are not drawn over each other. */
 const kindOffset = (kind: Edge['kind']) => (kind === 'asks' ? 10 : 0)
 
-function acrossPair(from: Placed, to: Placed, kind: Edge['kind']) {
+function acrossPair(from: OnBoard, to: OnBoard, kind: Edge['kind']) {
   const y = from.node.y + from.node.height / 2 + kindOffset(kind)
-  const toRight = from.slot === 'left'
+  const toRight = from.node.x < to.node.x
   const points = [
     { x: toRight ? from.node.x + from.node.width : from.node.x, y },
     { x: toRight ? to.node.x : to.node.x + to.node.width, y },
@@ -438,9 +487,7 @@ function acrossPair(from: Placed, to: Placed, kind: Edge['kind']) {
 
 const ARC_LANES = 4
 
-function arc(from: Placed, to: Placed, rowsRight: number, kind: Edge['kind'], index: number) {
-  const out = toMargin(from, rowsRight, kind)
-  const back = toMargin(to, rowsRight, kind).reverse()
+function arc(out: readonly Point[], back: readonly Point[], rowsRight: number, index: number) {
   const [a, b] = [out.at(-1)!, back[0]]
   // A curve stays on the near side of its control points, so this one stays inside the margin.
   const controlX = rowsRight + RIGHT_GUTTER * (1 - (index % ARC_LANES) / (ARC_LANES * 2))
@@ -458,6 +505,12 @@ function overPartnerToMargin(node: LayoutNode, rowsRight: number, kind: Edge['ki
   const x = node.x + node.width / 2 + kindOffset(kind)
   const above = node.y - ROW_GAP / 2
   return [{ x, y: node.y }, { x, y: above }, { x: rowsRight, y: above }]
+}
+
+function overLineToMargin({ node, isLast }: InCell, rowsRight: number, kind: Edge['kind']): Point[] {
+  if (!isLast) return overPartnerToMargin(node, rowsRight, kind)
+  const y = node.y + node.height / 2 + kindOffset(kind)
+  return [{ x: node.x + node.width, y }, { x: rowsRight, y }]
 }
 
 const polyline = (points: readonly Point[]) => `M${points.map((p) => `${p.x} ${p.y}`).join(' L')}`
