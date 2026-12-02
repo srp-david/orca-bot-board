@@ -2,7 +2,7 @@
 // and what a drop at a point means.
 import type { BoardView, Layout, LayoutOp } from '../board/layout.ts'
 import type { LayoutNode, LayoutSection, NarrowLayoutResult } from '../shared/auto-layout.ts'
-import { descendantsOf, isUnplaced, outlineOf, slotOp, type Slot } from './views/board-ops.ts'
+import { selfAndDescendantsOf, isUnplaced, outlineOf, slotOp, type Slot } from './views/board-ops.ts'
 
 export type Point = { x: number; y: number }
 
@@ -28,8 +28,8 @@ const OUTSIDE_GROUPS = 28
 
 export function refusesDrop(source: DragSource, view: BoardView): ReadonlySet<string> {
   const unplaced = view.unplaced.map((u) => u.botId)
-  if (source.kind === 'bot') return new Set([...descendantsOf(view, source.botId), ...unplaced])
-  const placed = [...view.groups.flatMap((g) => g.roots), ...view.ungrouped].flatMap((root) => descendantsOf(view, root.botId))
+  if (source.kind === 'bot') return new Set([...selfAndDescendantsOf(view, source.botId), ...unplaced])
+  const placed = [...view.groups.flatMap((g) => g.roots), ...view.ungrouped].flatMap((root) => selfAndDescendantsOf(view, root.botId))
   return new Set([...placed, ...unplaced])
 }
 

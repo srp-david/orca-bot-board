@@ -35,8 +35,8 @@ function placedRoots({ groups, ungrouped }: BoardView): BoardNode[] {
   return [...groups.flatMap((g) => g.roots), ...ungrouped]
 }
 
-function withDescendants(node: BoardNode): string[] {
-  return [node.botId, ...node.children.flatMap(withDescendants)]
+function selfAndDescendants(node: BoardNode): string[] {
+  return [node.botId, ...node.children.flatMap(selfAndDescendants)]
 }
 
 function nodeOf(nodes: readonly BoardNode[], botId: string): BoardNode | null {
@@ -51,14 +51,14 @@ export function isUnplaced(view: BoardView, botId: string): boolean {
   return view.unplaced.some((u) => u.botId === botId)
 }
 
-export function descendantsOf(view: BoardView, botId: string): string[] {
+export function selfAndDescendantsOf(view: BoardView, botId: string): string[] {
   const node = nodeOf(placedRoots(view), botId)
-  return node === null ? [botId] : withDescendants(node)
+  return node === null ? [botId] : selfAndDescendants(node)
 }
 
 export function parentsFor(view: BoardView, botId: string): string[] {
-  const own = new Set(descendantsOf(view, botId))
-  return placedRoots(view).flatMap(withDescendants).filter((id) => !own.has(id))
+  const own = new Set(selfAndDescendantsOf(view, botId))
+  return placedRoots(view).flatMap(selfAndDescendants).filter((id) => !own.has(id))
 }
 
 /** The order `applyEdit` counts an index in: the stored one, or of an automatic board the one it would store. */
