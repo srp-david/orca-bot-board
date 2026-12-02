@@ -217,6 +217,14 @@ export function parseUi(raw: unknown): { ui: UiState; newer: boolean } {
   return { ui: { schema, tab: tab as Tab, boardView: boardView as BoardView, collapsed, showSecondaryEdges }, newer: false }
 }
 
+const NOT_KEPT_KEYS = new Set([...Object.keys(DEFAULT_UI), '__proto__', 'constructor', 'prototype'])
+
+/** What a stored `ui.v1` of this schema has besides the panel's own keys. */
+function unknownKeys(raw: unknown): Record<string, unknown> {
+  if (typeof raw !== 'object' || raw === null || (raw as { schema?: unknown }).schema !== UI_SCHEMA) return {}
+  return Object.fromEntries(Object.entries(raw).filter(([key]) => !NOT_KEPT_KEYS.has(key)))
+}
+
 export type UiStorage = {
   isRead(): boolean
   load(): Promise<void>
@@ -230,6 +238,7 @@ export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void)
   let access: 'unread' | 'ours' | 'newer' = 'unread'
   let reading = false
   let readAsked = false
+  let keptKeys: Record<string, unknown> = {}
   let wanted: UiState | null = null
   let saving = false
 
@@ -247,6 +256,7 @@ export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void)
       }
       const { ui, newer } = parseUi(raw)
       access = newer ? 'newer' : 'ours'
+      keptKeys = unknownKeys(raw)
       onRead(ui)
     }
     reading = false
@@ -264,7 +274,7 @@ export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void)
         const next = wanted
         wanted = null
         try {
-          await storage.set(UI_KEY, next)
+          await storage.set(UI_KEY, { ...keptKeys, ...next })
         } catch {
         }
       }

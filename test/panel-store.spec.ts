@@ -1,7 +1,12 @@
-// The panel's state without a DOM: ui.v1, the scoreboard's filter and moves (docs/design.md 3.1, 5.4).
+// The panel's state: ui.v1, the scoreboard's filter and moves (docs/design.md 3.1, 5.4).
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { bootPanel, type PanelEnv } from '../src/panel/main.ts'
 import { DEFAULT_UI, createUiStorage, initialState, parseUi, reduce, type PanelState, type UiState } from '../src/panel/store.ts'
+import { FakeDocument, asDocument } from './panel-fakes.ts'
+import { createFakeClock } from './schedule-fakes.ts'
+import { expectedPath } from './snapshot-fixtures.ts'
 
 const stored: UiState = { schema: 1, tab: 'flows', boardView: 'list', collapsed: ['waiting'], showSecondaryEdges: false }
 
@@ -116,6 +121,116 @@ test('ui.v1 storage: saves made while one is going on end in the last value', as
   assert.deepEqual(storage.sets.at(-1), { ...stored, tab: 'decisions' })
   assert.ok(storage.sets.length < 3, 'saves in between are dropped')
 })
+
+const laterKeys = { expandedGroups: ['group-2'], showAllBots: true, decisionsFilter: 'mine' }
+
+test('ui.v1 storage: keys of the same schema the panel does not know are read past and written back', async () => {
+  const storage = fakeStorage({ ...stored, ...laterKeys })
+  const ui = openUiStorage(storage)
+  await ui.load()
+  assert.deepEqual(ui.read, [stored])
+  await ui.save({ ...stored, tab: 'board' })
+  await ui.save({ ...stored, tab: 'decisions' })
+  assert.deepEqual(storage.sets, [
+    { ...laterKeys, ...stored, tab: 'board' },
+    { ...laterKeys, ...stored, tab: 'decisions' },
+  ])
+})
+
+test('ui.v1 storage: they are kept past a known key that is broken, but not from another schema', async () => {
+  for (const [raw, kept] of [
+    [{ ...stored, ...laterKeys, tab: 'settings' }, laterKeys],
+    [{ ...stored, ...laterKeys, schema: 0 }, {}],
+    [{ ...stored, ...laterKeys, schema: '1' }, {}],
+  ] as const) {
+    const storage = fakeStorage(raw)
+    const ui = openUiStorage(storage)
+    await ui.load()
+    assert.deepEqual(ui.read, [DEFAULT_UI])
+    await ui.save(stored)
+    assert.deepEqual(storage.sets, [{ ...kept, ...stored }])
+  }
+})
+
+test('ui.v1 storage: a key that could reach a prototype is not written back', async () => {
+  const storage = fakeStorage(
+    JSON.parse(`{ "__proto__": { "bad": 1 }, "constructor": 1, "prototype": 1, "showAllBots": true, ${JSON.stringify(stored).slice(1)}`),
+  )
+  const ui = openUiStorage(storage)
+  await ui.load()
+  await ui.save(stored)
+  assert.deepEqual(Object.keys(storage.sets[0] as object).sort(), [...Object.keys(stored), 'showAllBots'].sort())
+  assert.equal((storage.sets[0] as { bad?: unknown }).bad, undefined)
+})
+
+const hub = JSON.parse(readFileSync(expectedPath('hub'), 'utf8'))
+
+async function openPanel(storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<unknown> }) {
+  const clock = createFakeClock(hub.builtAt)
+  const document = new FakeDocument()
+  const subscription = { dispose: () => undefined }
+  const panel = bootPanel({
+    orca: {
+      locale: 'ko',
+      settings: { get: async () => ({}), onDidChange: () => subscription },
+      storage,
+      plugin: { request: async (name: string) => (name === 'snapshot.get' ? { snapshot: hub } : {}), on: () => subscription },
+    },
+    document: asDocument(document),
+    panelId: 'panel-test-1',
+    ...clock,
+    requestAnimationFrame: () => undefined,
+  } as unknown as PanelEnv)
+  await clock.advance(0)
+  return { panel, root: document.body, settle: () => clock.advance(0) }
+}
+
+const choices = [
+  { name: 'the board tab', click: (root: FakeDocument['body']) => root.byRole('tab')[1].click(), chosen: { tab: 'board' } },
+  {
+    name: 'the working number',
+    click: (root: FakeDocument['body']) => root.byClass('score-working')[0].click(),
+    chosen: { tab: 'board', boardView: 'list' },
+  },
+] as const
+
+const saved: UiState = { ...stored, boardView: 'graph' }
+
+for (const { name, click, chosen } of choices) {
+  for (const firstRead of ['late', 'failed'] as const) {
+    const openWith = async (raw: unknown) => {
+      const storage = fakeStorage(raw)
+      const get = storage.get.bind(storage)
+      let answer = () => {}
+      const held = new Promise<void>((resolve) => (answer = resolve))
+      let reads = 0
+      storage.get = async (key) => {
+        if (++reads === 1 && firstRead === 'failed') throw new Error('get failed')
+        if (reads === 1) await held
+        return await get(key)
+      }
+      const { panel, root, settle } = await openPanel(storage)
+      click(root)
+      answer()
+      await settle()
+      return { panel, sets: storage.sets }
+    }
+
+    test(`choosing ${name} after a ${firstRead} first read keeps the stored keys the panel does not know`, async () => {
+      const { panel, sets } = await openWith({ ...saved, ...laterKeys })
+      assert.deepEqual(sets, [{ ...laterKeys, ...saved, ...chosen }])
+      assert.deepEqual(panel.state().ui, { ...saved, ...chosen })
+      panel.dispose()
+    })
+
+    test(`choosing ${name} after a ${firstRead} first read writes nothing over a newer schema`, async () => {
+      const { panel, sets } = await openWith({ ...saved, ...laterKeys, schema: 2 })
+      assert.deepEqual(sets, [])
+      assert.deepEqual(panel.state().ui, { ...DEFAULT_UI, ...chosen })
+      panel.dispose()
+    })
+  }
+}
 
 const after = (state: PanelState, ...events: Parameters<typeof reduce>[1][]) => events.reduce(reduce, state)
 
