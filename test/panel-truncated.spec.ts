@@ -20,7 +20,7 @@ function wholeHub(): Snapshot {
 /** The demo hub with so many long questions that every agent, automation and other item is cut. */
 function cutHub(): Snapshot {
   const { raw, baseTime } = loadRaw('hub')
-  const read = Object.values(raw.items!).map((r) => r.data!).find((d) => d.items.some((i) => i.status === 'needs_you'))!
+  const read = Object.values(raw.items!).map((r) => r!.data!).find((d) => d.items.some((i) => i.status === 'needs_you'))!
   const asked = read.items.find((i) => i.status === 'needs_you')!
   for (let n = 0; n < 90; n++) {
     const uid = `00000000-0000-4000-8000-7${String(n).padStart(11, '0')}`
