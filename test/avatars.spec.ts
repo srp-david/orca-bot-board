@@ -6,7 +6,7 @@ import { join, posix, win32 } from 'node:path'
 import { test } from 'node:test'
 import { createAvatarsStore, isInsideDir, type AvatarFs, type AvatarsStore } from '../src/avatars.ts'
 import type { RawBotList, RawWorktreePs } from '../src/model/guards.ts'
-import type { RawInput } from '../src/model/snapshot.ts'
+import { build, type RawInput } from '../src/model/snapshot.ts'
 import { avatarDisplayOf, createPanelAvatarCache, isSafeAvatarDataUri } from '../src/panel/avatars.ts'
 import type { Env } from '../src/reader/child-env.ts'
 import { readRepoFile, repoFiles } from './guards.ts'
@@ -134,6 +134,20 @@ test('AC-5: a bot.json that is missing, broken, unreadable, too large or not a p
   assert.deepEqual(await metaOf(padded(64 * 1024 + 1)), NONE)
   for (const entry of [{ denied: true }, { dir: true }] as Entry[]) assert.deepEqual(await metaOf('', entry), NONE, JSON.stringify(entry))
   assert.deepEqual(await metaOf('', { text: good, realpath: '/demo/elsewhere/bot.json' }), NONE)
+})
+
+test('AC-5: a bot.json that is not UTF-8 is no picture, and the bot shows the first letter of its name', async () => {
+  const withBytes = (bytes: number[]) => Buffer.concat([Buffer.from(`{"id":"${BOT}","avatar":"`), Buffer.from(bytes), Buffer.from('"}')])
+  assert.deepEqual(await metaOf('', { text: withBytes([0x41]) }), { avatarKey: null, fallback: 'A' })
+  for (const bytes of [[0xff], [0xc3, 0x28], [0xed, 0xa0, 0x80], [0xf0, 0x9f, 0xa6], [0x41, 0x80]]) {
+    const { fs } = fakeFs('linux', { [`${HOME}/bot.json`]: { text: withBytes(bytes) } })
+    const store = storeOn('linux', fs)
+    const raw = rawWith({ [BOT]: [HOME] })
+    await store.sync(raw)
+    assert.deepEqual(store.current().get(BOT), NONE, String(bytes))
+    const [bot] = build(raw, null, 1, null, undefined, store.current()).bots
+    assert.deepEqual([bot!.avatarKey, bot!.fallback], [null, 'B'], String(bytes))
+  }
 })
 
 test('AC-2: the bot folder is the one home path, a folder and not a link', async () => {

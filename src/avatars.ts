@@ -118,6 +118,8 @@ async function orNull<T>(read: () => Promise<T | null>): Promise<T | null> {
   }
 }
 
+const decodeUtf8 = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+
 const INSIDE_ID = String.raw`#[\w.:-]+`
 const INSIDE_REF = `(?:"${INSIDE_ID}"|'${INSIDE_ID}')`
 
@@ -144,7 +146,7 @@ const SVG_BANNED: readonly RegExp[] = [
 function isSafeSvg(bytes: Buffer): boolean {
   let text: string
   try {
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    text = decodeUtf8(bytes)
   } catch {
     return false
   }
@@ -220,7 +222,7 @@ export function createAvatarsStore({
     const meta = await orNull(async () => {
       const bytes = (await isPlainDir(folder)) ? await readPlainFile(folder, 'bot.json', MAX_BOT_JSON_BYTES) : null
       if (bytes === null) return null
-      const { id, avatar } = JSON.parse(bytes.toString('utf8')) as { id?: unknown; avatar?: unknown }
+      const { id, avatar } = JSON.parse(decodeUtf8(bytes)) as { id?: unknown; avatar?: unknown }
       return id === botId ? metaOf(botId, avatar) : null
     })
     return meta ?? { avatarKey: null }
