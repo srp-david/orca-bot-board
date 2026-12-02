@@ -9,6 +9,7 @@ export type WorkerSettings = {
   language: LanguageSetting
   visibleSeconds: number
   backgroundSeconds: number
+  staleNeedsYouMinutes: number
   demoData: boolean
   orcaCli: string
   orcaDataDir: string
@@ -18,6 +19,7 @@ export const DEFAULT_SETTINGS: WorkerSettings = {
   language: 'ko',
   visibleSeconds: 20,
   backgroundSeconds: 60,
+  staleNeedsYouMinutes: 30,
   demoData: false,
   orcaCli: '',
   orcaDataDir: '',
@@ -32,6 +34,7 @@ export function parseSettings(raw: Record<string, unknown>): WorkerSettings {
     language: raw.language === 'ko' || raw.language === 'en' || raw.language === 'auto' ? raw.language : d.language,
     visibleSeconds: wholeIn(raw.visibleSeconds, 15, 120, d.visibleSeconds),
     backgroundSeconds: wholeIn(raw.backgroundSeconds, 0, 600, d.backgroundSeconds),
+    staleNeedsYouMinutes: wholeIn(raw.staleNeedsYouMinutes, 5, 1440, d.staleNeedsYouMinutes),
     demoData: typeof raw.demoData === 'boolean' ? raw.demoData : d.demoData,
     orcaCli: typeof raw.orcaCli === 'string' ? raw.orcaCli : d.orcaCli,
     orcaDataDir: typeof raw.orcaDataDir === 'string' ? raw.orcaDataDir : d.orcaDataDir,

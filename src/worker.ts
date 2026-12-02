@@ -188,23 +188,30 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   })
 
   let demo: DemoFixture | null = null
-  const demoSnapshot = async (prev: () => Snapshot | null): Promise<Snapshot | null> => {
+  const judging = () => ({ staleNeedsYouMinutes: settings.staleNeedsYouMinutes })
+  const demoSnapshot = (fixture: DemoFixture, prev: Snapshot | null): Snapshot => {
+    const raw = rawInputFromFixture(fixture)
+    const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), fixture.baseTime)
+    const relations = infer(evidence, resolveHandles(raw).botIds, fixture.baseTime)
+    return build(raw, relations, fixture.baseTime, prev, undefined, undefined, judging())
+  }
+  /** Nothing is waited for between building and showing: the settings may change in a wait. */
+  const loadDemoThen = async (prev: () => Snapshot | null, show: (next: Snapshot) => void): Promise<void> => {
+    let next: Snapshot
     try {
       const fixture = demo ?? (await loadDemo())
-      const raw = rawInputFromFixture(fixture)
-      const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), fixture.baseTime)
-      const next = build(raw, infer(evidence, resolveHandles(raw).botIds, fixture.baseTime), fixture.baseTime, prev())
+      next = demoSnapshot(fixture, prev())
       demo = fixture
-      return next
     } catch {
       orca.log('demo data could not be loaded')
-      return null
+      return
     }
+    show(next)
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
-    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds(), avatars.current())
+    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds(), avatars.current(), judging())
 
-  if (settings.demoData) snapshot = (await demoSnapshot(() => null)) ?? snapshot
+  if (settings.demoData) await loadDemoThen(() => null, (next) => (snapshot = next))
 
   const publish = (next: Snapshot) => {
     const changed = next.rev !== snapshot.rev
@@ -216,11 +223,12 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
 
   let showingDemo: Promise<void> | null = null
   const showDemo = () => {
-    showingDemo ??= demoSnapshot(() => snapshot)
-      .then((next) => {
-        if (next !== null && !current.stopping && settings.demoData) publish(next)
-      })
-      .finally(() => (showingDemo = null))
+    showingDemo ??= loadDemoThen(
+      () => snapshot,
+      (next) => {
+        if (!current.stopping && settings.demoData) publish(next)
+      },
+    ).finally(() => (showingDemo = null))
   }
 
   const reader = makeReader(() => settings)
@@ -346,6 +354,11 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     return outcome
   }
 
+  const rejudged = (): Snapshot => {
+    if (!settings.demoData) return liveSnapshot(snapshot)
+    return demo === null ? snapshot : demoSnapshot(demo, snapshot)
+  }
+
   const applySettings = (next: WorkerSettings) => {
     if (current.stopping) return
     const before = settings
@@ -353,8 +366,9 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     setLanguage(resolveLanguage(settings.language, locale()))
     if (scheduler === null) startReading()
     else scheduler.setSettings(settings)
-    if (settings.demoData === before.demoData) void statusBar.show(snapshot) // the language may have changed
-    else publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
+    if (settings.demoData !== before.demoData) publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
+    else if (settings.staleNeedsYouMinutes !== before.staleNeedsYouMinutes) publish(rejudged())
+    else void statusBar.show(snapshot) // the language may have changed
     if (settings.demoData && (!before.demoData || demo === null)) showDemo()
     if (!settings.demoData && before.demoData) {
       listHomes()
