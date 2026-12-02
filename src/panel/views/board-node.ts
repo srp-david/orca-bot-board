@@ -2,7 +2,7 @@
 import type { NavigateTarget } from '../../protocol.ts'
 import { t, timeAgo } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
-import { FAILED_SIGNALS, UNUSUAL_SIGNALS, ofKinds, type BotFacts } from './board-model.ts'
+import { BLOCKED_SIGNALS, FAILED_SIGNALS, UNUSUAL_SIGNALS, ofKinds, type BotFacts } from './board-model.ts'
 import { rulesText } from './decisions-signals.ts'
 
 export type NodeActions = { selectBot(botId: string): void; navigate(target: NavigateTarget): void }
@@ -66,7 +66,7 @@ export function createBotNode(document: Document, botId: string, actions: NodeAc
     update({ bot, state, signals, blocked, failed, unusual }, { now, itemsReadAt, selected, editing = false, cardId, ...words }) {
       const counts = { working: bot.working, needsYou: bot.counts.needsYou, blocked, failed, unusual }
       const rules: Partial<Record<(typeof BADGES)[number], string>> = {
-        blocked: rulesText([{ kind: 'blocked-agent' }]),
+        blocked: rulesText(ofKinds(signals, BLOCKED_SIGNALS)),
         failed: rulesText(ofKinds(signals, FAILED_SIGNALS)),
         unusual: rulesText(ofKinds(signals, UNUSUAL_SIGNALS)),
       }

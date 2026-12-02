@@ -24,19 +24,22 @@ export type BotFacts = {
   truncated: Snapshot['truncated']
 }
 
+export const BLOCKED_SIGNALS: readonly Signal['kind'][] = ['blocked-agent']
 export const FAILED_SIGNALS: readonly Signal['kind'][] = ['failed-automation', 'failed-worker']
 export const UNUSUAL_SIGNALS: readonly Signal['kind'][] = ['orphan-in-progress']
 
 export const ofKinds = (signals: readonly Signal[], kinds: readonly Signal['kind'][]): Signal[] => signals.filter((s) => kinds.includes(s.kind))
 
-/** A Snapshot that has no signals though its score counts failures (the builder makes none such): the states tell whose they are. */
+/** A Snapshot that has no signals though its score counts some (the builder makes none such): the states tell whose they are. */
 function signalsOf({ signals, score, agents, automations, builtAt }: Snapshot): readonly Signal[] {
-  if (signals.length > 0 || score.failed === 0) return signals
-  const runs = automations.filter((a) => a.lastRun === 'failed')
-  const workers = agents.filter((a) => a.kind === 'worker' && a.state === 'failed')
+  if (signals.length > 0) return signals
+  const runs = score.failed > 0 ? automations.filter((a) => a.lastRun === 'failed') : []
+  const workers = score.failed > 0 ? agents.filter((a) => a.kind === 'worker' && a.state === 'failed') : []
+  const blocked = score.blocked > 0 ? agents.filter((a) => a.kind === 'agent' && a.state === 'blocked') : []
   return [
     ...runs.map((a): Signal => ({ kind: 'failed-automation', botId: a.botId, automationId: a.id, since: a.lastRunAt ?? builtAt })),
     ...workers.map((a): Signal => ({ kind: 'failed-worker', botId: a.botId, agentKey: a.key, since: a.since ?? builtAt })),
+    ...blocked.map((a): Signal => ({ kind: 'blocked-agent', botId: a.botId, agentKey: a.key, since: a.since ?? builtAt })),
   ]
 }
 
@@ -53,7 +56,7 @@ export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
         automations: automations.get(bot.id) ?? [],
         signals: signals.get(bot.id) ?? [],
       }
-      const blocked = its.agents.filter((a) => a.kind === 'agent' && a.state === 'blocked').length
+      const blocked = ofKinds(its.signals, BLOCKED_SIGNALS).length
       const failed = ofKinds(its.signals, FAILED_SIGNALS).length
       const unusual = ofKinds(its.signals, UNUSUAL_SIGNALS).length
       const state = stateOf(bot, blocked + failed > 0)
