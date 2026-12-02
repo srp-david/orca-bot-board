@@ -165,14 +165,13 @@ test('a read of a bot that has left the list, arriving late, brings nothing back
   assert.deepEqual(collector.chatCountChanged(), [], 'seen for the first time again')
 })
 
-test('mail that waits is kept up to 500, the highest sequences', () => {
+function relationMail() {
   const collector = createRawCollector()
   const mail = createRelationMail(collector)
   const read = (query: Query, result: Result) => {
-    collector.add({ query, result, at: 1 })
-    mail.add({ query, result, at: 1 })
+    if (collector.add({ query, result, at: 1 })) mail.add({ query, result, at: 1 })
   }
-  const inbox = (from: number, to: number): Result => ({
+  const strangers = (from: number, to: number): Result => ({
     ok: true,
     data: {
       ok: true,
@@ -183,14 +182,36 @@ test('mail that waits is kept up to 500, the highest sequences', () => {
       },
     },
   })
-  read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 }))
-  read({ kind: 'bot.chats', bot: BOT_A }, chatsRead())
-  read({ kind: 'orchestration.inbox', limit: 50 }, inbox(1, 499))
-  read({ kind: 'orchestration.inbox', limit: 50 }, inbox(500, 502))
-  assert.equal(mail.input(), null, 'a round first')
-  read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 }))
-  const sequences = mail.input()!.inbox!.data!.messages.map((m) => m.sequence)
+  return {
+    list: () => read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 })),
+    chats: () => read({ kind: 'bot.chats', bot: BOT_A }, chatsRead()),
+    inbox: (from: number, to: number) => read({ kind: 'orchestration.inbox', limit: 50 }, strangers(from, to)),
+    sequences: () => mail.input()?.inbox?.data?.messages.map((m) => m.sequence) ?? null,
+  }
+}
+
+test('mail that waits is kept up to 500, the highest sequences', () => {
+  const m = relationMail()
+  m.list()
+  m.chats()
+  m.inbox(1, 499)
+  m.inbox(500, 502)
+  assert.equal(m.sequences(), null, 'a round first')
+  m.list()
+  const sequences = m.sequences()!
   assert.deepEqual([sequences.length, sequences[0], sequences.at(-1)], [500, 3, 502])
+})
+
+test('mail that came after the bot list waits for the next one, though the mail before it goes', () => {
+  const m = relationMail()
+  m.list()
+  m.chats()
+  m.inbox(1, 1)
+  m.list()
+  m.inbox(1, 2)
+  assert.deepEqual(m.sequences(), [1])
+  m.list()
+  assert.deepEqual(m.sequences(), [1, 2])
 })
 
 const NOW = 1_790_000_000_000

@@ -158,10 +158,7 @@ export function createRelationMail(collector: RawCollector): RelationMail {
       const raw = collector.raw()
       if (query.kind === 'bot.chats') chatsDueSince.delete(query.bot)
       if (query.kind === 'bot.list' && raw.bots?.error === null) {
-        const moved = collector.chatCountChanged()
-        for (const { id } of raw.bots.data?.bots ?? []) {
-          if ((!raw.chats?.[id] || moved.includes(id)) && !chatsDueSince.has(id)) chatsDueSince.set(id, readNo)
-        }
+        for (const id of collector.chatCountChanged()) if (!chatsDueSince.has(id)) chatsDueSince.set(id, readNo)
         for (const mail of waiting.values()) mail.firstListAfter ??= readNo
       }
       if (query.kind !== 'orchestration.inbox') return
