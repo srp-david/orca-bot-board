@@ -5,7 +5,7 @@ import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
 import { initialState, reduce, type BoardView, type PanelEvent, type PanelState } from '../src/panel/store.ts'
 import { createBoard } from '../src/panel/views/board.ts'
-import type { Agent, NavigateTarget, Signal, Snapshot } from '../src/protocol.ts'
+import type { Agent, CorrelationConfidence, Item, NavigateTarget, Signal, Snapshot } from '../src/protocol.ts'
 import { layoutBoard } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { readRepoFile } from './guards.ts'
@@ -663,4 +663,88 @@ test('#17 AC-3: a failed worker and a failed automation in the card say they are
   assert.deepEqual(lines('다음 자동화'), [['auto-2 · 1시간 뒤 · 마지막 실행 실패 (추정)', FAILED_AUTOMATION_RULE]])
   p.press(id('hub'))
   assert.deepEqual(lines('다음 자동화'), [['auto-1 · 1시간 뒤', null]])
+})
+
+/** The hub demo where the hub's decision is linked to its own item in progress and to two items of other bots. */
+function linkedBoard() {
+  const { snapshot, id } = demoBoard('hub')
+  const firstOf = (bot: string, status: Item['status']) => snapshot.items.find((i) => i.botId === id(bot) && i.status === status)!
+  const [decision, doing, waiting] = [firstOf('hub', 'needs_you'), firstOf('hub', 'in_progress'), firstOf('bot-e', 'waiting')]
+  const far = snapshot.items.find((i) => i.botId === id('bot-a'))!
+  const links: [Item, Item, CorrelationConfidence][] = [[decision, doing, 'high'], [decision, far, 'medium'], [decision, waiting, 'low']]
+  const items = snapshot.items.map((item) => {
+    const its = links.flatMap(([a, b, confidence]) => (a === item ? [[b.uid, confidence] as const] : b === item ? [[a.uid, confidence] as const] : []))
+    return its.length === 0 ? item : { ...item, related: its.map(([uid]) => uid), relatedConfidence: Object.fromEntries(its) }
+  })
+  return { plain: snapshot, snapshot: { ...snapshot, items }, id, decision, doing, far, waiting }
+}
+
+const chipsIn = (el: FakeElement) => el.byClass('related-chip').filter((c) => c.shown()).map((c) => [c.getAttribute('data-confidence'), c.visibleText()])
+const linesOf = (p: ReturnType<typeof openBoard>, title: string) =>
+  part(p, title).byClass('card-line').filter((l) => l.shown()).map((l) => [l.visibleText().split(' 연결 항목')[0], chipsIn(l)])
+
+for (const view of ['graph', 'list'] as const) {
+  test(`#19 AC-3: in the ${view}, the card has chips beside each linked item, of other bots too, and none beside the others`, () => {
+    const { snapshot, id, decision, doing, far, waiting } = linkedBoard()
+    const p = openBoard(snapshot, { events: [{ type: 'boardView.selected', view }] })
+    p.press(id('hub'))
+    assert.deepEqual(linesOf(p, '열린 항목'), [
+      ['결정 대기 1', []],
+      [`#${decision.number} ${decision.title}`, [['high', `#${doing.number} · 높음`], ['medium', `#${far.number} bot-a · 중간`], ['low', `#${waiting.number} bot-e · 낮음`]]],
+      ['진행 중 1', []],
+    ])
+    assert.deepEqual(linesOf(p, '지금 하는 일'), [[`#${doing.number} ${doing.title}`, [['high', `#${decision.number} · 높음`]]]])
+    p.press(id('bot-e'))
+    assert.deepEqual(linesOf(p, '열린 항목').at(-1), [`#${waiting.number} ${waiting.title}`, [['low', `#${decision.number} hub · 낮음`]]])
+    assert.equal(card(p)!.byClass('related-label').filter((l) => l.shown()).length, 1)
+  })
+}
+
+test('#19 AC-3: in English the chips of the card say how sure they are in English', () => {
+  setLanguage('en')
+  const { snapshot, id, doing, far, waiting } = linkedBoard()
+  const p = openBoard(snapshot)
+  p.press(id('hub'))
+  const texts = chipsIn(card(p)!).map(([, text]) => text)
+  for (const text of [`#${doing.number} · High`, `#${far.number} bot-a · Medium`, `#${waiting.number} bot-e · Low`]) assert.ok(texts.includes(text), text)
+})
+
+test('#19: chips come and go with the links, and stay the same elements while the same is read again', () => {
+  const { plain, snapshot, id } = linkedBoard()
+  const p = openBoard(plain)
+  const show = (next: Snapshot) => p.dispatch({ type: 'snapshot.received', snapshot: next, at: next.builtAt })
+  p.press(id('hub'))
+  const before = card(p)!.visibleText()
+  assert.deepEqual(chipsIn(card(p)!), [])
+  show({ ...snapshot, rev: 2 })
+  const chips = card(p)!.byClass('related-chip')
+  assert.equal(chips.length, 4)
+  show({ ...snapshot, rev: 3 })
+  p.at(MINUTE)
+  assert.deepEqual(card(p)!.byClass('related-chip').map((c, i) => c === chips[i]), [true, true, true, true])
+  p.at(0)
+  show({ ...plain, rev: 4 })
+  assert.equal(card(p)!.visibleText(), before)
+})
+
+test('#19 AC-2: links change nothing of the board but the chips in the card', () => {
+  const { plain, snapshot, id } = linkedBoard()
+  const [without, linked] = [openBoard(plain), openBoard(snapshot)]
+  assert.equal(linked.el.visibleText(), without.el.visibleText())
+  for (const p of [without, linked]) p.press(id('hub'))
+  assert.notEqual(linked.el.visibleText(), without.el.visibleText())
+  for (const group of linked.el.byClass('related-chips')) group.hidden = true
+  assert.equal(linked.el.visibleText(), without.el.visibleText())
+})
+
+test('#19 AC-3: a name in a chip of the card is text only', () => {
+  const hostile = `<img src=x onerror=alert(1)> "'`
+  const { snapshot, id, far } = linkedBoard()
+  const p = openBoard({ ...snapshot, bots: snapshot.bots.map((b) => (b.id === id('bot-a') ? { ...b, name: hostile } : b)) })
+  p.press(id('hub'))
+  assert.ok(chipsIn(card(p)!).some(([, text]) => text === `#${far.number} ${hostile} · 중간`))
+  for (const el of card(p)!.all(() => true)) {
+    assert.notEqual(el.tagName, 'IMG')
+    assert.ok(el.attributeValues().every((v) => !v.includes('onerror')))
+  }
 })

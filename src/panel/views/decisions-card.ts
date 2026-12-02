@@ -29,17 +29,17 @@ export type CardView = {
 
 export type Card = { el: HTMLElement; update(view: CardView): void }
 
-export type RelatedChips = { el: HTMLElement; update(item: Item, related: readonly RelatedItem[]): void }
+export type RelatedChips = { el: HTMLElement; update(related: readonly RelatedItem[]): void }
 
 export function createRelatedChips(document: Document): RelatedChips {
   const el = element(document, 'div', { className: 'related-chips' })
   const fill = createFilled(el)
   return {
     el,
-    update(item, related) {
+    update(related) {
       el.hidden = related.length === 0
       const label = t('related.label')
-      const chips = related.map((r) => ({ confidence: r.confidence, text: chipText(item, r) }))
+      const chips = related.map((r) => ({ confidence: r.confidence, text: chipText(r) }))
       fill(el.hidden ? null : [label, chips], () => el.hidden ? [] : [
         element(document, 'span', { className: 'related-label', text: label }),
         ...chips.map(({ confidence, text }) =>
@@ -49,8 +49,8 @@ export function createRelatedChips(document: Document): RelatedChips {
   }
 }
 
-function chipText(item: Item, { number, botId, bot, confidence }: RelatedItem): string {
-  const who = botId === item.botId ? `#${number}` : `#${number} ${bot?.name ?? t('decisions.unknownBot')}`
+function chipText({ number, bot, sameBot, confidence }: RelatedItem): string {
+  const who = sameBot ? `#${number}` : `#${number} ${bot?.name ?? t('decisions.unknownBot')}`
   return `${who} · ${t(`related.confidence.${confidence}`)}`
 }
 
@@ -169,7 +169,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
         : [...first.replies.map((reply) => createChoice(document, reply)), ...createMultiNote(document, first)],
     )
 
-    relatedChips.update(item, related)
+    relatedChips.update(related)
 
     const history = deps.history.get(item)
     const answer = history?.kind === 'read' ? history.answer : null
