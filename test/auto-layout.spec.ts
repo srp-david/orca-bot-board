@@ -700,3 +700,63 @@ test('wide: the rules of the secondary lines are those of the narrow layout', ()
   })
   assert.deepEqual(layWide(shown).secondaryEdges.map((e) => `${e.from}${e.to} ${e.kind}`), ['ba asks', 'cb delegates'])
 })
+
+/** Each layer as one line of bots, from its left to its right, lines that go on in the next one put together. */
+const layers = (result: BoardLayoutResult) => {
+  const found: string[][] = []
+  for (const n of result.nodes) (found[n.depth] ??= []).push(n.botId)
+  return found
+}
+
+test('wide, auto: a bot goes among its siblings to where its relations to the layer above are', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b'), node('c')), node('s')], edges: [edge('s', 'a')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['r', 's'], ['b', 'c', 'a']])
+  assert.deepEqual(layers(layWide(view, { width: 1200, showSecondaryEdges: false })), [['r', 's'], ['b', 'c', 'a']], 'drawn or not')
+})
+
+test('wide, auto: a bot goes among its siblings to where its relations to the layer below are', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b'), node('c', node('c1')), node('d', node('d1')))], edges: [edge('a', 'd1')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['r'], ['c', 'b', 'a', 'd'], ['c1', 'd1']])
+})
+
+test('wide, auto: the children follow their parents, whatever order they had, so no hierarchy line crosses another', () => {
+  const view = board({ ungrouped: [node('p', node('y'), node('z2', node('a'))), node('q', node('x'), node('z1', node('b')))] })
+  assert.deepEqual(layers(layWide(view)), [['p', 'q'], ['y', 'z2', 'x', 'z1'], ['a', 'b']])
+  const moved = board({ ungrouped: [node('t'), node('p', node('p1')), node('q', node('q1'))], edges: [edge('t', 'q1'), edge('q', 'p1')] })
+  const [above, below] = layers(layWide(moved, { width: 1200 }))
+  assert.deepEqual(below.map((id) => id[0]), above.filter((id) => id !== 't'))
+})
+
+test('wide, auto: where relations say nothing the order is decisions, working, name and id', () => {
+  const bots = [
+    bot('1', { name: 'b' }), bot('2', { name: 'a', working: 1 }),
+    bot('3', { name: 'z', counts: { needsYou: 1, inProgress: 0, waiting: 0, planned: 0 } }),
+    bot('5', { name: 'a' }), bot('4', { name: 'a' }), bot('0'),
+  ]
+  const view = board({ ungrouped: [node('0', ...['1', '2', '3', '5', '4'].map((id) => node(id)))] })
+  assert.deepEqual(layers(layWide(view, {}, bots)), [['0'], ['3', '2', '4', '5', '1']])
+  const deeper = board({ ungrouped: [node('0', node('1'), node('2'), node('3'), node('5', node('4')))] })
+  assert.deepEqual(layers(layWide(deeper, {}, bots)), [['0'], ['3', '2', '5', '1'], ['4']], 'also next to one with children')
+})
+
+test('wide, auto: a pair stays together while the others are put in order', () => {
+  const view = board({
+    ungrouped: [node('p', node('a'), node('b'), node('c')), node('q', node('d'), node('e')), node('s')],
+    edges: [mutual('a', 'd'), edge('s', 'b'), edge('s', 'e'), edge('p', 'e')],
+  })
+  const result = layWide(view, { width: 1600 })
+  assert.deepEqual(layers(result), [['p', 's', 'q'], ['c', 'b', 'a', 'd', 'e']])
+  assertPair(result, 'a', 'd')
+  const apart = board({
+    ungrouped: [node('p', node('a')), node('q', node('m1'), node('m2')), node('s', node('z'))], edges: [mutual('a', 'z')],
+  })
+  assert.deepEqual(layers(layWide(apart, { width: 1600 }))[1], ['a', 'z', 'm1', 'm2'], 'not inside another family')
+})
+
+test('wide, manual: no relation changes the saved order', () => {
+  const ungrouped = [node('r', node('c'), node('a', node('a2'), node('a1')), node('b')), node('s', node('d')), node('q')]
+  const edges = [edge('s', 'c'), edge('q', 'a2'), edge('b', 'a1'), edge('d', 'r'), mutual('c', 'b'), mutual('q', 'r'), mutual('b', 'd')]
+  for (const width of WIDE_WIDTHS) {
+    assert.deepEqual(layers(layWide(board({ mode: 'manual', ungrouped, edges }), { width })), [['r', 's', 'q'], ['c', 'a', 'b', 'd'], ['a2', 'a1']])
+  }
+})
