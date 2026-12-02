@@ -10,7 +10,6 @@ import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 import { loadFixture } from './snapshot-fixtures.ts'
 
-/** A demo fixture's command line as the Query the Scheduler would have sent. */
 function queryOf(command: string): Query | null {
   let m: RegExpMatchArray | null
   if (command === 'bot list --json') return { kind: 'bot.list' }
@@ -108,7 +107,6 @@ test('opening the panel is not data: plugin reads are not collected', () => {
   assert.deepEqual(collector.raw(), {})
 })
 
-/** A bot list response with these chat counts. */
 const botList = (counts: Record<string, number>): Result => ({
   ok: true,
   data: {
@@ -135,8 +133,6 @@ test('chatCountChanged: bots whose chat count moved since their chats were last 
   collector.add({ query: { kind: 'bot.chats', bot: BOT_A }, result: chatsRead(), at: 5 })
   assert.deepEqual(collector.chatCountChanged(), [])
 })
-
-// --- planInputOf ------------------------------------------------------------------------------
 
 const NOW = 1_790_000_000_000
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -174,9 +170,9 @@ test('urgent bots: a decision waiting, an item in progress, mail in the last 10 
       bot(8),
     ],
     [
-      mail(NOW - URGENT_MAIL_MS, { kind: 'bot', botId: id(6) }, { kind: 'worker' }), // exactly 10 minutes ago
+      mail(NOW - URGENT_MAIL_MS, { kind: 'bot', botId: id(6) }, { kind: 'worker' }),
       mail(NOW - 60_000, { kind: 'run' }, { kind: 'bot', botId: id(7) }),
-      mail(NOW - URGENT_MAIL_MS - 1, { kind: 'bot', botId: id(8) }, { kind: 'bot', botId: id(1) }), // just too old
+      mail(NOW - URGENT_MAIL_MS - 1, { kind: 'bot', botId: id(8) }, { kind: 'bot', botId: id(1) }),
     ],
   )
   assert.equal(URGENT_MAIL_MS, 10 * 60_000)

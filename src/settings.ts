@@ -25,7 +25,6 @@ export const DEFAULT_SETTINGS: WorkerSettings = {
 const wholeIn = (value: unknown, min: number, max: number, fallback: number): number =>
   typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max ? value : fallback
 
-/** The settings as the worker uses them, from whatever `settings.get` gave. */
 export function parseSettings(raw: Record<string, unknown>): WorkerSettings {
   const d = DEFAULT_SETTINGS
   return {
@@ -51,7 +50,6 @@ export async function readSettings(
   }
 }
 
-/** `auto` follows `locale`: Korean for a `ko` locale, English otherwise. */
 export function resolveLanguage(setting: LanguageSetting, locale: string): 'ko' | 'en' {
   if (setting !== 'auto') return setting
   return /^ko\b/i.test(locale) ? 'ko' : 'en'

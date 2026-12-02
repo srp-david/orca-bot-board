@@ -21,7 +21,6 @@ const hub = (): Snapshot => {
   return build(raw, null, baseTime, null)
 }
 
-/** Every input a request takes no part of: wrong type, extra or reserved keys, too long. */
 const reserved = ['{"__proto__":{"x":1}}', '{"constructor":1}', '{"prototype":1}'].map((t) => JSON.parse(t) as unknown)
 const huge = 'a'.repeat(MAX_INPUT_BYTES + 1)
 

@@ -29,12 +29,9 @@ export type RelationsSource = {
   dispose(): void
 }
 
-/** What the worker runs on; tests replace any of it with fakes. */
 export type WorkerDeps = {
   clock: Clock
-  /** The data reads' Reader; given the current settings for the `orca` path and data folder. */
   reader(settings: () => WorkerSettings): Reader
-  /** The demo fixture shown while `demoData` is on (`now` is its `baseTime`). */
   loadDemo(): Promise<DemoFixture>
   /** The locale `language: auto` follows: the worker cannot read Orca's display language. */
   locale(): string
@@ -59,12 +56,10 @@ const realDeps: WorkerDeps = {
 
 let deps: WorkerDeps = realDeps
 
-/** Replaces the worker's dependencies for the next activations; null goes back to the real ones. */
 export function setWorkerDeps(next: Partial<WorkerDeps> | null): void {
   deps = next === null ? realDeps : { ...realDeps, ...next }
 }
 
-/** Layout edits know the bots and the inferred graph of the latest Snapshot. */
 const snapshotLayoutContext = (snapshot: Snapshot): StoreContext => {
   const { edges } = snapshot.graph
   const ids = snapshot.bots.map((b) => b.id)
@@ -78,7 +73,6 @@ type Session = {
   store: LayoutStore
   disposables: Disposable[]
   stopping: boolean
-  /** Set once the settings were read and reading started. */
   started: Promise<Running | null>
 }
 
@@ -118,10 +112,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     if (current.stopping) throw workerError('unavailable', 'unavailable: worker is shutting down')
   }
 
-  /** The latest Snapshot: nothing read yet, until the settings say what to show. */
   let snapshot: Snapshot = build({}, null, clock.now(), null)
 
-  // --- layout (#11) -----------------------------------------------------------------------------
   const unsubscribe = store.onChange((layout) => {
     orca.panels.post('layout.changed', { rev: layout.rev })
   })
@@ -153,7 +145,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }),
   )
 
-  // --- settings, snapshot, status bar -----------------------------------------------------------
   let settings: WorkerSettings = await readSettings(orca.settings)
   setLanguage(resolveLanguage(settings.language, deps.locale()))
   const relations: RelationsSource | null =
@@ -186,7 +177,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }
   }
 
-  /** The latest Snapshot: the panel hears of a new rev, and the status bar follows. */
   const publish = (next: Snapshot) => {
     const changed = next.rev !== snapshot.rev
     snapshot = next
@@ -195,7 +185,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   }
   void statusBar.show(snapshot)
 
-  // --- reading ----------------------------------------------------------------------------------
   const reader = deps.reader(() => settings)
   const scheduler = createScheduler({
     clock,
@@ -221,7 +210,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       .then(() => {
         if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
       })
-      .catch(() => undefined) // the next update still runs
+      .catch(() => undefined)
   }
 
   scheduler.onRaw((read) => {
@@ -264,7 +253,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
 
   for (const event of EVENTS) own(orca.events.on(event, () => scheduler.notifyEvent(event)))
 
-  // --- panel requests and commands --------------------------------------------------------------
   own(
     orca.panels.handle('presence.report', (input) => {
       refuseWhileStopping()
@@ -297,7 +285,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await orca.host.call('commands.run', { action: 'sidebar.right.toggle' })
     },
   })
-  /** Panel toggles still going: deactivate waits for their reads. */
   const toggles = new Set<Promise<unknown>>()
   own(
     orca.commands.register('togglePanel', async () => {
@@ -322,7 +309,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await applying
       await Promise.all(toggles)
       await relating
-      await statusBar.show(snapshot) // waits for the last update; shows nothing new
+      await statusBar.show(snapshot)
     },
   })
 }

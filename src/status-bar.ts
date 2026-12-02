@@ -10,7 +10,6 @@ export type StatusView = { text: string; tone: StatusTone; tooltip: string }
 const cliFailing = (snapshot: Snapshot): boolean =>
   snapshot.sources.some((s) => (s.source === 'bots' || s.source === 'inbox') && s.error !== null)
 
-/** What the status bar shows for `snapshot` (null before the first one) in the current language. */
 export function statusView(snapshot: Snapshot | null): StatusView {
   const count = snapshot?.score.needsYou ?? 0
   const failing = snapshot !== null && cliFailing(snapshot)

@@ -6,7 +6,6 @@ import type { Query } from './reader/allowlist.ts'
 export type Progress = { done: number; total: number }
 
 export type RefreshProgress = {
-  /** A refresh started: what there is to read now that `botIds` are known. */
   start(botIds: readonly string[]): void
   read(query: Query): void
 }

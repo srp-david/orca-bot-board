@@ -24,7 +24,6 @@ const failingReader = () => ({
 let clock = createFakeClock()
 main.setWorkerDeps({ clock, reader: failingReader })
 
-/** A fresh clock and read count for one test. */
 function fresh() {
   clock = createFakeClock()
   reads.length = 0
@@ -90,7 +89,6 @@ test('AC-2: reads that keep failing turn the status bar to the warning tone once
 const BOT_1 = '00000000-0000-4000-8000-000000000001'
 const BOT_2 = '00000000-0000-4000-8000-000000000002'
 
-/** The layout's own posts: the Snapshot's are tested apart. */
 const layoutPosts = (worker: { posts: readonly { event: string }[] }) => worker.posts.filter((p) => p.event.startsWith('layout.'))
 
 test('the worker activates and deactivates asking the host only for its settings and the status bar', async () => {

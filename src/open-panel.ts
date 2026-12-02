@@ -17,7 +17,6 @@ export type PanelToggleDeps = {
 
 export type PanelToggle = { toggle(): Promise<ToggleOutcome> }
 
-/** The allowlist's plugin key shape (src/reader/allowlist.ts). */
 const OWN_KEY = /^[a-z0-9][a-z0-9._-]{0,80}\.bot-board$/
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)

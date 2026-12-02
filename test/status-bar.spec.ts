@@ -15,7 +15,6 @@ const hub = (): Snapshot => {
   return build(raw, null, baseTime, null)
 }
 
-/** The hub demo with every needs-you item read as some other state: no decisions waiting. */
 const quiet = (): Snapshot => {
   const { raw, baseTime } = loadRaw('hub')
   const text = JSON.stringify(raw).replaceAll('"needs_you"', '"planned"')

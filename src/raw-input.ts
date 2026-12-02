@@ -20,7 +20,6 @@ import type { Query } from './reader/allowlist.ts'
 import type { Result } from './reader/orca-reader.ts'
 import type { PlanInput, RawRead } from './schedule/scheduler.ts'
 
-/** The next read of a source, from the one before: a good parse replaces it, a failure keeps its data. */
 function next<T>(before: SourceRead<T> | null | undefined, result: Result, parse: (data: unknown) => ParseResult<T>, at: number): SourceRead<T> {
   const kept = { data: before?.data ?? null, lastOkAt: before?.lastOkAt ?? null }
   if (!result.ok) return { ...kept, error: result.error }
@@ -32,10 +31,6 @@ function next<T>(before: SourceRead<T> | null | undefined, result: Result, parse
 type PerKey = 'items' | 'itemDetails' | 'work' | 'chats'
 type Single = 'bots' | 'worktrees' | 'automations' | 'inbox' | 'workers'
 
-/**
- * Where each data query lands in the RawInput (the report's table): a whole source, or one key of
- * a per-bot (per-item) source. The plugin's own `plugin.*` commands open the panel and are not data.
- */
 type Parse = (data: unknown) => ParseResult<unknown>
 type Route = { field: Single; parse: Parse } | { field: PerKey; key: (query: Query) => string; parse: Parse }
 
@@ -67,13 +62,11 @@ export type RawCollector = {
 
 export function createRawCollector(): RawCollector {
   const raw: RawInput = {}
-  /** Per bot: its chat count when its chats were last read well, or when it was first seen. */
   const chatCountRead = new Map<string, number | null>()
 
   const chatCounts = (list: RawBotList | null | undefined) =>
     new Map((list?.bots ?? []).map((b) => [b.id, b.chats?.count ?? null]))
 
-  /** A bot that left the bot list leaves nothing behind. */
   function forgetGone(list: RawBotList) {
     const ids = new Set(list.bots.map((b) => b.id))
     for (const field of ['items', 'work', 'chats'] as const) {

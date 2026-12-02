@@ -6,7 +6,6 @@ import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 import type { FakeClock } from './schedule-fakes.ts'
 
-/** The worker's settings as the manifest declares their defaults. */
 export const MANIFEST_DEFAULTS: Record<string, unknown> = {
   language: 'ko',
   visibleSeconds: 20,
@@ -103,7 +102,6 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
     posts,
     logs,
     storage,
-    /** A panel request as Orca delivers it; the answer must survive JSON. */
     async request(name: string, input?: unknown) {
       const handler = handlers.get(name)
       if (!handler) throw Object.assign(new Error(`unknown_method: ${name}`), { code: 'unknown_method' })
@@ -119,12 +117,10 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
     async emit(event: string, payload: unknown) {
       for (const handler of events.get(event) ?? []) await handler(payload)
     },
-    /** The person changes settings in Orca: each changed key is announced. */
     changeSettings(patch: Record<string, unknown>) {
       values = { ...values, ...patch }
       for (const key of Object.keys(patch)) for (const listener of [...settingsListeners]) listener({ key })
     },
-    /** Handlers, commands and subscriptions still registered. */
     registered: () => handlers.size + commands.size + [...events.values()].reduce((n, s) => n + s.size, 0) + settingsListeners.size,
     statusUpdates: () => calls.filter((c) => c.method === 'statusBar.update').map((c) => c.params as { text: string; tone: string; tooltip: string }),
     postsOf: (event: string) => posts.filter((p) => p.event === event).map((p) => p.payload),
@@ -135,7 +131,6 @@ export type FakeOrca = ReturnType<typeof createFakeOrca>
 
 export type Fixture = { baseTime: number; responses: Record<string, unknown> }
 
-/** The fixture command line a query would print as (demo/fixtures/README.md), ignoring limits. */
 function responseFor(fixture: Fixture, query: Query): unknown {
   const r = fixture.responses
   const prefixed = (prefix: string) => Object.keys(r).find((k) => k.startsWith(prefix))
@@ -155,10 +150,6 @@ function responseFor(fixture: Fixture, query: Query): unknown {
 
 export type ReaderCall = { query: Query; at: number }
 
-/**
- * A Reader that answers each data query from `fixture`, plugin queries as `plugin`, records every
- * call, and can be made to fail. With `delayMs`, each read takes that long on the fake clock.
- */
 export function createFixtureReader(clock: FakeClock, fixture: Fixture, options: { delayMs?: number } = {}) {
   const calls: ReaderCall[] = []
   let failing = false

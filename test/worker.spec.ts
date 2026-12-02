@@ -23,7 +23,6 @@ type MountOptions = {
   settings?: Record<string, unknown>
   delayMs?: number
   fixture?: Fixture
-  /** No relations unless given; 'store' is the worker's own, over the fake host's storage. */
   relations?: RelationsSource | 'store'
 }
 
@@ -72,12 +71,10 @@ const fakeRelations = (parts: Partial<RelationsSource>): RelationsSource => ({
   dispose: () => undefined,
   ...parts,
 })
-/** The graph's main hierarchy by bot name. */
 const primaryNames = (snapshot: Snapshot) => {
   const name = new Map(snapshot.bots.map((b) => [b.id, b.name]))
   return snapshot.graph.edges.filter((e) => e.primary).map((e) => `${name.get(e.from)}->${name.get(e.to)}`).sort()
 }
-/** The hub demo's main hierarchy, as its README draws it. */
 const HUB_PRIMARY = ['hub->bot-a', 'hub->bot-b', 'hub->bot-c', 'hub->bot-d', 'hub->bot-e']
 const dataReads = (m: Mounted) => m.reader.calls.filter((c) => !c.query.kind.startsWith('plugin.'))
 /** When each turn started: every turn reads the mail first. */
@@ -90,8 +87,6 @@ async function visibleFor(m: Mounted, ms: number) {
     await m.clock.advance(Math.min(15 * SECOND, left))
   }
 }
-
-// --- AC-1: demo mode ------------------------------------------------------------------------------
 
 test('AC-1: in demo mode snapshot.get answers the demo Snapshot, unchanged for its rev, and nothing is read', async () => {
   const m = await mount({ settings: { demoData: true } })
@@ -109,8 +104,6 @@ test('AC-1: in demo mode snapshot.get answers the demo Snapshot, unchanged for i
   assert.deepEqual(dataReads(m), [])
   assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
 })
-
-// --- AC-2: status bar -----------------------------------------------------------------------------
 
 test('AC-2: the status bar is updated once per change: decisions, language, the CLI failing', async () => {
   const m = await mount({ settings: { demoData: true } })
@@ -136,8 +129,6 @@ test('AC-2: the status bar is updated once per change: decisions, language, the 
   for (const update of m.host.statusUpdates()) assert.deepEqual(Object.keys(update).sort(), ['id', 'text', 'tone', 'tooltip'])
 })
 
-// --- AC-3: rejected input changes nothing ---------------------------------------------------------
-
 test('AC-3: rejected requests are invalid_params and leave the worker as it was', async () => {
   const m = await mount({ settings: { demoData: true } })
   const before = await m.host.request('snapshot.get')
@@ -157,8 +148,6 @@ test('AC-3: rejected requests are invalid_params and leave the worker as it was'
   assert.deepEqual(await m.host.request('presence.report', { panelId: 'p2' }), { tier: 'off' })
   await assert.rejects(m.host.request('presence.hold', {}), isCode('unknown_method'), 'presence.hold is not made')
 })
-
-// --- AC-4: settings apply without a restart -------------------------------------------------------
 
 test('AC-4: a new backgroundSeconds times the next turn; 0 stops, 1 to 59 count as 60, out of range is 60', async () => {
   const cases: [unknown, number | null][] = [
@@ -208,8 +197,6 @@ test('AC-4: turning demoData on stops reading and shows the demo; off reads agai
   assert.ok(dataReads(m).length > readsBefore, 'reading again')
 })
 
-// --- AC-5: requests and notifications -------------------------------------------------------------
-
 test('AC-5: presence.report answers the tier and the Scheduler follows it', async () => {
   const m = await mount()
   await m.clock.advance(SECOND)
@@ -236,21 +223,18 @@ test('AC-5: refresh.now starts once per 30 s and refresh.progress counts up to i
 
 test('AC-5: snapshot.changed is posted when the rev moves, never for the same rev', async () => {
   const m = await mount()
-  await visibleFor(m, 15 * MINUTE) // long enough to read every piece of data once
+  await visibleFor(m, 15 * MINUTE)
   const revs = (m.host.postsOf('snapshot.changed') as { rev: number }[]).map((p) => p.rev)
   assert.ok(revs.length > 1)
   assert.deepEqual(revs, revs.map((_, i) => i + 2), 'one post per new rev, in order')
   const latest = (await m.host.request('snapshot.get')) as { rev: number }
   assert.equal(latest.rev, revs.at(-1))
 
-  // The same data read again: no new rev, so no post
   const readsBefore = dataReads(m).length
   await visibleFor(m, 3 * MINUTE)
   assert.ok(dataReads(m).length > readsBefore)
   assert.equal(m.host.postsOf('snapshot.changed').length, revs.length)
 })
-
-// --- AC-6: reads → RawInput → Snapshot, and the plan ---------------------------------------------
 
 test('AC-6: what the Scheduler reads becomes the Snapshot the demo data would give', async () => {
   const m = await mount()
@@ -271,8 +255,6 @@ test('AC-6: the Scheduler plans from the Snapshot: every bot, and an event bring
   const itemBots = new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.item.list' ? [c.query.bot] : [])))
   assert.deepEqual([...itemBots].sort(), demoSnapshot().bots.map((b) => b.id).sort())
 
-  // Right after a turn that read worktree ps, an event: the very next turn reads it again, well
-  // before its 60 s are up
   const at = (kind: string) => m.reader.calls.filter((c) => c.query.kind === kind).map((c) => c.at)
   while (at('worktree.ps').at(-1) !== at('orchestration.inbox').at(-1)) await visibleFor(m, 5 * SECOND)
   const before = at('worktree.ps').at(-1)!
@@ -298,7 +280,7 @@ test('AC-6: by default the relations.v1 store is updated with what was read and 
 test('AC-6: relations wait until every known bot had its chats read once, well or not', async () => {
   const fixture = structuredClone(hubFixture)
   const ids = demoSnapshot().bots.map((b) => b.id)
-  delete fixture.responses[`bot chats --bot ${ids.at(-1)} --json`] // this one's chats always fail
+  delete fixture.responses[`bot chats --bot ${ids.at(-1)} --json`]
   const given: string[][] = []
   const m = await mount({ fixture, relations: fakeRelations({ update: async (raw) => void given.push(Object.keys(raw.chats ?? {}).sort()) }) })
   const chatsTried = () => new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.chats' ? [c.query.bot] : [])))
@@ -321,7 +303,6 @@ test('AC-6: with no bots at all there is nothing to wait for', async () => {
 })
 
 test('AC-6: a bot that joins holds relations back until its chats were read; its mail is counted then', async () => {
-  // The hub demo without bot-e at first: the mail about it is in the inbox all along.
   const fixture = structuredClone(hubFixture)
   const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
   const everyone = list.result.bots
@@ -373,7 +354,6 @@ test('AC-6: relation updates run one at a time, each on the reads of its moment,
   assert.equal(given.length, 1, 'reads went on, the next updates wait')
   assert.deepEqual(await edgeScores(), [], 'a Snapshot without the update still going on')
 
-  // A bot joins: the updates already waiting are of the reads before, and the later ones have its chats
   list.result.bots = everyone
   await visibleFor(m, 10 * MINUTE)
   assert.equal((await snapshotOf(m)).bots.length, everyone.length)
@@ -441,8 +421,6 @@ test('AC-6: the first layout edit starts from the inferred main hierarchy', asyn
   assert.deepEqual(parents, { hub: null, 'bot-a': hub, 'bot-b': hub, 'bot-c': hub, 'bot-d': hub, 'bot-e': hub })
 })
 
-// --- AC-7: togglePanel ----------------------------------------------------------------------------
-
 test('AC-7: togglePanel opens its own panel while hidden and closes the right sidebar while visible', async () => {
   const m = await mount({ settings: { demoData: true } })
   await m.host.command('togglePanel')
@@ -456,7 +434,6 @@ test('AC-7: togglePanel opens its own panel while hidden and closes the right si
   ])
   assert.equal(m.reader.calls.length, 2, 'closing reads nothing')
 
-  // 45 s without a report: hidden again, so it opens (the key is known now)
   await m.clock.advance(46 * SECOND)
   await m.host.command('togglePanel')
   assert.deepEqual(m.reader.calls.at(-1)!.query, { kind: 'plugin.open', key: 'local.bot-board' })
@@ -471,8 +448,6 @@ test('AC-7: the refresh command refreshes as refresh.now does', async () => {
   assert.deepEqual(m.host.postsOf('refresh.progress')[0], { done: 0, total: 9 })
   assert.deepEqual(await m.host.request('refresh.now'), { started: false, retryAfterMs: 30_000 })
 })
-
-// --- AC-8: deactivate -----------------------------------------------------------------------------
 
 test('AC-8: deactivate waits for the read going on, stops every timer, saves, then lets go of everything', async () => {
   const order: string[] = []
@@ -512,7 +487,6 @@ test('AC-8: deactivate waits for the read going on, stops every timer, saves, th
   await m.clock.advance(10 * MINUTE)
   assert.deepEqual([m.host.calls.length, m.reader.calls.length, m.host.posts.length], [calls, reads, posts], 'nothing after deactivate')
 
-  // A new activation starts clean
   const again = await mount({ settings: { demoData: true } })
   assert.deepEqual(await again.host.request('snapshot.get', { haveRev: 1 }), { rev: 1, unchanged: true })
   assert.equal(((await again.host.request('layout.get')) as { rev: number }).rev, 0)
@@ -575,7 +549,6 @@ test('AC-8: the next activation goes on from the relations deactivate saved', as
   const saved = first.host.storage.get('relations.v1')
   assert.ok(saved)
 
-  // Nothing left in the inbox: the hierarchy can only come from what was saved
   const fixture = structuredClone(hubFixture)
   for (const [command, response] of Object.entries(fixture.responses)) {
     if (command.startsWith('orchestration inbox ')) (response as { result: { messages: unknown[] } }).result.messages = []

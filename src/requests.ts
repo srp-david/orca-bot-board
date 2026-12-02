@@ -24,10 +24,6 @@ export function toJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T
 }
 
-/**
- * The input's own fields when it is a plain object of at most 64 KiB whose keys are all in
- * `allowed`; `undefined` input counts as `{}` when `optional`. Anything else is `invalid_params`.
- */
 function fieldsOf(input: unknown, allowed: readonly string[], optional: boolean): Record<string, unknown> {
   if (input === undefined) {
     if (optional) return {}
