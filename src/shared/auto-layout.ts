@@ -118,7 +118,7 @@ type Placed = OnBoard & { slot: 'whole' | 'left' | 'right'; rowX: number }
 type InCell = OnBoard & {
   boardLine: number
   column: number
-  isLast: boolean
+  reachesMargin: boolean
   joined: readonly string[]
 }
 
@@ -229,7 +229,7 @@ export function layoutWide(
     const height = nodeHeight(Math.min(...cells.map((cell) => cell.width))) + extraHeight
     for (const { node: { botId, children }, column, x, width, joined } of cells) {
       const node = { botId, sectionId: section.id, depth, x, y, width, height, partner: partnerOf.get(botId) ?? null }
-      const one: InCell = { node, boardLine: lines, column, parent: parentOf.get(botId) ?? null, isLast: column === cells.length - 1, joined }
+      const one: InCell = { node, boardLine: lines, column, parent: parentOf.get(botId) ?? null, reachesMargin: column === cells.length - 1, joined }
       placed.set(botId, one)
       section.nodes.push(node)
       if (children.length > 0) laneOf.set(botId, laneOf.size)
@@ -565,8 +565,8 @@ function overPartnerToMargin(node: LayoutNode, rowsRight: number, kind: Edge['ki
   return [{ x, y: node.y }, { x, y: above }, { x: rowsRight, y: above }]
 }
 
-function overLineToMargin({ node, isLast }: InCell, rowsRight: number, kind: Edge['kind']): Point[] {
-  if (!isLast) return overPartnerToMargin(node, rowsRight, kind)
+function overLineToMargin({ node, reachesMargin }: InCell, rowsRight: number, kind: Edge['kind']): Point[] {
+  if (!reachesMargin) return overPartnerToMargin(node, rowsRight, kind)
   const y = node.y + node.height / 2 + kindOffset(kind)
   return [{ x: node.x + node.width, y }, { x: rowsRight, y }]
 }
