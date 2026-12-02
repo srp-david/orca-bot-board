@@ -97,7 +97,6 @@ function botDropAt(
   return drop({ ...place, before: nextSibling }, line(y + height + HALF_GAP, node))
 }
 
-/** With the half of the gap on either side where siblings stand: above and below, or in the wide layout left and right. */
 function withGaps({ x, y, width, height }: LayoutNode, { layout, nodes }: BoardLayoutResult): Box {
   if (layout === 'narrow') return { x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP }
   const line = nodes.filter((n) => n.y === y)

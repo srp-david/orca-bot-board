@@ -280,7 +280,6 @@ test('the mark shows where it would go: a box on a bot or a head, a line in a ga
 
 const WIDE_WIDTHS = [420, 480, 800]
 
-/** `along`: 0 at the left side of the bot, 1 at its right. */
 function acrossNode(s: DropScene, name: string, along: number, down = 0.5): Point {
   const n = nodeIn(s, name)
   return { x: n.x + n.width * along, y: n.y + n.height * down }

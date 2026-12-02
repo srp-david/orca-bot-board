@@ -432,7 +432,6 @@ const WIDE_WIDTHS = [420, 480, 800]
 const layWide = (view: BoardView, options: Partial<NarrowLayoutOptions> = {}, bots = botsOf(view)) =>
   layoutWide(view, bots, { width: 480, ...options })
 
-/** The bots of each line across, from the top, each from the left. */
 function rowsOf(result: BoardLayoutResult): string[][] {
   const tops = [...new Set(result.nodes.map((n) => n.y))].sort((a, b) => a - b)
   return tops.map((top) => result.nodes.filter((n) => n.y === top).sort((a, b) => a.x - b.x).map((n) => n.botId))
@@ -588,7 +587,6 @@ test('wide: lines of two parents over one gap turn at heights of their own', () 
   assert.notEqual(turnOf('p1'), turnOf('q1'))
 })
 
-/** A pair stands side by side, with room between for an arrow each way, and the line is there. */
 function assertPair(result: BoardLayoutResult, left: string, right: string) {
   const [a, b] = [at(result, left), at(result, right)]
   assert.deepEqual([a.y, a.height, a.depth, a.sectionId], [b.y, b.height, b.depth, b.sectionId])
@@ -701,7 +699,6 @@ test('wide: the rules of the secondary lines are those of the narrow layout', ()
   assert.deepEqual(layWide(shown).secondaryEdges.map((e) => `${e.from}${e.to} ${e.kind}`), ['ba asks', 'cb delegates'])
 })
 
-/** Each layer as one line of bots, from its left to its right, lines that go on in the next one put together. */
 const layers = (result: BoardLayoutResult) => {
   const found: string[][] = []
   for (const n of result.nodes) (found[n.depth] ??= []).push(n.botId)

@@ -107,7 +107,6 @@ const MIN_WIDE_NODE_WIDTH = 188
 export const COL_GAP = 16
 /** Between two lines across, in the wide layout: room for the hierarchy lines to turn. */
 const WIDE_ROW_GAP = 24
-/** What each of two joined neighbours leaves of its cell, for the room of a pair between them. */
 const PAIR_INSET = (PAIR_GAP - COL_GAP) / 2
 
 const nodeHeight = (width: number) => (width >= WIDE_NODE_WIDTH ? WIDE_NODE_HEIGHT : TALL_NODE_HEIGHT)
@@ -116,22 +115,17 @@ type OnBoard = { node: LayoutNode; parent: string | null }
 
 type Placed = OnBoard & { slot: 'whole' | 'left' | 'right'; rowX: number }
 
-/** `line` counts the lines across from the top of the board, `column` the cells in one. */
 type InCell = OnBoard & {
   line: number
   column: number
-  /** Nothing stands between it and the margin. */
   isLast: boolean
-  /** The neighbours, left or right, it hands work to and from. */
   joined: readonly string[]
 }
 
-/** One bot, or two to stand side by side. */
 type Unit = readonly BoardNode[]
 
 type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
 
-/** The layout for the width: a tree stepped in, or layers. */
 export function layoutBoard(board: BoardView, bots: Bots, options: NarrowLayoutOptions): BoardLayoutResult {
   return options.width >= WIDE_THRESHOLD ? layoutWide(board, bots, options) : layoutNarrow(board, bots, options)
 }
@@ -201,7 +195,6 @@ export function layoutNarrow(
   return { layout: 'narrow', width, height, sections, nodes: [...placed.values()].map(({ node }) => node), card, primaryEdges, ...secondary }
 }
 
-/** Each section's bots in layers, roots above; a layer wider than the panel goes on in the next line. */
 export function layoutWide(
   board: BoardView,
   bots: Bots,
@@ -276,7 +269,6 @@ const GAP_LANES = [-4, 0, 4]
 
 const laneIn = (lanes: readonly number[], lane: number) => lanes[lane % lanes.length]
 
-/** Down to the line of the child: straight when that is the next one, else past the lines between in the gap of two columns. */
 function stepDown(parent: InCell, child: InCell, lane: number, cellWidth: number): PrimaryEdgePath {
   const start = { x: parent.node.x + parent.node.width / 2, y: parent.node.y + parent.node.height }
   const end = { x: child.node.x + child.node.width / 2, y: child.node.y }
@@ -291,7 +283,6 @@ function stepDown(parent: InCell, child: InCell, lane: number, cellWidth: number
   return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
 }
 
-/** Each layer as the families in it: the children of one bot, or all roots. */
 function layersOf(roots: readonly BoardNode[]): (readonly BoardNode[])[][] {
   const layers: (readonly BoardNode[])[][] = []
   for (let layer = [roots]; layer.length > 0;) {
@@ -329,7 +320,6 @@ function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<s
       const ends = nodes.flatMap(({ botId }) => [...links.get(botId)!]).filter((id) => depthOf.has(id) && pulls(depthOf.get(id)!))
       return ends.length === 0 ? null : meanOf(ends.map((id) => position.get(id)!))
     }
-    /** Those that nothing pulls keep their places; the others share theirs out. */
     const byPull = (units: readonly Unit[]): Unit[] => {
       const pulled = units
         .flatMap((unit) => {
@@ -363,7 +353,6 @@ function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<s
   return ordered
 }
 
-/** The two of a pair are never parted by the end of a line. */
 function inLines<T>(units: readonly (readonly T[])[], columns: number): (readonly T[])[][] {
   const lines: (readonly T[])[][] = []
   let used = columns
@@ -385,7 +374,6 @@ const unplacedNode = ({ botId }: UnplacedBot): BoardNode => ({ botId, children: 
 
 const suggestionHeight = ({ suggestedParent }: UnplacedBot) => (suggestedParent === null ? 0 : SUGGESTION_HEIGHT)
 
-/** Places a section's bots from `top` down, and answers where the section ends. */
 type SectionFill = {
   tree(section: LayoutSection, roots: readonly BoardNode[], top: number): number
   unplaced(section: LayoutSection, top: number): number
