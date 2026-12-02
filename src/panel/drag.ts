@@ -26,7 +26,7 @@ const HALF_GAP = 4
 const LINE_HEIGHT = 2
 const OUTSIDE_GROUPS = 28
 
-export function refusesDrop(source: DragSource, view: BoardView): ReadonlySet<string> {
+export function botsRefusingDrop(source: DragSource, view: BoardView): ReadonlySet<string> {
   const unplaced = view.unplaced.map((u) => u.botId)
   if (source.kind === 'bot') return new Set([...selfAndDescendantsOf(view, source.botId), ...unplaced])
   const placed = [...view.groups.flatMap((g) => g.roots), ...view.ungrouped].flatMap((root) => selfAndDescendantsOf(view, root.botId))
@@ -46,7 +46,7 @@ function botDropAt(source: DragSource & { kind: 'bot' }, point: Point, { result,
   const { botId } = source
   const outline = outlineOf(result)
   if (!outline.has(botId) && !isUnplaced(view, botId)) return null
-  const refused = refusesDrop(source, view)
+  const refused = botsRefusingDrop(source, view)
 
   function drop(slot: Slot, mark: DropMark): Drop | null {
     if (slot.parentId !== null && refused.has(slot.parentId)) return null

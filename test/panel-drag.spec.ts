@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { resolveBoard, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
-import { STRIP_HEIGHT, createPointerDrag, dropAt, refusesDrop, type DragSource, type DropScene, type Point } from '../src/panel/drag.ts'
+import { STRIP_HEIGHT, createPointerDrag, dropAt, botsRefusingDrop, type DragSource, type DropScene, type Point } from '../src/panel/drag.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { listFiles, readRepoFile } from './guards.ts'
 import { FakeDocument, asElement, demoBoard } from './panel-fakes.ts'
@@ -131,7 +131,7 @@ test('nothing goes to itself, under itself, onto an unplaced bot, outside, or wh
 
 test('a bot cannot be dropped on itself, on what is under it, or on an unplaced bot; a group on no bot', () => {
   const { view } = scene(manual())
-  const refused = (source: DragSource) => hub.snapshot.bots.filter((b) => refusesDrop(source, view).has(b.id)).map((b) => b.name).sort()
+  const refused = (source: DragSource) => hub.snapshot.bots.filter((b) => botsRefusingDrop(source, view).has(b.id)).map((b) => b.name).sort()
   assert.deepEqual(refused(bot('hub')), ['bot-a', 'bot-b', 'bot-e', 'hub'])
   assert.deepEqual(refused(bot('bot-a')), ['bot-a', 'bot-e'])
   assert.deepEqual(refused({ kind: 'group', groupId: 'g-1' }), hub.snapshot.bots.map((b) => nameOf(b.id)).sort())

@@ -5,7 +5,7 @@ import type { Bot } from '../../protocol.ts'
 import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutResult, type SectionKind } from '../../shared/auto-layout.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, keyed, setAttribute, setChildren, setText, svgElement } from '../dom.ts'
-import { STRIP_HEIGHT, createPointerDrag, dropAt, hasStrip, refusesDrop, type DragSource, type Drop, type DropScene, type Point } from '../drag.ts'
+import { STRIP_HEIGHT, createPointerDrag, dropAt, hasStrip, botsRefusingDrop, type DragSource, type Drop, type DropScene, type Point } from '../drag.ts'
 import type { EditSheet, PanelState } from '../store.ts'
 import { createBotCard } from './board-card.ts'
 import { rememberLast, type BotFacts } from './board-model.ts'
@@ -144,7 +144,7 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
       Object.assign(mark.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` })
     }
     setAttribute(strip, 'data-drop', drop?.mark.kind === 'strip' ? '' : null)
-    const refused = dragged === null || scene === null ? null : refusesDrop(dragged.source, scene.view)
+    const refused = dragged === null || scene === null ? null : botsRefusingDrop(dragged.source, scene.view)
     const shown = drawn?.nodes ?? []
     for (const [i, { el }] of nodeOf(shown.map((n) => n.botId)).entries()) {
       const { botId } = shown[i]
