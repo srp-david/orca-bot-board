@@ -1114,3 +1114,30 @@ test('a reset just before the worker starts again can still be restored', async 
   await p.press('되돌리기')
   assert.deepEqual(p.layout(), before)
 })
+
+for (const demoData of [true, false]) {
+  test(`#17 AC-4: a new staleNeedsYouMinutes shows at once, on ${demoData ? 'demo data' : 'real reads'}: which decisions are stale, and the rule`, async () => {
+    const p = await openOnWorker({ demoData })
+    await clock.advance(30 * SECOND)
+    const stale = () => p.root.byClass('decision-stale').filter((b) => b.shown()).map((b) => b.getAttribute('title')!.match(/\d+분/)![0])
+    const inZone = () => p.root.byClass('zone-signals')[0]!.byClass('row').map((row) => row.getAttribute('title')!).filter((title) => title.includes('답이 필요한'))
+    assert.deepEqual([stale(), inZone().length], [['30분'], 1])
+    const reads = p.reader.calls.length
+    p.host.changeSettings({ staleNeedsYouMinutes: 14 })
+    await clock.advance(0)
+    await clock.advance(0)
+    assert.deepEqual(stale(), ['14분', '14분'])
+    assert.equal(inZone().length, 2)
+    for (const title of inZone()) assert.match(title, /^추정 기준: .*14분보다/)
+    p.host.changeSettings({ staleNeedsYouMinutes: 15 })
+    await clock.advance(0)
+    await clock.advance(0)
+    assert.equal(stale()[0], '15분')
+    p.host.changeSettings({ staleNeedsYouMinutes: 1440 })
+    await clock.advance(0)
+    await clock.advance(0)
+    assert.deepEqual([stale(), inZone()], [[], []])
+    assert.equal(p.reader.calls.length, reads)
+    assert.deepEqual(p.failures, [])
+  })
+}

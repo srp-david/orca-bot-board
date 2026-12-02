@@ -34,7 +34,6 @@ test('relation edges pass through to graph.edges, except those naming a bot the 
   const snap = build(raw, { edges, structure: 'hub' }, baseTime, null)
   assert.deepEqual(snap.graph, { edges: edges.slice(0, 2), structure: 'hub' })
   assert.deepEqual(build(raw, null, baseTime, null).graph, { edges: [], structure: 'flat' })
-  assert.deepEqual(snap.signals, [])
   assert.ok(snap.bots.every((b) => b.avatarKey === null))
   assert.ok(snap.items.every((i) => i.related.length === 0))
 })
@@ -143,4 +142,105 @@ test('a new avatar is new content: the rev moves once', () => {
   const after = build(raw, null, baseTime, before, undefined, avatars)
   assert.equal(after.rev, before.rev + 1)
   assert.equal(build(raw, null, baseTime + 1, after, undefined, avatars).rev, after.rev)
+})
+
+const MINUTE = 60_000
+
+function hubAged(age: number) {
+  const { raw, baseTime } = loadRaw('hub')
+  for (const read of Object.values(raw.items!)) {
+    for (const item of read!.data!.items) {
+      item.lastActivityAt = baseTime - age
+      item.wait = null
+    }
+  }
+  return { raw, baseTime }
+}
+
+test('a decision is stale by the minutes given, 30 when none are', () => {
+  const stale = (age: number, options?: { staleNeedsYouMinutes?: number }) => {
+    const { raw, baseTime } = hubAged(age)
+    const signals = build(raw, null, baseTime, null, undefined, undefined, options).signals.filter((s) => s.kind === 'stale-needs-you')
+    return signals.map((s) => s.thresholdMinutes)
+  }
+  assert.deepEqual(stale(30 * MINUTE), [])
+  assert.deepEqual(stale(30 * MINUTE + 1), [30, 30, 30, 30])
+  assert.deepEqual(stale(30 * MINUTE, { staleNeedsYouMinutes: 15 }), [15, 15, 15, 15])
+  assert.deepEqual(stale(15 * MINUTE, { staleNeedsYouMinutes: 15 }), [])
+})
+
+test("an automation's last run is a signal only when its word tells a failure; any word not known is unknown and is not", () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const { automations, items } = raw.automations!.data!
+  const read = (status: string | null) => {
+    items.find((u) => u.automationId === automations[0]!.id)!.usageSummary!.lastRunStatus = status
+    const { automations: shown, signals, score } = build(raw, null, baseTime, null)
+    const signal = signals.some((s) => s.kind === 'failed-automation' && s.automationId === automations[0]!.id)
+    return { lastRun: shown[0]!.lastRun, signal, failed: score.failed }
+  }
+  const quiet = read('completed')
+  assert.deepEqual(quiet, { lastRun: 'ok', signal: false, failed: quiet.failed })
+  for (const status of ['queued', 'running', 'paused', 'mystery_status', '', null]) {
+    assert.deepEqual(read(status), { lastRun: 'unknown', signal: false, failed: quiet.failed }, String(status))
+  }
+  for (const status of ['skipped', 'skipped_offline']) assert.deepEqual(read(status), { lastRun: 'skipped', signal: false, failed: quiet.failed }, status)
+  for (const status of ['failed', 'run_error', 'TIMEOUT']) {
+    assert.deepEqual(read(status), { lastRun: 'failed', signal: true, failed: quiet.failed + 1 }, status)
+  }
+})
+
+function withFirstWorker(change: { state?: string; outcome?: string | null; attention?: string[]; age?: number }) {
+  const { raw, baseTime } = loadRaw('hub')
+  const { age, ...rest } = change
+  const worker = raw.workers!.data!.workers[0]!
+  Object.assign(worker, { state: 'ready', liveness: 'live', outcome: 'in_progress', ...rest })
+  const works = Object.values(raw.work!).flatMap((read) => read!.data!.items)
+  Object.assign(works[0]!, { dispatchId: worker.dispatchId, startedAt: age === undefined ? null : baseTime - age })
+  const snapshot = build(raw, null, baseTime, null)
+  const key = agentKey('worker', worker.dispatchId)
+  return {
+    state: snapshot.agents.find((a) => a.key === key)!.state,
+    signal: snapshot.signals.find((s) => s.kind === 'failed-worker' && s.agentKey === key),
+    failed: snapshot.score.failed,
+  }
+}
+
+test('attention to a failure makes a worker a failed one in the signals and the score, and leaves its state', () => {
+  const well = withFirstWorker({ age: MINUTE })
+  assert.equal(well.signal, undefined)
+  assert.equal(withFirstWorker({ age: MINUTE, attention: ['needs_review'] }).failed, well.failed)
+  const told = withFirstWorker({ age: MINUTE, attention: ['worker_interrupted'] })
+  assert.deepEqual([told.state, told.signal?.kind, told.failed], ['working', 'failed-worker', well.failed + 1])
+})
+
+test('a worker that failed over 24 hours ago is not counted any more', () => {
+  const recent = withFirstWorker({ state: 'failed', age: 24 * 60 * MINUTE })
+  const old = withFirstWorker({ state: 'failed', age: 24 * 60 * MINUTE + 1 })
+  assert.deepEqual([recent.state, old.state, recent.signal !== undefined, old.signal], ['failed', 'failed', true, undefined])
+  assert.equal(recent.failed, old.failed + 1)
+})
+
+test('an item with a working linked worker is not an orphan; the link is told by the dispatch', () => {
+  const { raw, baseTime } = hubAged(61 * MINUTE)
+  raw.worktrees!.data!.worktrees = []
+  const worker = raw.workers!.data!.workers[0]!
+  Object.assign(worker, { state: 'ready', liveness: 'live', outcome: 'in_progress' })
+  for (const read of Object.values(raw.work!)) read!.data!.items = []
+  const items = Object.values(raw.items!).flatMap((read) => read!.data!.items)
+  const orphan = items.find((i) => i.status === 'in_progress')!
+  const isOrphan = () => build(raw, null, baseTime, null).signals.some((s) => s.kind === 'orphan-in-progress' && s.itemUid === orphan.uid)
+  orphan.links = []
+  assert.equal(isOrphan(), true)
+  orphan.links = [{ kind: 'dispatch', ref: worker.dispatchId, state: null, title: null, active: true }]
+  assert.equal(isOrphan(), false)
+})
+
+test('a signal with no time of its own does not make the same reads new content', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const worker = raw.workers!.data!.workers[0]!
+  Object.assign(worker, { state: 'failed' })
+  for (const read of Object.values(raw.work!)) read!.data!.items = []
+  const first = build(raw, null, baseTime, null)
+  assert.ok(first.signals.some((s) => s.kind === 'failed-worker' && s.since === baseTime))
+  assert.equal(build(raw, null, baseTime + 1, first).rev, first.rev)
 })

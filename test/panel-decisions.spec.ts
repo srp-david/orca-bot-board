@@ -7,7 +7,7 @@ import { itemHistoryOf } from '../src/model/history.ts'
 import { build } from '../src/model/snapshot.ts'
 import { initialState, reduce } from '../src/panel/store.ts'
 import { createDecisions } from '../src/panel/views/decisions.ts'
-import type { Bot, Item, ItemHistoryAnswer, NavigateTarget, Snapshot } from '../src/protocol.ts'
+import type { Bot, Item, ItemHistoryAnswer, NavigateTarget, Signal, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { cssRules, readRepoFile } from './guards.ts'
 import { FakeDocument, asDocument, asFake, type FakeElement } from './panel-fakes.ts'
@@ -838,7 +838,7 @@ test('AC-6: an item with no question can be gone to, copied and read back too', 
 test('every text of an opened card follows the language', async () => {
   const view = decisions()
   const bots = hub.bots.map((b) => ({ ...b, home: false }))
-  view.show({ bots, truncated: { ...NOTHING_CUT, questions: true }, items: [item('a', { question: { ...THREE, text: `${'x'.repeat(399)}…` } })] })
+  view.show({ bots, signals: [], truncated: { ...NOTHING_CUT, questions: true }, items: [item('a', { question: { ...THREE, text: `${'x'.repeat(399)}…` } })] })
   view.card().onlyButton('전문 보기').click()
   view.card().onlyButton(PAST).click()
   await view.asked[0]!.answer({ more: true, events: [{ id: 'e1', at: AT, kind: 'made', actor: 'user', text: 'x', truncated: true }] })
@@ -878,4 +878,87 @@ test('AC-3: a choice looks like text, not like a button', () => {
     assert.deepEqual(declared('.decision-choice', property), [], property)
   }
   assert.deepEqual(css.filter((rule) => /decision-choice[^s]*:(hover|active|focus)/.test(rule.selector)), [])
+})
+
+const staleSignal = (uid: string, thresholdMinutes = 30): Signal => ({ kind: 'stale-needs-you', botId: HUB.id, itemUid: uid, since: AT - HOUR, thresholdMinutes })
+const longWaiting = (uid: string): Signal => ({ kind: 'long-waiting', botId: HUB.id, itemUid: uid, since: AT - 25 * HOUR })
+
+const STALE_RULE_30 = '추정 기준: 답이 필요한 항목의 마지막 활동이 30분보다 오래됨'
+const LONG_RULE = '추정 기준: 기다린 지 24시간이 넘음'
+
+test('#17 AC-3: a stale decision has ⚠ and says it is a guess, with its rule; another has neither', () => {
+  const view = decisions()
+  view.show({ items: [item('old', { lastActivityAt: AT - HOUR }), item('new')], signals: [staleSignal('old')] })
+  const [old, fresh] = view.cards() as [FakeElement, FakeElement]
+  const badge = (card: FakeElement) => card.byClass('decision-stale').filter((b) => b.shown())
+  assert.deepEqual(badge(old).map((b) => [b.visibleText(), b.getAttribute('title')]), [['⚠ 오래됨 (추정)', STALE_RULE_30]])
+  assert.equal(old.getAttribute('data-stale'), '')
+  assert.deepEqual([badge(fresh), fresh.getAttribute('data-stale')], [[], null])
+
+  view.show({ items: [item('old', { lastActivityAt: AT - HOUR }), item('new')], signals: [staleSignal('old', 15)] })
+  assert.match(badge(old)[0]!.getAttribute('title')!, /15분보다/)
+  view.show({ items: [item('old'), item('new')], signals: [] })
+  assert.deepEqual([badge(old), old.getAttribute('data-stale')], [[], null])
+})
+
+test('#17 AC-3: stale decisions go first, then the longest waiting, then by uid', () => {
+  const view = decisions()
+  view.show({
+    items: [
+      item('c', { lastActivityAt: AT - 3 * HOUR }), item('b', { lastActivityAt: AT - HOUR }), item('a', { lastActivityAt: AT - HOUR }),
+      item('d', { lastActivityAt: AT - 2 * HOUR }), item('e', { lastActivityAt: AT - 2 * HOUR }),
+    ],
+    signals: [staleSignal('b'), staleSignal('e'), staleSignal('a')],
+  })
+  assert.deepEqual(questionsShown(view.el), ['title of e', 'title of a', 'title of b', 'title of c', 'title of d'])
+})
+
+test('#17 AC-3: an item waiting long is marked weakly as a guess, with its rule; another is not', () => {
+  const view = decisions()
+  view.show({
+    items: [waiting('long', { number: 7, lastActivityAt: AT - 25 * HOUR }), waiting('short', { number: 8 })],
+    signals: [longWaiting('long')],
+  })
+  view.el.onlyButton('기다리는 중 2건').click()
+  const [long, short] = view.zone('waiting').byClass('row') as [FakeElement, FakeElement]
+  assert.equal(long.visibleText(), 'hub #7 title of long 오래 기다림 (추정) 1일째 기다림 기다리는 이유가 적혀 있지 않습니다')
+  assert.deepEqual([long.getAttribute('title'), long.getAttribute('data-long-waiting'), long.className], [LONG_RULE, '', 'row row-long-waiting'])
+  assert.doesNotMatch(short.visibleText(), /추정|오래/)
+  assert.deepEqual([short.getAttribute('title'), short.getAttribute('data-long-waiting'), short.className], [null, null, 'row'])
+})
+
+const ONE_OF_EACH: Signal[] = [
+  staleSignal('s', 45),
+  { kind: 'orphan-in-progress', botId: HUB.id, itemUid: 'o', since: AT - 2 * HOUR },
+  { kind: 'failed-automation', botId: HUB.id, automationId: 'auto', since: AT - HOUR },
+  { kind: 'failed-worker', botId: HUB.id, agentKey: 'wk', since: AT - HOUR },
+  { kind: 'blocked-agent', botId: HUB.id, agentKey: 'ag', since: AT - HOUR },
+  longWaiting('l'),
+]
+
+test('#17 AC-3: each kind of signal has its own rule in the signals zone, under a note that all are guesses', () => {
+  const view = decisions()
+  view.show({ items: [], signals: ONE_OF_EACH })
+  assert.equal(view.zone('signals').byClass('note')[0]!.visibleText(), '읽은 값으로 미룬 추정입니다')
+  assert.deepEqual(view.zone('signals').byClass('row').map((row) => [row.byClass('signal-kind')[0]!.visibleText(), row.getAttribute('title')]), [
+    ['오래된 결정 대기', '추정 기준: 답이 필요한 항목의 마지막 활동이 45분보다 오래됨'],
+    ['작업자 없는 진행 중', '추정 기준: 진행 중인 항목에 일하는 작업자 연결이 없고, 그 봇에 일하는 에이전트도 없고, 마지막 활동이 60분보다 오래됨'],
+    ['실패한 자동화', '추정 기준: 마지막 실행 결과가 실패로 분류됨(이름에 fail·error·timeout)'],
+    ['실패한 작업자', '추정 기준: 감독 작업자의 상태가 실패이거나 주의 표시에 실패·중단이 있음(최근 24시간, 시각을 모르면 포함)'],
+    ['막힌 에이전트', '추정 기준: 에이전트의 상태가 막힘(권한 확인 등)'],
+    ['오래 기다림', LONG_RULE],
+  ])
+})
+
+test('#17 AC-3: in English each rule says it is estimated', () => {
+  const view = decisions()
+  setLanguage('en')
+  view.show({ items: [item('s'), waiting('l')], signals: ONE_OF_EACH })
+  view.el.onlyButton('Waiting 1').click()
+  const titles = [...view.zone('signals').byClass('row'), ...view.zone('waiting').byClass('row'), ...view.el.byClass('decision-stale')].map((el) => el.getAttribute('title')!)
+  assert.equal(titles.length, 8)
+  for (const title of titles) assert.match(title, /^Estimated when: \S/)
+  assert.match(view.cards()[0]!.visibleText(), /⚠ old \(estimated\)/)
+  assert.match(view.zone('waiting').visibleText(), /\(estimated\)/)
+  assert.match(view.zone('signals').byClass('note')[0]!.visibleText(), /Estimated/)
 })

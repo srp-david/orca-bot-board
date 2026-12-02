@@ -1,12 +1,18 @@
 // The numbers at the top; pressing one shows what it counts (docs/design.md 3.1).
-import type { Score } from '../../protocol.ts'
+import type { Score, Signal } from '../../protocol.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
 import { busyProviders, type PanelState, type ScoreTarget } from '../store.ts'
+import { rulesText } from './decisions-signals.ts'
 
 type Cell = 'working' | 'needsYou' | 'blocked' | 'failed'
 
 const GLYPHS: Record<Cell, string> = { working: '▶', needsYou: '?', blocked: '!', failed: '✕' }
+/** The signals behind a number that is a guess (design 6.5). */
+const SIGNALS: Partial<Record<Cell, readonly Signal['kind'][]>> = {
+  blocked: ['blocked-agent'],
+  failed: ['failed-automation', 'failed-worker'],
+}
 const PROVIDER_GLYPH = '●'
 
 export type Scoreboard = { el: HTMLElement; update(state: PanelState): void }
@@ -37,6 +43,7 @@ export function createScoreboard(document: Document, pick: (target: ScoreTarget)
         setText(count, String(value))
         setText(label, t(`score.${kind}`))
         setAttribute(el, 'aria-label', t(`score.${kind}Name`, { count: value }))
+        setAttribute(el, 'title', rulesText((SIGNALS[kind] ?? []).map((kind) => ({ kind }))) || null)
         setAttribute(el, 'data-zero', value === 0 ? '' : null)
       },
     }

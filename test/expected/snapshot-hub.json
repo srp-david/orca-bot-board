@@ -701,7 +701,45 @@
     "edges": [],
     "structure": "flat"
   },
-  "signals": [],
+  "signals": [
+    {
+      "kind": "stale-needs-you",
+      "botId": "00000000-0000-4000-8000-000000030d43",
+      "itemUid": "00000000-0000-4000-8000-000000030d57",
+      "since": 1790842500000,
+      "thresholdMinutes": 30
+    },
+    {
+      "kind": "orphan-in-progress",
+      "botId": "00000000-0000-4000-8000-000000030d4c",
+      "itemUid": "00000000-0000-4000-8000-000000030d5f",
+      "since": 1790839800000
+    },
+    {
+      "kind": "failed-automation",
+      "botId": "00000000-0000-4000-8000-000000030d46",
+      "automationId": "00000000-0000-4000-8000-000000030d79",
+      "since": 1790843700000
+    },
+    {
+      "kind": "failed-worker",
+      "botId": null,
+      "agentKey": "wk-0cf442e5",
+      "since": 1790845200000
+    },
+    {
+      "kind": "blocked-agent",
+      "botId": "00000000-0000-4000-8000-000000030d48",
+      "agentKey": "ag-e6546c59",
+      "since": 1790843880000
+    },
+    {
+      "kind": "long-waiting",
+      "botId": "00000000-0000-4000-8000-000000030d4e",
+      "itemUid": "00000000-0000-4000-8000-000000030d60",
+      "since": 1790737200000
+    }
+  ],
   "score": {
     "working": 2,
     "byProvider": {

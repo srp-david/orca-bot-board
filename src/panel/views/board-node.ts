@@ -2,7 +2,8 @@
 import type { NavigateTarget } from '../../protocol.ts'
 import { t, timeAgo } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
-import type { BotFacts } from './board-model.ts'
+import { BLOCKED_SIGNALS, FAILED_SIGNALS, UNUSUAL_SIGNALS, ofKinds, type BotFacts } from './board-model.ts'
+import { rulesText } from './decisions-signals.ts'
 
 export type NodeActions = { selectBot(botId: string): void; navigate(target: NavigateTarget): void }
 
@@ -62,14 +63,25 @@ export function createBotNode(document: Document, botId: string, actions: NodeAc
 
   return {
     el,
-    update({ bot, state, blocked, failed, unusual }, { now, itemsReadAt, selected, editing = false, cardId, ...words }) {
+    update({ bot, state, signals, blocked, failed, unusual }, { now, itemsReadAt, selected, editing = false, cardId, ...words }) {
       const counts = { working: bot.working, needsYou: bot.counts.needsYou, blocked, failed, unusual }
+      const rules: Partial<Record<(typeof BADGES)[number], string>> = {
+        blocked: rulesText(ofKinds(signals, BLOCKED_SIGNALS)),
+        failed: rulesText(ofKinds(signals, FAILED_SIGNALS)),
+        unusual: rulesText(ofKinds(signals, UNUSUAL_SIGNALS)),
+      }
       setText(avatar, bot.fallback)
       setText(name, bot.name)
       setText(provider, bot.provider)
       for (const { kind, label, el } of badges) {
-        setText(label, t(`node.${kind}`, { count: counts[kind] }))
+        const text = t(`node.${kind}`, { count: counts[kind] })
+        const rule = counts[kind] === 0 ? undefined : rules[kind]
+        setText(label, text)
         el.hidden = counts[kind] === 0
+        setAttribute(el, 'title', rule ?? null)
+        // A plain span may not be named, so a guess is an image with its words as the name.
+        setAttribute(el, 'role', rule === undefined ? null : 'img')
+        setAttribute(el, 'aria-label', rule === undefined ? null : text)
       }
       quiet.hidden = badges.some(({ el }) => !el.hidden)
       setText(quiet, t(state === 'waiting' ? 'node.waiting' : 'node.idle'))

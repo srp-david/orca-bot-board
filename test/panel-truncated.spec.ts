@@ -67,6 +67,9 @@ function open(snapshot: Snapshot, view: BoardView = 'list') {
     pressProvider: (provider: string) =>
       root.all((n) => n.className === 'score score-provider' && n.shown()).find((b) => b.accessibleName().includes(provider))!.click(),
     names: () => shown('bot-node').map((n) => n.byClass('bot-name')[0].visibleText()),
+    badges: (kind: string) =>
+      shown('bot-node').flatMap((n) =>
+        n.byClass(`bot-badge-${kind}`).filter((b) => b.shown()).map((b) => [n.byClass('bot-name')[0].visibleText(), b.visibleText()])),
     list: () => shown('bot-list')[0].visibleText(),
     select: (name: string) => shown('bot-main').find((b) => b.byClass('bot-name')[0].visibleText() === name)!.click(),
     part: (title: string) =>
@@ -155,15 +158,44 @@ test('a provider with no bot in a snapshot that was not cut: no bot fits', () =>
   assert.doesNotMatch(p.list(), /생략/)
 })
 
-for (const [kind, notice] of [['blocked', AGENTS_OMITTED], ['failed', BOTH_OMITTED]] as const) {
+for (const [kind, notice, names] of [['blocked', AGENTS_OMITTED, ['bot-b']], ['failed', BOTH_OMITTED, ['bot-a']]] as const) {
   test(`filter ${kind}: with what it looks at cut, the list may be incomplete`, () => {
     const p = open(cut)
     p.pick({ kind })
-    assert.deepEqual(p.names(), [])
+    assert.deepEqual(p.names(), names)
     assert.match(p.list(), notice)
     assert.doesNotMatch(p.list(), NONE)
   })
 }
+
+for (const view of ['graph', 'list'] as const) {
+  test(`${view}: a bot whose blocked agent was cut still has its blocked badge, from the signal that is left`, () => {
+    const botB = cut.bots.find((b) => b.name === 'bot-b')!
+    assert.deepEqual(cut.signals.filter((s) => s.kind === 'blocked-agent').map((s) => s.botId), [botB.id])
+    assert.deepEqual([cut.agents, cut.score.blocked], [[], 1])
+    const p = open(cut, view)
+    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1 (추정)']])
+    p.pick({ kind: 'blocked' })
+    assert.deepEqual(p.names(), ['bot-b'])
+    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1 (추정)']])
+  })
+}
+
+test('a snapshot that counts a blocked agent but has no signals: the agents tell whose it is', () => {
+  const p = open({ ...whole, signals: [] })
+  assert.deepEqual(p.badges('blocked').map(([bot]) => bot), ['bot-b'])
+  p.pick({ kind: 'blocked' })
+  assert.deepEqual(p.names(), ['bot-b'])
+  const none = open({ ...whole, signals: [], score: { ...whole.score, blocked: 0 } })
+  assert.deepEqual(none.badges('blocked'), [])
+})
+
+test('a blocked agent no signal tells of is not counted beside those the signals tell of', () => {
+  const botA = whole.bots.find((b) => b.name === 'bot-a')!
+  const blocked = whole.agents.find((a) => a.kind === 'agent' && a.state === 'blocked')!
+  const p = open({ ...whole, agents: [...whole.agents, { ...blocked, key: 'ag-more', botId: botA.id }] })
+  assert.deepEqual(p.badges('blocked').map(([bot]) => bot), ['bot-b'])
+})
 
 test('the notice stands above the bots that are left', () => {
   const p = open(withCut(whole, { agents: true }))
@@ -182,7 +214,8 @@ test('filter working: the number of working agents of each bot is whole, so ever
 })
 
 test('with automations cut and no agent, only the failed filter may be incomplete', () => {
-  const p = open(withCut({ ...whole, agents: [], automations: [] }, { automations: true }))
+  const signals = whole.signals.filter((s) => s.kind !== 'blocked-agent')
+  const p = open(withCut({ ...whole, agents: [], automations: [], signals }, { automations: true }))
   p.pick({ kind: 'failed' })
   assert.match(p.list(), AUTOMATIONS_OMITTED)
   assert.doesNotMatch(p.list(), NONE)

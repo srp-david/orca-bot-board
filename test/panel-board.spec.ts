@@ -5,7 +5,7 @@ import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
 import { initialState, reduce, type BoardView, type PanelEvent, type PanelState } from '../src/panel/store.ts'
 import { createBoard } from '../src/panel/views/board.ts'
-import type { NavigateTarget, Snapshot } from '../src/protocol.ts'
+import type { Agent, NavigateTarget, Signal, Snapshot } from '../src/protocol.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { readRepoFile } from './guards.ts'
@@ -122,13 +122,13 @@ test('a line of the selected bot is told from the others', () => {
 
 test('every bot line has its name, letter, provider, what it does, its last activity and when the items were read', () => {
   const { snapshot, id } = demoBoard('hub')
-  const p = openBoard(snapshot)
+  const p = openBoard({ ...snapshot, signals: snapshot.signals.filter((s) => s.kind !== 'orphan-in-progress') })
   p.at(12 * SECOND)
   const hub = p.node(id('hub')).visibleText()
   for (const text of ['H', 'hub', 'claude', '실행 1', '결정 1', '활동 5분 전', '항목 읽음 12초 전']) assert.ok(hub.includes(text), `${text} in ${hub}`)
   for (const node of p.nodes()) assert.match(node.visibleText(), /항목 읽음 12초 전/)
-  assert.match(p.node(id('bot-b')).visibleText(), /막힘 1/)
-  assert.match(p.node(id('bot-a')).visibleText(), /실패 1/)
+  assert.match(p.node(id('bot-b')).visibleText(), /막힘 1 \(추정\)/)
+  assert.match(p.node(id('bot-a')).visibleText(), /실패 1 \(추정\)/)
   assert.match(p.node(id('bot-e')).visibleText(), /기다리는 중/)
   assert.match(p.node(id('bot-d')).visibleText(), /쉬는 중/)
   assert.doesNotMatch(p.node(id('bot-d')).visibleText(), /실행|결정|막힘|실패/)
@@ -422,7 +422,7 @@ test('the card has the next automation and how soon it runs, and every one that 
   assert.deepEqual(lines(), ['auto-1 · 곧'])
   p.at(0)
   p.press(id('bot-a'))
-  assert.deepEqual(lines(), ['auto-2 · 1시간 뒤 · 마지막 실행 실패'])
+  assert.deepEqual(lines(), ['auto-2 · 1시간 뒤 · 마지막 실행 실패 (추정)'])
   p.press(id('bot-e'))
   assert.deepEqual(lines(), ['예정된 자동화가 없습니다'])
 })
@@ -440,7 +440,7 @@ test('of several automations the earliest to run comes, and one that failed is n
     ],
   })
   p.press(id('hub'))
-  assert.equal(part(p, '다음 자동화').byClass('card-line').map((l) => l.visibleText()).join(' / '), 'soon · 2시간 뒤 / broken · 마지막 실행 실패')
+  assert.equal(part(p, '다음 자동화').byClass('card-line').map((l) => l.visibleText()).join(' / '), 'soon · 2시간 뒤 / broken · 마지막 실행 실패 (추정)')
 })
 
 test('the card ends with the first line of what the bot said last', () => {
@@ -509,4 +509,88 @@ test('the panel takes nothing, not even a type, from the module that calls the h
   follow('src/panel/main.ts')
   assert.ok(read.has('src/protocol.ts'))
   assert.ok(!read.has('src/navigate.ts'), [...read].join(', '))
+})
+
+const BLOCKED_RULE = '추정 기준: 에이전트의 상태가 막힘(권한 확인 등)'
+const FAILED_AUTOMATION_RULE = '추정 기준: 마지막 실행 결과가 실패로 분류됨(이름에 fail·error·timeout)'
+const FAILED_WORKER_RULE = '추정 기준: 감독 작업자의 상태가 실패이거나 주의 표시에 실패·중단이 있음(최근 24시간, 시각을 모르면 포함)'
+const ORPHAN_RULE = '추정 기준: 진행 중인 항목에 일하는 작업자 연결이 없고, 그 봇에 일하는 에이전트도 없고, 마지막 활동이 60분보다 오래됨'
+
+const badges = (node: FakeElement) =>
+  Object.fromEntries(node.byClass('bot-badge').filter((b) => b.shown()).map((b) => [b.visibleText(), b.getAttribute('title')]))
+
+test("#17 AC-3: a bot's blocked, failed and unusual badges have the rules of their signals", () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  assert.deepEqual(badges(p.node(id('bot-b'))), { '? 결정 1': null, '! 막힘 1 (추정)': BLOCKED_RULE })
+  assert.deepEqual(badges(p.node(id('bot-a'))), { '? 결정 1': null, '✕ 실패 1 (추정)': FAILED_AUTOMATION_RULE })
+  assert.deepEqual(badges(p.node(id('bot-d'))), { '⚠ 이상 1 (추정)': ORPHAN_RULE })
+  for (const badge of p.el.byClass('bot-badge').filter((b) => !b.shown())) assert.equal(badge.getAttribute('title'), null)
+})
+
+for (const [language, shown] of [
+  ['ko', { blocked: ['bot-b', '! 막힘 1 (추정)', '막힘 1 (추정)', /^추정 기준: /], failed: ['bot-a', '✕ 실패 1 (추정)', '실패 1 (추정)', /^추정 기준: /] }],
+  ['en', { blocked: ['bot-b', '! 1 blocked (est.)', '1 blocked (est.)', /^Estimated when: /], failed: ['bot-a', '✕ 1 failed (est.)', '1 failed (est.)', /^Estimated when: /] }],
+] as const) {
+  test(`#17 AC-3: ${language}: a bot's blocked and failed badges say that they are guesses, in what is seen and in the name, beside their rules`, () => {
+    setLanguage(language)
+    const { snapshot, id } = demoBoard('hub')
+    const p = openBoard(snapshot)
+    for (const kind of ['blocked', 'failed'] as const) {
+      const [bot, text, name, title] = shown[kind]
+      const badge = p.node(id(bot)).byClass(`bot-badge-${kind}`)[0]!
+      assert.deepEqual([badge.visibleText(), badge.getAttribute('aria-label'), badge.getAttribute('role')], [text, name, 'img'])
+      assert.match(badge.getAttribute('title')!, title)
+      const main = p.node(id(bot)).byClass('bot-main')[0]!
+      assert.ok(main.accessibleName().includes(name), main.accessibleName())
+    }
+    for (const badge of p.el.byClass('bot-badge').filter((b) => !b.shown())) {
+      assert.deepEqual([badge.getAttribute('aria-label'), badge.getAttribute('role')], [null, null], 'a hidden badge has no name')
+    }
+  })
+}
+
+test('#17 AC-3: several kinds behind one badge have each rule once', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const failed = (change: Partial<Signal>): Signal => ({ kind: 'failed-worker', botId: id('bot-d'), since: 0, ...change })
+  const p = openBoard({
+    ...snapshot,
+    signals: [
+      failed({ kind: 'failed-automation', automationId: 'a' }), failed({ kind: 'failed-automation', automationId: 'b' }), failed({ agentKey: 'wk-1' }),
+    ],
+  })
+  assert.deepEqual(badges(p.node(id('bot-d'))), { '✕ 실패 3 (추정)': `${FAILED_AUTOMATION_RULE}\n${FAILED_WORKER_RULE}` })
+})
+
+test("#17: the failed number is the signals', not of a worker that failed long ago; what the decisions screen marks is not unusual", () => {
+  const { snapshot, id } = demoBoard('hub')
+  const old: Agent = { key: 'wk-old', botId: id('bot-d'), kind: 'worker', provider: 'codex', state: 'failed', title: '', workspace: '', since: 0, canFocus: false }
+  const signals: Signal[] = [
+    { kind: 'stale-needs-you', botId: id('bot-d'), itemUid: 'x', since: 0 }, { kind: 'long-waiting', botId: id('bot-d'), itemUid: 'y', since: 0 },
+  ]
+  assert.deepEqual(badges(openBoard({ ...snapshot, agents: [old], signals }).node(id('bot-d'))), {})
+  const nothingFailed = { ...snapshot, agents: [old], signals: [], score: { ...snapshot.score, failed: 0 } }
+  assert.deepEqual(badges(openBoard(nothingFailed).node(id('bot-d'))), {}, 'no signal at all, and none was cut')
+  const cut = { ...snapshot, agents: [old], signals: [] }
+  assert.deepEqual(badges(openBoard(cut).node(id('bot-d'))), { '✕ 실패 1 (추정)': FAILED_WORKER_RULE }, 'the score counts some, but no signal is left')
+})
+
+test('#17 AC-3: a failed worker and a failed automation in the card say they are guesses, with their rules', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const workers = ['wk-told', 'wk-well'].map((key): Agent => ({
+    key, botId: id('bot-a'), kind: 'worker', provider: 'codex', state: 'working', title: key, workspace: '', since: 0, canFocus: false,
+  }))
+  const p = openBoard({
+    ...snapshot,
+    agents: [...snapshot.agents, ...workers],
+    signals: [...snapshot.signals, { kind: 'failed-worker', botId: id('bot-a'), agentKey: 'wk-told', since: 0 }],
+  })
+  p.press(id('bot-a'))
+  const lines = (title: string) => part(p, title).byClass('card-line').filter((l) => l.shown()).map((l) => [l.visibleText(), l.getAttribute('title')])
+  assert.deepEqual(lines('시작한 작업자'), [
+    ['▶ 실행 중 작업자 codex wk-told · 이동 실패한 작업자 (추정)', FAILED_WORKER_RULE], ['▶ 실행 중 작업자 codex wk-well · 이동', null],
+  ])
+  assert.deepEqual(lines('다음 자동화'), [['auto-2 · 1시간 뒤 · 마지막 실행 실패 (추정)', FAILED_AUTOMATION_RULE]])
+  p.press(id('hub'))
+  assert.deepEqual(lines('다음 자동화'), [['auto-1 · 1시간 뒤', null]])
 })

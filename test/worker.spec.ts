@@ -539,7 +539,7 @@ test('AC-5: a bot that leaves before the rest of the refresh is read goes out of
 })
 
 test('AC-5: snapshot.changed is posted when the rev moves, never for the same rev', async () => {
-  const m = await mount()
+  const m = await mount({ settings: { staleNeedsYouMinutes: 1440 } })
   await visibleFor(m, 15 * MINUTE)
   const revs = (m.host.postsOf('snapshot.changed') as { rev: number }[]).map((p) => p.rev)
   assert.ok(revs.length > 1)
@@ -1724,4 +1724,74 @@ test('#9 AC-4: deactivate waits for demo data on its way', async () => {
   held.resolve()
   await stopping
   assert.equal((await asking).questionText, HUB_HISTORY.questionText)
+})
+
+const staleOf = ({ items, signals }: Snapshot) =>
+  signals.flatMap((s) => (s.kind === 'stale-needs-you' ? [[items.find((i) => i.uid === s.itemUid)!.number, s.thresholdMinutes]] : []))
+
+// The hub demo's four decisions: 45, 15, 10 and 5 minutes old at T0.
+const decisionNumbers = [...demoSnapshot().items].filter((i) => i.status === 'needs_you').map((i) => i.number)
+const staleAt = (count: number, minutes: number) => decisionNumbers.slice(0, count).map((number) => [number, minutes])
+
+for (const demoData of [true, false]) {
+  test(`#17 AC-4: a new staleNeedsYouMinutes judges the ${demoData ? 'demo' : 'live'} snapshot again at once, with nothing read for it`, async () => {
+    const m = await mount({ settings: { demoData } })
+    if (!demoData) await visibleFor(m, 2 * MINUTE)
+    const reads = dataReads(m).length
+    const age = demoData ? 0 : 2
+    assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(1, 30))
+    const change = async (staleNeedsYouMinutes: unknown) => {
+      const before = m.host.postsOf('snapshot.changed').length
+      const { rev } = (await m.host.request('snapshot.get')) as { rev: number }
+      m.host.changeSettings({ staleNeedsYouMinutes })
+      await m.clock.advance(0)
+      const after = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+      return { stale: staleOf(after.snapshot), moved: after.rev - rev, posts: m.host.postsOf('snapshot.changed').slice(before), rev: after.rev }
+    }
+    const shorter = await change(15 + age)
+    assert.deepEqual([shorter.stale, shorter.moved, shorter.posts], [staleAt(1, 15 + age), 1, [{ rev: shorter.rev }]], 'exactly as old is not stale')
+    assert.deepEqual((await change(14 + age)).stale, staleAt(2, 14 + age))
+    assert.deepEqual((await change(5)).stale, staleAt(demoData ? 3 : 4, 5))
+    assert.deepEqual((await change(1440)).stale, [])
+    const same = await change(1440)
+    assert.deepEqual([same.moved, same.posts], [0, []])
+    assert.equal(dataReads(m).length, reads)
+  })
+}
+
+test('#17 AC-4: staleNeedsYouMinutes out of its range, or not a whole number, is 30', async () => {
+  for (const staleNeedsYouMinutes of [4, 1441, 15.5, '15', null]) {
+    const m = await mount({ settings: { demoData: true, staleNeedsYouMinutes } })
+    assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(1, 30), String(staleNeedsYouMinutes))
+    await deactivate()
+  }
+  for (const [minutes, count] of [[5, 3], [1440, 0]] as const) {
+    const m = await mount({ settings: { demoData: true, staleNeedsYouMinutes: minutes } })
+    assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(count, minutes))
+    await deactivate()
+  }
+})
+
+test('#17 AC-4: settings changed again and again, or while the demo loads, end with the last one', async () => {
+  const { m, loads } = await turnToDemo()
+  m.host.changeSettings({ staleNeedsYouMinutes: 5 })
+  await m.clock.advance(0)
+  m.host.changeSettings({ staleNeedsYouMinutes: 14 })
+  await m.clock.advance(0)
+  loads[0]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(2, 14))
+  for (const minutes of [5, 1440, 44]) m.host.changeSettings({ staleNeedsYouMinutes: minutes })
+  await m.clock.advance(0)
+  assert.deepEqual([staleOf(await snapshotOf(m)), loads.length], [staleAt(1, 44), 1])
+})
+
+test('#17 AC-4: a change that comes with the demo being turned on or off is followed', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  m.host.changeSettings({ demoData: false, staleNeedsYouMinutes: 14 })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(2, 14))
+  m.host.changeSettings({ demoData: true, staleNeedsYouMinutes: 5 })
+  await m.clock.advance(0)
+  assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(3, 5))
 })

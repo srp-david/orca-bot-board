@@ -1,10 +1,11 @@
 // One item that needs an answer (docs/design.md 3.2).
-import type { Bot, Item, NavigateAnswer, NavigateTarget } from '../../protocol.ts'
+import type { Bot, Item, NavigateAnswer, NavigateTarget, Signal } from '../../protocol.ts'
 import { duration, t, type MessageKey } from '../../shared/i18n/index.ts'
 import { avatarDisplayOf, type PanelAvatarCache } from '../avatars.ts'
 import { button, copyText, createFilled, createToggle, element, setAttribute, setText } from '../dom.ts'
 import { createHistoryView, historyKey, type HistoryCache } from './decisions-history.ts'
 import { createChoice, createMultiNote, createWholeQuestion, questionLine, questionText } from './decisions-question.ts'
+import { ruleText } from './decisions-signals.ts'
 
 export type CardDeps = {
   avatars: Pick<PanelAvatarCache, 'get'>
@@ -20,6 +21,7 @@ export type CardView = {
   bot: Bot | undefined
   /** The Snapshot cut some questions short to fit. */
   someShortened: boolean
+  stale: Signal | undefined
   now: number
 }
 
@@ -31,9 +33,10 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
   const number = element(document, 'span', { className: 'item-number' })
   const chat = element(document, 'span', { className: 'chat-title' })
   const waited = element(document, 'span', { className: 'row-time' })
+  const staleBadge = element(document, 'span', { className: 'decision-stale' })
   const count = element(document, 'span', { className: 'badge decision-count' })
   const cutBadge = element(document, 'span', { className: 'question-cut' })
-  const head = element(document, 'div', { className: 'decision-head' }, [avatar, name, number, chat, waited, count, cutBadge])
+  const head = element(document, 'div', { className: 'decision-head' }, [avatar, name, number, chat, waited, staleBadge, count, cutBadge])
 
   const asked = element(document, 'p', { className: 'decision-question' })
   const choices = element(document, 'div', { className: 'decision-choices' })
@@ -111,7 +114,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
 
   function update(next: CardView) {
     view = next
-    const { item, bot, someShortened, now } = next
+    const { item, bot, someShortened, stale, now } = next
     const { question } = item
     drawAvatar(bot)
     setText(name, bot?.name ?? t('decisions.unknownBot'))
@@ -119,6 +122,11 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
     setText(chat, item.chat.title)
     chat.hidden = item.chat.title === ''
     setText(waited, t('decisions.waited', { duration: duration(Math.max(0, now - item.lastActivityAt)) }))
+
+    setAttribute(el, 'data-stale', stale === undefined ? null : '')
+    staleBadge.hidden = stale === undefined
+    setText(staleBadge, t('decisions.staleBadge'))
+    setAttribute(staleBadge, 'title', stale === undefined ? null : ruleText(stale))
 
     const decisions = question?.decisions ?? []
     count.hidden = decisions.length < 2
