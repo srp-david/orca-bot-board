@@ -8,23 +8,39 @@ export type Progress = { done: number; total: number }
 export type RefreshProgress = {
   start(botIds: readonly string[]): void
   read(query: Query): void
+  /** A bot list was read: the bots not on it are not read again, so they go out of the total. */
+  listed(botIds: readonly string[]): void
 }
 
+const itemsKey = (bot: string) => `bot.item.list:${bot}`
 const keyOf = (query: Query): string => ('bot' in query ? `${query.kind}:${query.bot}` : query.kind)
 
 export function createRefreshProgress(post: (progress: Progress) => void): RefreshProgress {
   let left: Set<string> | null = null
   let total = 0
+  const postProgress = () => {
+    if (left === null) return
+    post({ done: total - left.size, total })
+    if (left.size === 0) left = null
+  }
   return {
     start(botIds) {
-      left = new Set(['orchestration.inbox', 'bot.list', 'worktree.ps', ...botIds.map((bot) => `bot.item.list:${bot}`)])
+      left = new Set(['orchestration.inbox', 'bot.list', 'worktree.ps', ...botIds.map(itemsKey)])
       total = left.size
-      post({ done: 0, total })
+      postProgress()
     },
     read(query) {
       if (left === null || !left.delete(keyOf(query))) return
-      post({ done: total - left.size, total })
-      if (left.size === 0) left = null
+      postProgress()
+    },
+    listed(botIds) {
+      if (left === null) return
+      const kept = new Set(botIds.map(itemsKey))
+      const gone = [...left].filter((key) => key.startsWith(itemsKey('')) && !kept.has(key))
+      if (gone.length === 0) return
+      for (const key of gone) left.delete(key)
+      total -= gone.length
+      postProgress()
     },
   }
 }

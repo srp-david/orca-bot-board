@@ -512,7 +512,22 @@ test('AC-5: refresh.progress gets to its total when a bot leaves the list meanwh
   assert.deepEqual(await m.host.request('refresh.now'), { started: true })
   await visibleFor(m, 3 * MINUTE)
   assert.equal((await snapshotOf(m)).bots.length, 1)
-  assert.deepEqual(m.host.postsOf('refresh.progress').at(-1), { done: 5, total: 5 })
+  assert.deepEqual(m.host.postsOf('refresh.progress').at(-1), { done: 4, total: 4 })
+})
+
+test('AC-5: a bot that leaves before the rest of the refresh is read goes out of the total, unread', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string }[] } }
+  const m = await mount({ fixture })
+  assert.equal((await snapshotOf(m)).bots.length, 6)
+  const left = list.result.bots.pop()!
+  const before = m.reader.calls.length
+  assert.deepEqual(await m.host.request('refresh.now'), { started: true })
+  await visibleFor(m, 15 * MINUTE)
+  const progress = m.host.postsOf('refresh.progress') as { done: number; total: number }[]
+  assert.deepEqual([progress[0], progress.at(-1)], [{ done: 0, total: 9 }, { done: 8, total: 8 }])
+  assert.deepEqual(progress.map((p) => p.done), progress.map((p) => p.done).sort((a, b) => a - b))
+  assert.ok(m.reader.calls.slice(before).every(({ query }) => query.kind !== 'bot.item.list' || query.bot !== left.id))
 })
 
 test('AC-5: snapshot.changed is posted when the rev moves, never for the same rev', async () => {

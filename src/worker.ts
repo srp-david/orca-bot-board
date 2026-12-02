@@ -233,6 +233,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       progress.read(read.query)
       if (!collector.add(read)) return
       mail.add(read)
+      const bots = collector.raw().bots
+      if (read.query.kind === 'bot.list' && bots?.data && bots.error === null) progress.listed(bots.data.bots.map((b) => b.id))
       if (current.stopping || settings.demoData) return
       publish(liveSnapshot(snapshot))
       const input = relations && mail.input()
