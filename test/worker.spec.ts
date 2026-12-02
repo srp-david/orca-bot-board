@@ -301,21 +301,33 @@ test('AC-6: what the Scheduler reads becomes the Snapshot the demo data would gi
   assert.deepEqual(snapshot.items.map((i) => i.uid), demo.items.map((i) => i.uid))
 })
 
-test('AC-6: the Scheduler plans from the Snapshot: every bot, and an event brings worktree ps forward', async () => {
+test('AC-6: the Scheduler plans from the Snapshot: every bot', async () => {
   const m = await mount()
   await visibleFor(m, 3 * MINUTE)
   const itemBots = new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.item.list' ? [c.query.bot] : [])))
   assert.deepEqual([...itemBots].sort(), demoSnapshot().bots.map((b) => b.id).sort())
-
-  const at = (kind: string) => m.reader.calls.filter((c) => c.query.kind === kind).map((c) => c.at)
-  while (at('worktree.ps').at(-1) !== at('orchestration.inbox').at(-1)) await visibleFor(m, 5 * SECOND)
-  const before = at('worktree.ps').at(-1)!
-  await m.host.emit('workspace.created', { workspaceId: 'w', kind: 'worktree', path: '/demo/ws-1', branch: 'b' })
-  await visibleFor(m, 30 * SECOND)
-  const nextTurn = at('orchestration.inbox').find((t) => t > before)!
-  assert.ok(nextTurn - before < 60 * SECOND)
-  assert.ok(at('worktree.ps').includes(nextTurn), 'worktree ps in the next turn')
 })
+
+const WORKSPACE = { workspaceId: 'w', kind: 'worktree', path: '/demo/ws-1', branch: 'b' }
+const EVENTS: [string, unknown][] = [
+  ['agent.status.changed', { workspaceId: 'w', paneKey: 'p', state: 'working', receivedAt: T0 }],
+  ['workspace.created', WORKSPACE],
+  ['workspace.removed', WORKSPACE],
+]
+for (const [event, payload] of EVENTS) {
+  test(`AC-6: ${event} brings worktree ps forward to the next turn`, async () => {
+    const m = await mount()
+    await visibleFor(m, 3 * MINUTE)
+    const at = (kind: string) => m.reader.calls.filter((c) => c.query.kind === kind).map((c) => c.at)
+    while (at('worktree.ps').at(-1) !== at('orchestration.inbox').at(-1)) await visibleFor(m, 5 * SECOND)
+    const before = at('worktree.ps').at(-1)!
+    await m.host.emit(event, payload)
+    await visibleFor(m, 30 * SECOND)
+    const nextTurn = at('orchestration.inbox').find((t) => t > before)!
+    assert.ok(nextTurn - before < 60 * SECOND)
+    assert.ok(at('worktree.ps').includes(nextTurn), 'worktree ps in the next turn')
+  })
+}
 
 test('AC-6: by default the relations.v1 store is updated with what was read and its relations are shown', async () => {
   const m = await mount({ relations: 'store' })
