@@ -160,9 +160,17 @@ export class FakeDocument {
   /** How high a card comes out; a real one depends on its text. */
   cardHeight = 120
   activeElement: FakeElement | null = null
+  readonly #resizeListeners = new Set<() => void>()
+  readonly defaultView = {
+    addEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.add(listener),
+    removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
+  }
   readonly documentElement = new FakeElement('html', this)
   readonly body = new FakeElement('body', this)
 
+  resize() {
+    for (const listener of this.#resizeListeners) listener()
+  }
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName, this)
   }

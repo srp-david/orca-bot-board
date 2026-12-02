@@ -497,7 +497,7 @@ test('a layout edit that could not be saved is told through the panel and taken 
 })
 
 test('language: every text changes at once, without opening the panel again', async () => {
-  const p = await open()
+  const p = await open({ snapshot: { ...hub, agents: hub.agents.map((a) => ({ ...a, title: 'title' })) } })
   p.root.onlyButton('막힘 1건').click()
   await p.clock.advance(12 * SECOND)
   await p.changeSettings({ language: 'en' })
@@ -685,4 +685,76 @@ test('reads that fail while connecting again and again wait longer each time', a
     await p.clock.advance([5, 10, 20][round] * SECOND)
   }
   assert.deepEqual(connectTimes(p), [0, 5, 15, 35])
+})
+
+async function openBoard(options: Options = {}) {
+  const p = await open({ ui: { ...UI, tab: 'board' }, ...options })
+  const press = (botId: string) =>
+    p.shownPanel().byClass('bot-node').find((n) => n.shown() && n.getAttribute('data-bot-id') === botId)!.byClass('bot-main')[0].click()
+  return { ...p, press, shownIds: () => p.shownPanel().byClass('bot-node').filter((n) => n.shown()).map((n) => n.getAttribute('data-bot-id')) }
+}
+
+test('the board shows the relation graph, and what is chosen there is remembered', async () => {
+  const p = await openBoard()
+  assert.equal(p.shownIds().length, hub.bots.length)
+  p.root.onlyButton('보조선 보기').click()
+  p.root.onlyButton('상태 목록').click()
+  await p.clock.advance(0)
+  assert.deepEqual(p.storageSets.at(-1), { ...UI, tab: 'board', boardView: 'list', showSecondaryEdges: false })
+  assert.equal(p.shownIds().length, hub.bots.length)
+})
+
+test('the selected bot stays from view to view, over a new snapshot and over another tab', async () => {
+  const p = await openBoard()
+  p.press(hub.bots[2].id)
+  p.root.onlyButton('상태 목록').click()
+  p.worker.snapshot = { ...hub, rev: 9 }
+  await p.post('snapshot.changed', { rev: 9 })
+  p.root.byRole('tab')[2].click()
+  p.root.byRole('tab')[1].click()
+  p.root.onlyButton('관계 그래프').click()
+  assert.equal(p.panel.state().selectedBotId, hub.bots[2].id)
+  assert.equal(p.shownPanel().byClass('card-name').filter((c) => c.shown())[0].visibleText(), hub.bots[2].name)
+})
+
+test('the home button and an agent ask the worker to navigate, by id only', async () => {
+  const p = await openBoard({ answers: { navigate: () => ({ how: 'workspace' }) } })
+  p.root.onlyButton('hub 홈으로 이동').click()
+  p.root.onlyButton('상태 목록').click()
+  p.shownPanel().byClass('agent').filter((a) => a.shown())[0].click()
+  await p.clock.advance(0)
+  const [bot, agent] = p.named('navigate').map((r) => r.args)
+  assert.deepEqual(bot, [{ target: { kind: 'bot', botId: hub.bots[0].id } }])
+  assert.deepEqual(agent, [{ target: { kind: 'agent', key: hub.agents.find((a) => a.botId === hub.bots.find((b) => b.name === 'bot-b')!.id)!.key } }])
+})
+
+test('a move that is refused changes nothing; one that does not reach the worker is told', async () => {
+  const p = await openBoard({ answers: { navigate: () => { throw refused('invalid_params') } } })
+  p.root.onlyButton('hub 홈으로 이동').click()
+  await p.clock.advance(0)
+  assert.equal(p.notice(), '')
+  p.worker.down = 'unavailable'
+  p.root.onlyButton('hub 홈으로 이동').click()
+  await p.clock.advance(0)
+  assert.equal(p.notice(), '연결을 기다리는 중')
+})
+
+test('the board counts the time since the items were read while it is drawn', async () => {
+  const p = await openBoard()
+  await p.clock.advance(12 * SECOND)
+  assert.match(p.shownPanel().byClass('bot-items-read').filter((n) => n.shown())[0].visibleText(), /항목 읽음 12초 전/)
+})
+
+test('the board is placed again when the panel is resized, until the panel is closed', async () => {
+  const p = await openBoard()
+  const left = () => p.shownPanel().byClass('bot-node').filter((n) => n.shown())[0].style.width
+  const narrow = left()
+  p.document.width = 420
+  p.document.resize()
+  const wide = left()
+  assert.notEqual(wide, narrow)
+  p.panel.dispose()
+  p.document.width = 300
+  p.document.resize()
+  assert.equal(left(), wide)
 })

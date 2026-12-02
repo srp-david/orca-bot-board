@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { createEmptyLayout } from '../src/board/layout.ts'
 import { bootPanel, type PanelEnv } from '../src/panel/main.ts'
 import { DEFAULT_UI, createUiStorage, initialState, parseUi, reduce, type PanelState, type UiState } from '../src/panel/store.ts'
 import { FakeDocument, asDocument } from './panel-fakes.ts'
@@ -174,7 +175,7 @@ async function openPanel(storage: { get(key: string): Promise<unknown>; set(key:
       locale: 'ko',
       settings: { get: async () => ({}), onDidChange: () => subscription },
       storage,
-      plugin: { request: async (name: string) => (name === 'snapshot.get' ? { snapshot: hub } : {}), on: () => subscription },
+      plugin: { request: async (name: string) => (name === 'snapshot.get' ? { snapshot: hub } : createEmptyLayout()), on: () => subscription },
     },
     document: asDocument(document),
     panelId: 'panel-test-1',
