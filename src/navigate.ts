@@ -107,9 +107,9 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     }
   }
 
-  function onePath(paths: readonly string[]): string | null {
-    const places = new Set(paths.map((path) => normalizePath(path, platform)))
-    return places.size === 1 && paths[0] !== '' ? paths[0] : null
+  function onePath(paths: readonly (string | null)[]): string | null {
+    const places = new Set(paths.map((path) => path && normalizePath(path, platform)))
+    return places.size === 1 ? paths[0] || null : null
   }
 
   function place(target: NavigateTarget): Place {
@@ -119,7 +119,7 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     const terminals = new Set(places.map((p) => p.terminalId))
     return {
       terminalId: terminals.size === 1 ? places[0].terminalId : null,
-      path: onePath(places.map((p) => p.path ?? '')),
+      path: onePath(places.map((p) => p.path)),
     }
   }
 
