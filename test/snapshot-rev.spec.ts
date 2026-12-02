@@ -8,7 +8,8 @@ import { build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { loadRaw } from './snapshot-fixtures.ts'
 
-const LATER = 3_600_000
+/** Short of the hub demo's next decision becoming stale: time alone can raise a signal, which is new content. */
+const LATER = 600_000
 
 /** Every read's `lastOkAt` moved by `shift`: the same content, read at another time. */
 function readAgain(raw: RawInput, shift: number): RawInput {
@@ -78,6 +79,14 @@ test('a failing source whose last good read moves on is a change, since it is sh
   const later = structuredClone(raw)
   later.inbox!.lastOkAt = baseTime + 60_000
   assert.equal(build(later, null, baseTime + LATER, first).rev, 2)
+})
+
+test('time alone moves rev when it makes a decision stale', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const asked = Object.values(raw.items!).flatMap((r) => r!.data!.items).filter((i) => i.status === 'needs_you')
+  const newest = Math.max(...asked.map((i) => i.lastActivityAt!))
+  const atLimit = build(raw, null, newest + 1_800_000, build(raw, null, baseTime, null))
+  assert.equal(build(raw, null, newest + 1_800_001, atLimit).rev, atLimit.rev + 1)
 })
 
 const LIMIT = 819_200

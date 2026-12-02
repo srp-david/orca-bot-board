@@ -23,8 +23,13 @@ type Expected = {
   flows: { total: number; fromBot: number; toBot: number }
   agents: { agent: number; worker: number }
   score: Snapshot['score']
+  signals: Snapshot['signals'][number]['kind'][]
   homeBots: number
 }
+
+const ONE_OF_EACH: Expected['signals'] = [
+  'stale-needs-you', 'orphan-in-progress', 'failed-automation', 'failed-worker', 'blocked-agent', 'long-waiting',
+]
 
 const EXPECTED: Record<Scenario, Expected> = {
   flat: {
@@ -44,6 +49,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 1, fromBot: 0, toBot: 0 },
     agents: { agent: 2, worker: 2 },
     score: { working: 1, byProvider: { codex: 1 }, needsYou: 1, blocked: 0, failed: 0 },
+    signals: [],
     homeBots: 5,
   },
   hub: {
@@ -87,6 +93,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 9, fromBot: 8, toBot: 8 },
     agents: { agent: 3, worker: 4 },
     score: { working: 2, byProvider: { claude: 1, antigravity: 1 }, needsYou: 4, blocked: 1, failed: 2 },
+    signals: ONE_OF_EACH,
     homeBots: 6,
   },
   layered: {
@@ -106,6 +113,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 8, fromBot: 8, toBot: 8 },
     agents: { agent: 2, worker: 2 },
     score: { working: 2, byProvider: { codex: 2 }, needsYou: 1, blocked: 0, failed: 0 },
+    signals: [],
     homeBots: 7,
   },
   mesh: {
@@ -125,6 +133,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 10, fromBot: 10, toBot: 10 },
     agents: { agent: 2, worker: 2 },
     score: { working: 2, byProvider: { codex: 2 }, needsYou: 1, blocked: 0, failed: 0 },
+    signals: [],
     homeBots: 5,
   },
   isolated: {
@@ -142,6 +151,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 5, fromBot: 5, toBot: 5 },
     agents: { agent: 1, worker: 2 },
     score: { working: 1, byProvider: { codex: 1 }, needsYou: 1, blocked: 0, failed: 0 },
+    signals: ['stale-needs-you'],
     homeBots: 8,
   },
   large: {
@@ -175,6 +185,7 @@ const EXPECTED: Record<Scenario, Expected> = {
     flows: { total: 38, fromBot: 38, toBot: 38 },
     agents: { agent: 5, worker: 6 },
     score: { working: 4, byProvider: { claude: 1, codex: 2, antigravity: 1 }, needsYou: 3, blocked: 1, failed: 2 },
+    signals: ONE_OF_EACH,
     homeBots: 12,
   },
 }
@@ -221,6 +232,7 @@ for (const scenario of SCENARIOS) {
     assert.equal(snap.agents.filter((a) => a.kind === 'worker').length, want.agents.worker, 'workers')
 
     assert.deepEqual(snap.score, want.score, 'scoreboard')
+    assert.deepEqual(snap.signals.map((s) => s.kind), want.signals, 'signals')
   })
 
   test(`${scenario}: the snapshot is byte-for-byte the committed expected file`, () => {

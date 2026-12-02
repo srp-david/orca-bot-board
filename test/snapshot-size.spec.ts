@@ -2,7 +2,8 @@
 // before working, oldest first), then automations (turned off first, then oldest last run first),
 // then non-needs-you items (oldest first). Needs-you items all stay,
 // each with its whole question (up to 4000 code points), unless they alone are too big: then their
-// questions are cut to 400 code points, oldest first, and `truncated.questions` is set. The large
+// questions are cut to 400 code points, oldest first, and `truncated.questions` is set. Last, the
+// signals other than stale needs-you go, oldest first. The large
 // demo is far below the limit, so these tests grow it.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -275,22 +276,37 @@ test('a snapshot that fits keeps every question whole and questions unflagged', 
 })
 
 // Measured: with the hub's needs-you item (one decision, three replies) and 4000-code-point
-// questions, 438 items fit in 800 KiB once their questions are cut. Past that the needs-you items
-// alone are too big; the snapshot comes back over the limit with nothing hidden.
+// questions, 438 items fit in 800 KiB once their questions are cut, when none is stale. Past that the
+// needs-you items alone are too big; the snapshot comes back over the limit with nothing hidden.
 test('up to 438 needs-you items of the hub shape fit; 439 come back over the limit, every item and its cut question kept', () => {
+  const noneStale = { staleNeedsYouMinutes: 1440 }
   const fits = (() => {
     const { raw, baseTime } = manyQuestions(438)
-    return build(raw, null, baseTime, null)
+    return build(raw, null, baseTime, null, undefined, undefined, noneStale)
   })()
   assert.ok(bytesOf(fits) <= LIMIT, `438 items: ${bytesOf(fits)} bytes`)
   assert.equal(fits.items.length, 438)
 
   const { raw, baseTime } = manyQuestions(439)
-  const over = build(raw, null, baseTime, null)
+  const over = build(raw, null, baseTime, null, undefined, undefined, noneStale)
   assert.ok(bytesOf(over) > LIMIT, `439 items: ${bytesOf(over)} bytes`)
   assert.equal(over.items.length, 439, 'no needs-you item is dropped')
   assert.ok(over.items.every((i) => i.question!.text === hangul(399, i.number) + '…'), 'every question is cut to 400')
   assert.deepEqual(over.truncated, { items: false, flows: true, agents: true, automations: true, questions: true })
+})
+
+// Measured: 374 of the 404 are over 30 minutes old, and each has its signal.
+test('with their stale signals, 404 such items fit; 405 come back over the limit, every item and its signal kept', () => {
+  const built = (count: number) => {
+    const { raw, baseTime } = manyQuestions(count)
+    return build(raw, null, baseTime, null)
+  }
+  const stale = (snap: Snapshot) => snap.signals.filter((s) => s.kind === 'stale-needs-you').length
+  const [fits, over] = [built(404), built(405)]
+  assert.ok(bytesOf(fits) <= LIMIT, `404 items: ${bytesOf(fits)} bytes`)
+  assert.ok(bytesOf(over) > LIMIT, `405 items: ${bytesOf(over)} bytes`)
+  assert.deepEqual([fits.items.length, stale(fits), over.items.length, stale(over)], [404, 374, 405, 375])
+  assert.ok(over.signals.every((s) => s.kind === 'stale-needs-you'), 'the other signals went')
 })
 
 /**
@@ -335,4 +351,44 @@ test('with no needs-you item, 1,800 automations named 160 characters are cut to 
   assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
   assert.equal(snap.truncated.automations, true)
   assert.ok(snap.automations.length > 0 && snap.automations.length < 1800, `kept ${snap.automations.length} automations`)
+})
+
+/**
+ * 40 needs-you items, 1 to 40 minutes old, and `count` automations whose last run failed, automation
+ * `i` `i` minutes before the base time.
+ */
+function manyFailures(count: number): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = manyQuestions(40)
+  const list = raw.automations!.data!
+  const [template, usage] = [list.automations[0], list.items[0]]
+  const idOf = (i: number) => `00000000-0000-4000-8000-5${String(i).padStart(11, '0')}`
+  list.automations = Array.from({ length: count }, (_, i) => ({ ...template, id: idOf(i) }))
+  list.items = list.automations.map((a, i) => ({
+    ...usage, automationId: a.id, usageSummary: { ...usage.usageSummary!, lastRunStatus: 'failed', lastRunAt: baseTime - i * MIN },
+  }))
+  return { raw, baseTime }
+}
+
+test('signals stay whole while anything else can go, and the score counts those of the cut automations', () => {
+  const { raw, baseTime } = manyFailures(2000)
+  const snap = build(raw, null, baseTime, null)
+  assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
+  assert.equal(snap.truncated.automations, true)
+  const failed = snap.signals.filter((s) => s.kind === 'failed-automation')
+  assert.equal(failed.length, 2000)
+  assert.equal(snap.score.failed, 2000 + snap.signals.filter((s) => s.kind === 'failed-worker').length)
+})
+
+test('when nothing else is left, signals go oldest first; a stale decision keeps its signal, and the score its count', () => {
+  const { raw, baseTime } = manyFailures(6000)
+  const snap = build(raw, null, baseTime, null)
+
+  assert.ok(bytesOf(snap) <= LIMIT, `${bytesOf(snap)} bytes`)
+  assert.deepEqual(snap.truncated, { items: false, flows: true, agents: true, automations: true, questions: true })
+  assert.deepEqual(snap.signals.filter((s) => s.kind === 'stale-needs-you').map((s) => (baseTime - s.since) / MIN), [40, 39, 38, 37, 36, 35, 34, 33, 32, 31])
+  const kept = snap.signals.filter((s) => s.kind === 'failed-automation').map((s) => (baseTime - s.since) / MIN)
+  assert.ok(kept.length > 0 && kept.length < 6000, `kept ${kept.length}`)
+  assert.deepEqual(kept.toSorted((a, b) => a - b), Array.from(kept, (_, i) => i), 'the newest ones')
+  assert.ok(snap.score.failed >= 6000)
+  assert.ok(LIMIT - bytesOf(snap) < 400, 'no more is cut than needed')
 })

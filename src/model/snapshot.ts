@@ -1,7 +1,7 @@
 // SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
 // Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
 import type { BotAvatarMeta } from '../avatars.ts'
-import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
+import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Signal, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
 import type {
   RawAutomationsList,
   RawBotChat,
@@ -19,6 +19,7 @@ import type {
   RawWorktreePs,
 } from './guards.ts'
 import { truncate } from '../shared/text.ts'
+import { detectSignals, hasFailureAttention } from './signals.ts'
 
 // --- Input ----------------------------------------------------------------------------------
 
@@ -529,7 +530,7 @@ function buildFlows(raw: RawInput, index: Index): Flow[] {
   return flows.sort((a, b) => b.flow.at - a.flow.at || b.sequence - a.sequence).map((f) => f.flow)
 }
 
-// --- Bots and score -------------------------------------------------------------------------
+// --- Bots -----------------------------------------------------------------------------------
 
 /** The first code point of the name, upper-cased when it is an ASCII letter. */
 function fallbackOf(name: string): string {
@@ -597,11 +598,32 @@ function buildBots(
   })
 }
 
+// --- Signals and score ----------------------------------------------------------------------
+
+const DEFAULT_STALE_MINUTES = 30
+
+function buildSignals(
+  raw: RawInput,
+  now: number,
+  seen: { items: Item[]; agents: Agent[]; automations: Automation[] },
+  staleNeedsYouMinutes: number,
+): Signal[] {
+  const told = (data(raw.workers)?.workers ?? []).filter((w) => hasFailureAttention(w.attention ?? []))
+  return detectSignals({
+    ...seen,
+    now,
+    staleNeedsYouMinutes,
+    workerAttentionFailedKeys: new Set(told.map((w) => agentKey('worker', w.dispatchId))),
+    workerKey: (dispatchId) => agentKey('worker', dispatchId),
+  })
+}
+
 /**
  * Running and blocked count workspace agents only: a supervised worker also runs as an agent in
- * a workspace, so counting both would count it twice. Failed counts workers and automations.
+ * a workspace, so counting both would count it twice. Failed counts the signals of workers and
+ * automations.
  */
-function buildScore(items: Item[], agents: Agent[], automations: Automation[]): Score {
+function buildScore(items: Item[], agents: Agent[], signals: Signal[]): Score {
   const byProvider: Record<string, number> = {}
   let working = 0
   let blocked = 0
@@ -612,15 +634,12 @@ function buildScore(items: Item[], agents: Agent[], automations: Automation[]): 
       byProvider[a.provider] = (byProvider[a.provider] ?? 0) + 1
     } else if (a.state === 'blocked') blocked++
   }
-  const failed =
-    agents.filter((a) => a.kind === 'worker' && a.state === 'failed').length +
-    automations.filter((a) => a.lastRun === 'failed').length
   return {
     working,
     byProvider,
     needsYou: items.filter((i) => i.status === 'needs_you').length,
     blocked,
-    failed,
+    failed: signals.filter((s) => s.kind === 'failed-worker' || s.kind === 'failed-automation').length,
   }
 }
 
@@ -675,18 +694,18 @@ export const MAX_SNAPSHOT_BYTES = 800 * 1024
 
 const utf8Length = (text: string): number => new TextEncoder().encode(text).length
 
-type Cuttable = 'items' | 'flows' | 'agents' | 'automations'
+type Cuttable = 'items' | 'flows' | 'agents' | 'automations' | 'signals'
 
 /**
  * Drops `snapshot[key]` entries in `order` (indices) until the JSON fits. An entry's share of the
  * JSON is its own text plus one comma (none for the last one left), and the flag going from
- * `false` to `true` saves one byte, so `size` stays exact without serializing again.
+ * `false` to `true` saves one byte, so `size` stays exact without serializing again. Signals have no flag.
  */
 function cut(snapshot: Snapshot, size: number, key: Cuttable, order: number[]): { snapshot: Snapshot; size: number } {
   const list: readonly unknown[] = snapshot[key]
   const dropped = new Set<number>()
   let left = list.length
-  let flagged = snapshot.truncated[key]
+  let flagged = key === 'signals' || snapshot.truncated[key]
   for (const i of order) {
     if (size <= MAX_SNAPSHOT_BYTES) break
     size -= utf8Length(JSON.stringify(list[i])) + (left > 1 ? 1 : 0)
@@ -699,7 +718,8 @@ function cut(snapshot: Snapshot, size: number, key: Cuttable, order: number[]): 
   }
   if (dropped.size === 0) return { snapshot, size }
   const kept = list.filter((_, i) => !dropped.has(i))
-  return { snapshot: { ...snapshot, [key]: kept, truncated: { ...snapshot.truncated, [key]: true } } as Snapshot, size }
+  const truncated = key === 'signals' ? snapshot.truncated : { ...snapshot.truncated, [key]: true }
+  return { snapshot: { ...snapshot, [key]: kept, truncated } as Snapshot, size }
 }
 
 /** Indices of `list` in the order to drop them: `compare` first, then position. */
@@ -741,8 +761,9 @@ function shortenQuestions(snapshot: Snapshot, size: number): { snapshot: Snapsho
  * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
  * first), then automations (turned off before on, oldest last run first), then items that do not
  * need you (oldest first). Needs-you items are never dropped: when only they are left, their
- * questions are cut to 400 code points, oldest first. Bots are never dropped. A snapshot whose bots
- * and needs-you items alone are still too big is returned as it is, over the limit.
+ * questions are cut to 400 code points, oldest first. Last go the oldest signals, all but those of
+ * stale needs-you items. Bots are never dropped. A snapshot whose bots and needs-you items, with
+ * their signals, alone are still too big is returned as it is, over the limit.
  */
 function fitToSize(snapshot: Snapshot): Snapshot {
   let state = { snapshot, size: utf8Length(JSON.stringify(snapshot)) }
@@ -757,6 +778,8 @@ function fitToSize(snapshot: Snapshot): Snapshot {
   state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
     a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
   state = shortenQuestions(state.snapshot, state.size)
+  state = cut(state.snapshot, state.size, 'signals', dropOrder(state.snapshot.signals, (a, b) =>
+    a.since - b.since, (s) => s.kind === 'stale-needs-you'))
   return state.snapshot
 }
 
@@ -773,12 +796,17 @@ function canonical(value: unknown): string {
 }
 
 /**
- * What `rev` compares: all but `rev`, `builtAt`, and the read time of sources that are ok. A
- * failing source's last good read time stays in, since the panel shows how long it has failed.
+ * What `rev` compares: all but `rev`, `builtAt`, the read time of sources that are ok, and the time
+ * of a signal that has none of its own and so is of now. A failing source's last good read time
+ * stays in, since the panel shows how long it has failed.
  */
 function contentOf(snapshot: Snapshot): string {
-  const { rev: _rev, builtAt: _builtAt, ...content } = snapshot
-  return canonical({ ...content, sources: content.sources.map((s) => (s.ok ? { ...s, lastOkAt: null } : s)) })
+  const { rev: _rev, builtAt, ...content } = snapshot
+  return canonical({
+    ...content,
+    sources: content.sources.map((s) => (s.ok ? { ...s, lastOkAt: null } : s)),
+    signals: content.signals.map((s) => (s.since === builtAt ? { ...s, since: null } : s)),
+  })
 }
 
 // --- Last sweep -----------------------------------------------------------------------------
@@ -814,6 +842,7 @@ function sweep<T>(value: T): T {
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
  * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  * `avatars` are the bots' pictures by key, never the pictures (#16); left out, every bot shows a letter.
+ * `options.staleNeedsYouMinutes` is the setting a decision is stale by (#17).
  */
 export function build(
   raw: RawInput,
@@ -822,12 +851,14 @@ export function build(
   prev: Snapshot | null,
   homeBotIds?: ReadonlySet<string>,
   avatars?: ReadonlyMap<string, BotAvatarMeta>,
+  options?: { staleNeedsYouMinutes?: number },
 ): Snapshot {
   const index = indexReads(raw)
   const items = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
   const bots = buildBots(raw, index, items, agents, homeBotIds, avatars)
+  const signals = buildSignals(raw, now, { items, agents, automations }, options?.staleNeedsYouMinutes ?? DEFAULT_STALE_MINUTES)
   const botIds = new Set(bots.map((b) => b.id))
   const edges = (relations?.edges ?? [])
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
@@ -843,8 +874,8 @@ export function build(
     automations,
     flows: buildFlows(raw, index),
     graph: { edges, structure: relations?.structure ?? 'flat' },
-    signals: [],
-    score: buildScore(items, agents, automations),
+    signals,
+    score: buildScore(items, agents, signals),
     truncated: { items: false, flows: false, agents: false, automations: false, questions: false },
   }
   // Compared at prev's rev first: the same content keeps it. Only new content takes prev.rev + 1,

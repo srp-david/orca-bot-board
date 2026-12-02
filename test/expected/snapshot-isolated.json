@@ -436,7 +436,15 @@
     "edges": [],
     "structure": "flat"
   },
-  "signals": [],
+  "signals": [
+    {
+      "kind": "stale-needs-you",
+      "botId": "00000000-0000-4000-8000-00000007a12d",
+      "itemUid": "00000000-0000-4000-8000-00000007a13c",
+      "since": 1790843100000,
+      "thresholdMinutes": 30
+    }
+  ],
   "score": {
     "working": 1,
     "byProvider": {
