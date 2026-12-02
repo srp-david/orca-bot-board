@@ -293,3 +293,46 @@ test('choosing a tab keeps the filter', () => {
   )
   assert.deepEqual(state.boardFilter, { kind: 'failed' })
 })
+
+test('board: changing the view and the secondary lines is kept in ui.v1', () => {
+  const state = after(
+    initialState(),
+    { type: 'boardView.selected', view: 'list' },
+    { type: 'secondaryEdges.toggled' },
+  )
+  assert.deepEqual(state.ui, { ...DEFAULT_UI, boardView: 'list', showSecondaryEdges: false })
+  assert.deepEqual(after(state, { type: 'ui.restored', ui: stored }).ui, { ...stored, boardView: 'list', showSecondaryEdges: false })
+  assert.equal(after(state, { type: 'secondaryEdges.toggled' }).ui.showSecondaryEdges, true)
+})
+
+const [first, second] = hub.bots.map((b: { id: string }) => b.id)
+const withHub = (snapshot = hub) => ({ type: 'snapshot.received', snapshot, at: 0 }) as const
+
+test('board: selecting a bot, another one, and the same one again, which lets it go', () => {
+  const none = after(initialState(), withHub())
+  assert.equal(none.selectedBotId, null)
+  const one = after(none, { type: 'bot.selected', botId: first })
+  assert.equal(one.selectedBotId, first)
+  assert.equal(after(one, { type: 'bot.selected', botId: second }).selectedBotId, second)
+  assert.equal(after(one, { type: 'bot.selected', botId: first }).selectedBotId, null)
+})
+
+test('board: the selected bot stays while the view, the tab, the filter and the snapshot change', () => {
+  const state = after(
+    initialState(),
+    withHub(),
+    { type: 'bot.selected', botId: second },
+    { type: 'boardView.selected', view: 'list' },
+    { type: 'boardView.selected', view: 'graph' },
+    { type: 'tab.selected', tab: 'flows' },
+    { type: 'score.picked', target: { kind: 'failed' } },
+    { type: 'filter.cleared' },
+    withHub({ ...hub, rev: 2 }),
+  )
+  assert.equal(state.selectedBotId, second)
+})
+
+test('board: a selected bot that is gone from the snapshot is let go', () => {
+  const state = after(initialState(), withHub(), { type: 'bot.selected', botId: first }, withHub({ ...hub, rev: 2, bots: hub.bots.slice(1) }))
+  assert.equal(state.selectedBotId, null)
+})
