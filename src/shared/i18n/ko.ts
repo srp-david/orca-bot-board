@@ -76,6 +76,7 @@ export const ko = {
   'node.suggestedParent': '추정 상위: {name}',
   'node.home': '{name} 홈으로 이동',
   'node.noHome': '{name} 홈을 찾지 못해 이동할 수 없음',
+  'list.none': '조건에 맞는 봇이 없습니다',
   'card.now': '지금 하는 일',
   'card.nowNone': '진행 중인 항목이 없습니다',
   'card.open': '열린 항목',

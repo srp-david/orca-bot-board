@@ -5,6 +5,7 @@ import { t } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
 import type { BoardView, PanelState } from '../store.ts'
 import { createBoardGraph } from './board-graph.ts'
+import { createBoardList } from './board-list.ts'
 import { boardViewOf, factsOf, itemsReadAt, type BotFacts } from './board-model.ts'
 import type { NodeActions } from './board-node.ts'
 
@@ -22,7 +23,8 @@ export function createBoard(document: Document, actions: BoardActions): Board {
   const structure = element(document, 'span', { className: 'structure' })
   const bar = element(document, 'div', { className: 'board-bar' }, [viewSwitch, secondary, structure])
   const graph = createBoardGraph(document, actions)
-  const el = element(document, 'div', { className: 'board' }, [bar, graph.el])
+  const list = createBoardList(document, actions)
+  const el = element(document, 'div', { className: 'board' }, [bar, graph.el, list.el])
   const read = remembered()
 
   return {
@@ -42,8 +44,10 @@ export function createBoard(document: Document, actions: BoardActions): Board {
       secondary.hidden = ui.boardView !== 'graph'
       setText(structure, structureText(view, snapshot))
       graph.el.hidden = ui.boardView !== 'graph'
+      list.el.hidden = ui.boardView !== 'list'
       const shown = { state, now, facts, itemsReadAt: itemsReadAt(snapshot) }
       if (ui.boardView === 'graph') graph.update({ ...shown, view, bots: snapshot.bots })
+      else list.update(shown)
     },
   }
 }

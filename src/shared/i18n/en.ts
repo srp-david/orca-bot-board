@@ -78,6 +78,7 @@ export const en: Record<MessageKey, string> = {
   'node.suggestedParent': 'Likely parent: {name}',
   'node.home': 'Go to the home of {name}',
   'node.noHome': 'The home of {name} was not found',
+  'list.none': 'No bot fits the filter',
   'card.now': 'Doing now',
   'card.nowNone': 'No item in progress',
   'card.open': 'Open items',

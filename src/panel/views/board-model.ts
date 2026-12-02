@@ -1,6 +1,7 @@
 // What the board shows of a snapshot, before any element (docs/design.md 3.3, 6.5).
 import { createEmptyLayout, resolveBoard, type BoardView, type Layout } from '../../board/layout.ts'
 import type { Agent, Automation, Bot, Item, Signal, Snapshot } from '../../protocol.ts'
+import type { BoardFilter } from '../store.ts'
 
 /** What a bot is in, the first that fits (design 3.3). */
 export const BOT_STATES = ['needsYou', 'stuck', 'working', 'waiting', 'idle'] as const
@@ -44,6 +45,26 @@ function stateOf(bot: Bot, stuck: boolean): BotState {
   if (stuck) return 'stuck'
   if (bot.working > 0) return 'working'
   return bot.counts.waiting > 0 ? 'waiting' : 'idle'
+}
+
+/** Which bots the scoreboard's numbers count (design 3.1); the score itself is made the same way in the worker. */
+function fits({ bot, agents, blocked, failed }: BotFacts, filter: BoardFilter): boolean {
+  switch (filter?.kind) {
+    case undefined: return true
+    case 'working': return bot.working > 0
+    case 'provider': return agents.some((a) => a.kind === 'agent' && a.state === 'working' && a.provider === filter.provider)
+    case 'blocked': return blocked > 0
+    case 'failed': return failed > 0
+  }
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+export function listedBots(facts: Iterable<BotFacts>, filter: BoardFilter): BotFacts[] {
+  return [...facts]
+    .filter((f) => fits(f, filter))
+    .sort((a, b) =>
+      BOT_STATES.indexOf(a.state) - BOT_STATES.indexOf(b.state) || byText(a.bot.name, b.bot.name) || byText(a.bot.id, b.bot.id))
 }
 
 /** The worker resolves edits over the same graph (snapshotLayoutContext in worker.ts). */
