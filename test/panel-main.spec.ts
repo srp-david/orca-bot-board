@@ -1164,6 +1164,44 @@ test('an edit that could not be saved is taken back and told, until one is saved
   assert.ok(p.headings().includes('새 그룹 (0)'))
 })
 
+test('a layout the worker could not write is told until it writes one: neither a taken edit nor an older rev ends it', async () => {
+  const p = await openEditing()
+  const gets = p.named('layout.get').length
+  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.makeGroup('새 그룹')
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.post('layout.changed', { rev: 2, saveFailed: 0 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'of an older rev')
+  await p.post('layout.changed', { rev: 4, saveFailed: 0 })
+  assert.equal(p.notice(), '')
+  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  assert.equal(p.notice(), '', 'of an older rev')
+  assert.ok(p.headings().includes('새 그룹 (0)'))
+  assert.equal(p.named('layout.get').length, gets, 'how a save went is no new layout')
+})
+
+test('an edit refused at once is told until one is taken, also while other saves go well', async () => {
+  const p = await openEditing()
+  p.editWorker.refuse = 'invalid_params'
+  await p.makeGroup('거절')
+  await p.post('layout.changed', { rev: 3, saveFailed: 0 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.makeGroup('새 그룹')
+  assert.equal(p.notice(), '')
+})
+
+test('a panel that lost the worker forgets how its saves went: the worker tells again when one failed', async () => {
+  const p = await openEditing()
+  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  p.editWorker.refuse = 'unavailable'
+  await p.makeGroup('x')
+  await p.makeGroup('y')
+  assert.equal(p.panel.state().connection, 'unreachable')
+  await p.clock.advance(5 * SECOND)
+  assert.deepEqual([p.panel.state().connection, p.notice()], ['connected', ''])
+})
+
 for (const code of ['unavailable', 'timeout', 'unknown_method']) {
   test(`an edit while the worker is gone (${code}) is taken back, and the panel waits for the worker`, async () => {
     const p = await openEditing()

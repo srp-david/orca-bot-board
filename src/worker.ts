@@ -129,11 +129,19 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
+  const tellSaveState = (rev: number, failed: boolean) => post('layout.changed', { rev, saveFailed: failed ? 1 : 0 })
+  const unsubscribeSaves = store.onSaveState(({ rev, failed }) => {
+    if (!current.stopping) tellSaveState(rev, failed)
+  })
+  own({ dispose: unsubscribeSaves })
 
   own(
     orca.panels.handle('layout.get', async (input) => {
       refuseWhileStopping()
-      return await handleLayoutGet(input, { load: () => store.load() })
+      const layout = await handleLayoutGet(input, { load: () => store.load() })
+      // A panel that opens now has not heard of a write that failed before.
+      if (store.saveFailed()) tellSaveState(layout.rev, true)
+      return layout
     }),
   )
 

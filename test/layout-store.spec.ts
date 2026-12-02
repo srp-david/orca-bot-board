@@ -819,3 +819,62 @@ test('AC-5: close reports both a lost backup and its own failed main key write',
   await assert.rejects(closing, aggregateOf(/^layout\.v1 offline$/, /^layout\.backup\.v1 offline$/))
   assert.equal((fake.data.get(LAYOUT_STORAGE_KEY) as Layout).rev, 2)
 })
+
+test('AC-6 (#15): each write of the layout tells its rev and whether it failed; a failed one is kept and tried at the next change', async () => {
+  const { storage, data } = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const store = createLayoutStore({ storage, clock })
+  const set = storage.set.bind(storage)
+  const disk = { full: true }
+  storage.set = async (key, value) => {
+    if (disk.full && key === LAYOUT_STORAGE_KEY) throw new Error('disk full')
+    await set(key, value)
+  }
+  const states: { rev: number; failed: boolean }[] = []
+  const stop = store.onSaveState((state) => states.push(state))
+  const edit = async (name: string) => {
+    const res = await store.apply((await store.load()).rev, { kind: 'groupCreate', name }, CTX)
+    assert.ok(res.ok)
+  }
+
+  await edit('one')
+  assert.deepEqual([states, store.saveFailed()], [[], false], 'not written yet')
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.deepEqual([states, store.saveFailed()], [[{ rev: 1, failed: true }], true])
+  assert.deepEqual([groupNames(await store.load()), data.has(LAYOUT_STORAGE_KEY)], [['one'], false])
+
+  await edit('two')
+  assert.equal(store.saveFailed(), true, 'accepting an edit writes nothing yet')
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.deepEqual(states.at(-1), { rev: 2, failed: true })
+
+  disk.full = false
+  await edit('three')
+  await advance(SAVE_DEBOUNCE_MS)
+  await tick()
+  assert.deepEqual([states.length, states.at(-1), store.saveFailed()], [3, { rev: 3, failed: false }, false])
+  assert.deepEqual(groupNames(data.get(LAYOUT_STORAGE_KEY) as Layout), ['one', 'two', 'three'])
+
+  stop()
+  await edit('four')
+  await store.close()
+  assert.equal(states.length, 3)
+})
+
+test('AC-6 (#15): a lost backup is not a failed layout', async () => {
+  const { storage } = makeFakeStorage()
+  const store = createLayoutStore({ storage, clock: makeFakeClock().clock })
+  const set = storage.set.bind(storage)
+  storage.set = async (key, value) => {
+    if (key === LAYOUT_BACKUP_KEY) throw new Error('disk full')
+    await set(key, value)
+  }
+  const states: { rev: number; failed: boolean }[] = []
+  store.onSaveState((state) => states.push(state))
+  const res = await store.apply(0, { kind: 'reset' }, CTX)
+  assert.ok(res.ok)
+  await assert.rejects(store.flush(), /disk full/)
+  assert.deepEqual([states, store.saveFailed()], [[{ rev: 1, failed: false }], false])
+})

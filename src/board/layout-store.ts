@@ -45,11 +45,18 @@ export type StoreApplyResult =
   | { ok: true; layout: Layout }
   | { ok: false; reason: StoreApplyErrorCode }
 
+/** How a write of the layout went, and the rev it was of. */
+export type SaveState = { rev: number; failed: boolean }
+
 export type LayoutStore = {
   load(): Promise<Layout>
   apply(baseRev: number, op: LayoutOp, ctx: StoreContext): Promise<StoreApplyResult>
   touch(botIds: readonly string[], now?: number): Promise<void>
   onChange(cb: (layout: Layout) => void): () => void
+  /** After every write of the layout, also one no caller waits for. A lost backup is not told here. */
+  onSaveState(cb: (state: SaveState) => void): () => void
+  /** True from a failed write of the layout to the next one that works. */
+  saveFailed(): boolean
   isReadOnly(): boolean
   /** Saves pending changes, then rejects once with every error no caller has seen yet: this
    *  call's main key error first, then backup write/delete errors in the order they happened.
@@ -191,6 +198,8 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   // A delete that failed since the last writeAll call began; not retried until the next one.
   let stalledDelete: BackupAction | null = null
   const listeners = new Set<(layout: Layout) => void>()
+  const saveListeners = new Set<(state: SaveState) => void>()
+  let lastSaveFailed = false
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
   let closed = false
@@ -206,6 +215,11 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     for (const cb of listeners) {
       cb(cloneLayout(layout))
     }
+  }
+
+  function tellSave(state: SaveState): void {
+    lastSaveFailed = state.failed
+    for (const cb of saveListeners) cb(state)
   }
 
   function scheduleSave(): void {
@@ -240,14 +254,16 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
       if (pendingBackup.kind !== 'none') backupAction = { kind: 'none' }
 
       // The main key goes first, so the disk never holds a backup whose reset is not in the main key.
-      try {
-        if (snapshot !== null) {
+      if (snapshot !== null) {
+        try {
           await storage.set(LAYOUT_STORAGE_KEY, snapshot)
+        } catch (err) {
+          dirty = true
+          if (backupAction.kind === 'none') backupAction = pendingBackup
+          tellSave({ rev: snapshot.rev, failed: true })
+          throw err
         }
-      } catch (err) {
-        dirty = true
-        if (backupAction.kind === 'none') backupAction = pendingBackup
-        throw err
+        tellSave({ rev: snapshot.rev, failed: false })
       }
 
       if (pendingBackup.kind === 'set') {
@@ -408,6 +424,17 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
+  function onSaveState(cb: (state: SaveState) => void): () => void {
+    saveListeners.add(cb)
+    return () => {
+      saveListeners.delete(cb)
+    }
+  }
+
+  function saveFailed(): boolean {
+    return lastSaveFailed
+  }
+
   function isReadOnly(): boolean {
     return readOnly
   }
@@ -418,6 +445,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
       timer = null
     }
     listeners.clear()
+    saveListeners.clear()
   }
 
   async function close(): Promise<void> {
@@ -430,5 +458,5 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  return { load, apply, touch, onChange, isReadOnly, flush, close, dispose }
+  return { load, apply, touch, onChange, onSaveState, saveFailed, isReadOnly, flush, close, dispose }
 }

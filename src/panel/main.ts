@@ -208,6 +208,8 @@ type WorkerLink = Disposable & {
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
 
+const NOT_TOLD = { rev: -1, failed: false }
+
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
 
 function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps): WorkerLink {
@@ -218,6 +220,10 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   /** A worker that started again counts revs from 1: a rev from before it says nothing. */
   let haveRev: number | null = null
 
+  let refused = false
+  /** The newest write of the layout that the worker told of. An edit is taken before it is written (design 11). */
+  let lastWrite = NOT_TOLD
+
   const pullSnapshot = coalesced(async () => {
     const snapshot = snapshotIn(await plugin.request('snapshot.get', haveRev === null ? {} : { haveRev }))
     if (snapshot === null) return
@@ -226,7 +232,11 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   })
 
   const edits = createBoardEdit({
-    get: async () => (await plugin.request('layout.get')) as unknown as Layout,
+    async get() {
+      const layout = (await plugin.request('layout.get')) as unknown as Layout
+      if (layout.rev < lastWrite.rev) forgetWrites()
+      return layout
+    },
     apply: async (baseRev, op) => layoutIn(await plugin.request('layout.apply', { baseRev, op })),
     context() {
       const { snapshot } = state()
@@ -236,17 +246,34 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
       if (undoable !== state().undoable) dispatch({ type: 'undo.changed', undoable })
       dispatch({ type: 'layout.received', layout })
     },
-    saved: () => tellSaveFailed(false),
+    saved() {
+      refused = false
+      tellSaveFailed()
+    },
     failed(error) {
-      tellSaveFailed(true)
+      refused = true
+      tellSaveFailed()
       if (isUnreachable(error)) lost()
     },
     readFailed: layoutUnread,
   })
   const pullLayout = coalesced(edits.pull)
 
-  function tellSaveFailed(failed: boolean) {
+  function tellSaveFailed() {
+    const failed = refused || lastWrite.failed
     if (failed !== state().saveFailed) dispatch({ type: 'save.changed', failed })
+  }
+
+  function heardOfWrite(rev: number, failed: boolean) {
+    if (rev < lastWrite.rev) return
+    lastWrite = { rev, failed }
+    tellSaveFailed()
+  }
+
+  /** A worker that started again goes on from the rev it wrote last, and tells of a failed write when asked for the layout. */
+  function forgetWrites() {
+    lastWrite = NOT_TOLD
+    tellSaveFailed()
   }
 
   function layoutUnread(error: unknown) {
@@ -273,6 +300,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     connecting = true
     retryAfterConnecting = false
     haveRev = null
+    forgetWrites()
     const [snapshot, layout, settings] = await Promise.allSettled([pullSnapshot(), pullLayout(), ensureSettings()])
     connecting = false
     const lost = snapshot.status === 'rejected' || (layout.status === 'rejected' && isUnreachable(layout.reason))
@@ -294,7 +322,11 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
 
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
-  onPost('layout.changed', () => void pullOrReconnect(pullLayout, layoutUnread))
+  onPost('layout.changed', (payload) => {
+    const { rev, saveFailed } = (payload ?? {}) as Record<string, unknown>
+    if (typeof rev === 'number' && typeof saveFailed === 'number') heardOfWrite(rev, saveFailed !== 0)
+    else void pullOrReconnect(pullLayout, layoutUnread)
+  })
   onPost('refresh.progress', (payload) => {
     const { done, total } = (payload ?? {}) as Record<string, unknown>
     if (typeof done === 'number' && typeof total === 'number') dispatch({ type: 'progress', done, total })

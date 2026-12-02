@@ -274,6 +274,76 @@ test('the layout outlives the panel and the worker, and the panel that opens the
   assert.deepEqual(editing.failures, [])
 })
 
+function breakDisk(host: Awaited<ReturnType<typeof startWorker>>['host']) {
+  const disk = { full: true }
+  const { set } = host.orca.storage
+  host.orca.storage.set = async (key, value) => {
+    if (disk.full && key === 'layout.v1') throw new Error('disk full')
+    await set(key, value)
+  }
+  return disk
+}
+
+const NOT_SAVED = '배치를 저장하지 못했습니다'
+
+test('a layout that cannot be written is kept on both panels and told on both, until it is written', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const disk = breakDisk(worker.host)
+  const one = await openEditing(worker)
+  const two = await openEditing(worker)
+  const told = (...panels: Editing[]) => panels.map((p) => [p.panel.state().saveFailed, status(p.root)])
+  await one.makeGroup('검토')
+  assert.deepEqual(told(one, two), [[false, ''], [false, '']], 'it is not written yet')
+  await saveDue()
+  assert.deepEqual(told(one, two), [[true, NOT_SAVED], [true, NOT_SAVED]])
+  assert.deepEqual([one, two].map((p) => p.layout().groups.map((g) => g.name)), [['검토'], ['검토']], 'nothing is taken back')
+  assert.equal(worker.host.storage.has('layout.v1'), false)
+
+  const late = await openEditing(worker)
+  assert.deepEqual(told(late), [[true, NOT_SAVED]], 'a panel opened later is told too')
+
+  disk.full = false
+  await two.makeGroup('다음')
+  assert.deepEqual(told(one, two, late), [[true, NOT_SAVED], [true, NOT_SAVED], [true, NOT_SAVED]], 'taken, but not written yet')
+  await saveDue()
+  assert.deepEqual(told(one, two, late), [[false, ''], [false, ''], [false, '']])
+  const stored = worker.host.storage.get('layout.v1') as Layout
+  assert.deepEqual(stored.groups.map((g) => g.name), ['검토', '다음'])
+
+  for (const listener of worker.listeners) listener('layout.changed', { rev: stored.rev - 1, saveFailed: 1 })
+  await clock.advance(0)
+  assert.deepEqual(told(one, two, late), [[false, ''], [false, ''], [false, '']], 'a failure of an older rev that comes late')
+  assert.deepEqual([one.offers('실행 취소'), two.offers('실행 취소')], [false, true], 'the panel that edited last')
+  assert.deepEqual([...one.failures, ...two.failures, ...late.failures], [])
+})
+
+test('a worker that started again without the unwritten layout is listened to from its own revs on', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const p = await openEditing(worker)
+  await p.makeGroup('저장됨')
+  await saveDue()
+  const disk = breakDisk(worker.host)
+  for (const name of ['하나', '둘', '셋']) await p.makeGroup(name)
+  await saveDue()
+  assert.equal(p.panel.state().saveFailed, true)
+  const stopping = deactivate().catch(() => undefined)
+  await clock.advance(MINUTE)
+  await stopping
+  await activate(worker.host.orca as never)
+  await p.makeGroup('새것')
+  assert.deepEqual(p.layout().groups.map((g) => g.name), ['저장됨'], 'a conflict: the worker has what was written')
+  assert.equal(p.panel.state().saveFailed, false, 'what is shown is what is on the disk')
+  await p.makeGroup('새것')
+  await saveDue()
+  assert.equal(p.panel.state().saveFailed, true)
+  disk.full = false
+  await p.makeGroup('또')
+  await saveDue()
+  assert.equal(p.panel.state().saveFailed, false)
+})
+
 test('a reset just before the worker starts again can still be restored', async () => {
   const worker = await startWorker({ demoData: true })
   const p = await openEditing(worker)
