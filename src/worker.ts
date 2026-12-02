@@ -65,10 +65,13 @@ export function setWorkerDeps(next: Partial<WorkerDeps> | null): void {
   deps = next === null ? realDeps : { ...realDeps, ...next }
 }
 
-/** Layout edits know the bots of the latest Snapshot; the inferred graph comes with #10. */
+/** Layout edits know the bots and the inferred graph of the latest Snapshot. */
 const snapshotLayoutContext = (snapshot: Snapshot): StoreContext => {
+  const { edges } = snapshot.graph
   const ids = snapshot.bots.map((b) => b.id)
-  return { knownBotIds: ids, graph: { bots: ids, parent: Object.fromEntries(ids.map((id) => [id, null])), edges: [] } }
+  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
+  for (const e of edges) if (e.primary) parent[e.to] = e.from
+  return { knownBotIds: ids, graph: { bots: ids, parent, edges } }
 }
 
 /** What one activation owns; deactivate closes it. */
@@ -86,7 +89,7 @@ let layoutContextProvider: LayoutContextProvider | null = null
 let session: Session | null = null
 
 /** Replaces the bot-list/inferred-graph provider for layout edits (tests). It lasts until the
- *  next deactivate; without one, layout edits know the bots of the latest Snapshot. */
+ *  next deactivate; without one, layout edits follow the latest Snapshot. */
 export function setLayoutContextProvider(provider: LayoutContextProvider | null): void {
   layoutContextProvider = provider
 }

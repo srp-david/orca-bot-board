@@ -3,6 +3,7 @@
 // events, settings changes, deactivate.
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
+import type { Layout } from '../src/board/layout.ts'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
 import { build, resolveHandles, type RawInput } from '../src/model/snapshot.ts'
@@ -255,6 +256,16 @@ test('AC-6: the Scheduler plans from the Snapshot: every bot, and an event bring
   const nextTurn = at('orchestration.inbox').find((t) => t > before)!
   assert.ok(nextTurn - before < 60 * SECOND)
   assert.ok(at('worktree.ps').includes(nextTurn), 'worktree ps in the next turn')
+})
+
+test('AC-6: the first layout edit starts from the inferred main hierarchy', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  const { snapshot } = (await m.host.request('snapshot.get')) as { snapshot: Snapshot }
+  const idOf = (name: string) => snapshot.bots.find((b) => b.name === name)!.id
+  const { layout } = (await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })) as { layout: Layout }
+  const parents = Object.fromEntries(snapshot.bots.map((b) => [b.name, layout.bots[b.id]!.parent]))
+  const hub = idOf('hub')
+  assert.deepEqual(parents, { hub: null, 'bot-a': hub, 'bot-b': hub, 'bot-c': hub, 'bot-d': hub, 'bot-e': hub })
 })
 
 // --- AC-7: togglePanel ----------------------------------------------------------------------------
