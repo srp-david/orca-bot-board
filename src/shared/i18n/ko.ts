@@ -215,6 +215,8 @@ export const ko = {
   'status.decisions': '결정 {count}',
   'status.tooltip': '결정 대기 {count}건',
   'status.tooltipCliFailing': '결정 대기 {count}건 · Orca CLI를 읽지 못함',
+  'notify.title': '봇 보드',
+  'notify.one': '{bot}의 결정이 {minutes}분 넘게 기다리고 있습니다',
 }
 
 export type MessageKey = keyof typeof ko
