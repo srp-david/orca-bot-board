@@ -329,6 +329,30 @@ test('#20: a storage that cannot be read does not stop notifications, and what i
   assert.deepEqual(keysOf(n), [old, `${first!.uid}:${first!.question!.eventId}`])
 })
 
+/** A first check at T0 whose read of the storage fails; later ones read it. */
+async function startUnread(stored?: unknown) {
+  const n = start(stored)
+  const get = n.host.orca.storage.get
+  n.host.orca.storage.get = offline
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual(n.shown(), [ONE_OF_HUB])
+  n.host.orca.storage.get = get
+  await n.clock.advance(1000)
+  return n
+}
+
+test('#20 AC-3: what was told before the storage could be read is saved by a later check with nothing new to tell', async () => {
+  const n = await startUnread()
+  await n.notifier.check(hub(), settingsOf())
+  await n.notifier.idle()
+  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [`${first!.uid}:${first!.question!.eventId}`]: T0 } })
+
+  const again = start(n.host.storage.get('notify.v1'))
+  await again.clock.advance(LATER)
+  await again.notifier.check(hub(), settingsOf())
+  assert.equal(n.shown().length + again.shown().length, 1)
+})
+
 test('#20: what cannot be saved is not told of again in the session, and is saved by a later check', async () => {
   const n = start()
   const set = n.host.orca.storage.set

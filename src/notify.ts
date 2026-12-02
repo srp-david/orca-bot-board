@@ -130,15 +130,20 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
     return delivered
   }
 
+  /** What the latest check was given, or null while nothing may be told. */
+  function telling() {
+    if (latest === null || stopping() || !host.has('notifications.show')) return null
+    return latest.settings.notifyStaleDecisions && !latest.settings.demoData ? latest : null
+  }
+
   function untold(): StaleDecision[] {
-    if (latest === null || stopping() || !host.has('notifications.show')) return []
-    const { snapshot, settings } = latest
-    if (!settings.notifyStaleDecisions || settings.demoData) return []
-    return staleDecisions(snapshot, settings.staleNeedsYouMinutes).filter(({ key }) => !sentAt.has(key))
+    const on = telling()
+    if (on === null) return []
+    return staleDecisions(on.snapshot, on.settings.staleNeedsYouMinutes).filter(({ key }) => !sentAt.has(key))
   }
 
   async function checkNow(): Promise<void> {
-    if (untold().length > 0) {
+    if (untold().length > 0 || (unsaved && telling() !== null)) {
       await load()
       const decisions = untold()
       const now = clock.now()
