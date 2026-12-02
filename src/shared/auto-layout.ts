@@ -122,7 +122,7 @@ type InCell = OnBoard & {
   joinedNeighbourIds: readonly string[]
 }
 
-type Unit = readonly BoardNode[]
+type BotOrPair = readonly BoardNode[]
 
 type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
 
@@ -216,7 +216,7 @@ export function layoutWide(
     partners.get(left.botId)?.has(right.botId) === true &&
     (board.mode === 'auto' || parentOf.get(left.botId) === parentOf.get(right.botId))
 
-  function placeLine(section: LayoutSection, line: readonly Unit[], depth: number, y: number, extraHeight = 0): number {
+  function placeLine(section: LayoutSection, line: readonly BotOrPair[], depth: number, y: number, extraHeight = 0): number {
     const across = line.flat()
     const partnerOf = new Map(line.flatMap((unit) => unit.map(({ botId }, i) => [botId, unit[1 - i]?.botId ?? null])))
     const joinsLeft = across.map((node, i) => i > 0 && section.kind !== 'unplaced' && areJoined(across[i - 1], node))
@@ -248,7 +248,7 @@ export function layoutWide(
       for (const { botId, children } of families.flat(2)) for (const child of children) parentOf.set(child.botId, botId)
       const layers = board.mode === 'auto'
         ? untangled(families.map((layer) => autoRows(layer.flat(), byId, partners)), parentOf, board.edges)
-        : families.map((layer) => layer.flatMap((siblings): Unit[] => pairNeighbours(siblings, partners)))
+        : families.map((layer) => layer.flatMap((siblings): BotOrPair[] => pairNeighbours(siblings, partners)))
       return layers.reduce((y, layer, depth) => inLines(layer, columns).reduce((lineY, line) => placeLine(section, line, depth, lineY), y), top)
     },
     unplaced: (section, top) => inLines(section.unplaced.map((bot) => [bot]), columns).reduce(
@@ -297,7 +297,7 @@ function layersOf(roots: readonly BoardNode[]): (readonly BoardNode[])[][] {
  * the left: by the layers above, then by those below. What a relation says nothing of keeps its place. The two of a
  * pair stay together, between their families.
  */
-function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<string, string>, edges: readonly Edge[]): Unit[][] {
+function untangled(layers: readonly (readonly BotOrPair[])[], parentOf: ReadonlyMap<string, string>, edges: readonly Edge[]): BotOrPair[][] {
   const ordered = layers.map((layer) => [...layer])
   const rank = new Map(layers.flat(2).map(({ botId }, i) => [botId, i]))
   const depthOf = new Map(layers.flatMap((layer, depth) => layer.flat().map(({ botId }) => [botId, depth] as const)))
@@ -313,14 +313,14 @@ function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<s
 
   const meanOf = (positions: readonly number[]) => positions.reduce((a, b) => a + b, 0) / positions.length
   const parentAt = ({ botId }: BoardNode) => position.get(parentOf.get(botId) ?? '') ?? 0
-  const rankOf = (unit: Unit) => Math.min(...unit.map(({ botId }) => rank.get(botId)!))
+  const rankOf = (unit: BotOrPair) => Math.min(...unit.map(({ botId }) => rank.get(botId)!))
 
   function arrange(depth: number, pulls: (otherDepth: number) => boolean) {
-    const pullOn = (nodes: Unit): number | null => {
+    const pullOn = (nodes: BotOrPair): number | null => {
       const ends = nodes.flatMap(({ botId }) => [...links.get(botId)!]).filter((id) => depthOf.has(id) && pulls(depthOf.get(id)!))
       return ends.length === 0 ? null : meanOf(ends.map((id) => position.get(id)!))
     }
-    const byPull = (units: readonly Unit[]): Unit[] => {
+    const byPull = (units: readonly BotOrPair[]): BotOrPair[] => {
       const pulled = units
         .flatMap((unit) => {
           const pull = pullOn(unit)
@@ -330,7 +330,7 @@ function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<s
       const isPulled = new Set(pulled.map(({ unit }) => unit))
       return units.map((unit) => (isPulled.has(unit) ? pulled.shift()!.unit : unit))
     }
-    const families = new Map<string, { middle: number; left: number; units: Unit[] }>()
+    const families = new Map<string, { middle: number; left: number; units: BotOrPair[] }>()
     for (const unit of ordered[depth]) {
       const members = byPull(unit.map((node) => [node])).flat().sort((a, b) => parentAt(a) - parentAt(b))
       const parents = members.map(parentAt)
