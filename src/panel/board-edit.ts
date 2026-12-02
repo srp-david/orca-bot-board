@@ -94,7 +94,8 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
     } catch (error) {
       sending = null
       dropWaitingEdits()
-      if ((error as { code?: unknown } | null)?.code === 'conflict') {
+      const code = (error as { code?: unknown } | null)?.code
+      if (code === 'conflict') {
         forgetUndos()
         show()
         await read().catch(deps.readFailed)
@@ -102,7 +103,7 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
         show()
         deps.failed(error)
       }
-      return { kind: 'refused' }
+      return { kind: code === 'invalid_params' ? 'impossible' : 'refused' }
     }
   }
 

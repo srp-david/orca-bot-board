@@ -384,6 +384,14 @@ test('an undo the worker could not save stays to be tried again', async () => {
   assert.deepEqual([p.shown().groups[0].name, p.seen.undoable], ['one', null])
 })
 
+test('an undo the worker finds impossible is told and not offered again', async () => {
+  const p = await ready()
+  await p.do({ kind: 'reset' })
+  p.refuse.push('invalid_params')
+  await p.undo()
+  assert.deepEqual([p.shown().mode, p.seen.failed.length, p.seen.undoable], ['auto', 1, null])
+})
+
 for (const op of [{ kind: 'groupRename', groupId: 'g-1', name: 'mine' }, { kind: 'reset' }] as LayoutOp[]) {
   test(`an edit of another panel ends the undo of ${op.kind}, so that it is not overwritten`, async () => {
     const p = await ready()
