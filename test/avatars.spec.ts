@@ -280,3 +280,135 @@ test('AC-5: folders are tried in order until one has a picture that passes', asy
     'mascot:B2': null,
   })
 })
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+const png = (bytes = 12, fill = 1) => Buffer.concat([Buffer.from(PNG_SIGNATURE), Buffer.alloc(bytes - 8, fill)])
+const pngUri = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base64')}`
+const botJson = (avatar: string, id = BOT) => ({ text: JSON.stringify({ id, avatar }) })
+const upload = (version: string, id = BOT) => `upload:${id}:${version}`
+
+/** What `upload:<BOT>:v1` is, with the files of the bot's home as given. */
+async function uploadOf(files: Record<string, Entry>, extra: Record<string, Entry> = {}) {
+  const inHome = Object.fromEntries(Object.entries(files).map(([name, e]) => [`${HOME}/${name}`, e]))
+  const { fs } = fakeFs('linux', { [`${HOME}/bot.json`]: botJson('upload:v1'), ...inHome, ...extra })
+  const store = storeOn('linux', fs)
+  await store.sync(rawWith({ [BOT]: [HOME] }))
+  assert.deepEqual(store.current().get(BOT), { avatarKey: upload('v1') })
+  return (await store.get([upload('v1')]))[upload('v1')]
+}
+
+test('AC-2: an uploaded avatar.png of 8 bytes to 2 MB with the PNG signature is a data URI of its bytes', async () => {
+  assert.equal(await uploadOf({ 'avatar.png': { text: png(8) } }), 'data:image/png;base64,iVBORw0KGgo=')
+  const largest = png(2 * 1024 * 1024)
+  assert.ok((await uploadOf({ 'avatar.png': { text: largest } })) === pngUri(largest))
+})
+
+test('AC-2: an avatar.png that is too large, not a PNG, a link, not a plain file, or really elsewhere is null', async () => {
+  const text = png()
+  const bad: Entry[] = [
+    { text: png(2 * 1024 * 1024 + 1) }, { text: '' }, { text: Buffer.from(PNG_SIGNATURE.slice(0, 7)) }, { text: SAFE_SVG },
+    { text: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0, 0, 0, 0]) }, { text: Buffer.concat([Buffer.from([0]), text]) },
+    ...PNG_SIGNATURE.map((_, i) => ({ text: Buffer.from(text.map((b, at) => (at === i ? b ^ 1 : b))) })),
+    { link: '/demo/x.png' }, { dir: true }, { denied: true },
+    { text, realpath: '/demo/x.png' }, { text, realpath: `${HOME}-2/avatar.png` }, { text, realpath: HOME },
+  ]
+  for (const entry of bad) assert.equal(await uploadOf({ 'avatar.png': entry }, { '/demo/x.png': { text } }), null, JSON.stringify(entry).slice(0, 80))
+  assert.equal(await uploadOf({}), null, 'no avatar.png')
+})
+
+test('AC-2: a bot folder that became a link after the sync is not read', async () => {
+  const { fs, put } = fakeFs('linux', { [`${HOME}/bot.json`]: botJson('upload:v1'), [`${HOME}/avatar.png`]: { text: png() } })
+  const store = storeOn('linux', fs)
+  await store.sync(rawWith({ [BOT]: [HOME] }))
+  put(HOME, { link: '/demo/elsewhere' })
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null })
+})
+
+test('AC-2: only the key a bot has now answers its picture; another version, bot or kind is null', async () => {
+  const { fs, asked, put } = fakeFs('linux', {
+    [`${HOME}/bot.json`]: botJson('upload:v1'), [`${HOME}/avatar.png`]: { text: png(12, 1) },
+    '/demo/other/bot.json': botJson('🦊', OTHER), '/demo/other/avatar.png': { text: png(12, 9) },
+  })
+  const store = storeOn('linux', fs)
+  const raw = rawWith({ [BOT]: [HOME], [OTHER]: ['/demo/other'] })
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null }, 'nothing synced yet')
+  await store.sync(raw)
+  asked.length = 0
+  const wrong = [upload('v0'), upload('v2'), upload('v1', OTHER), upload('v1').toUpperCase().replace('UPLOAD', 'upload')]
+  assert.deepEqual(await store.get(wrong), Object.fromEntries(wrong.map((key) => [key, null])))
+  assert.deepEqual(asked, [])
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: pngUri(png(12, 1)) })
+
+  put(`${HOME}/bot.json`, botJson('upload:v2'))
+  put(`${HOME}/avatar.png`, { text: png(12, 2) })
+  await store.sync(raw)
+  assert.deepEqual(await store.get([upload('v1'), upload('v2')]), { [upload('v1')]: null, [upload('v2')]: pngUri(png(12, 2)) })
+  put(`${HOME}/bot.json`, botJson('upload:v1'))
+  await store.sync(raw)
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: pngUri(png(12, 2)) }, 'the old picture of v1 was let go')
+  await store.sync(rawWith({ [OTHER]: ['/demo/other'] }))
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null }, 'the bot left')
+})
+
+test('AC-2: a picture read while its key was replaced is not answered', { timeout: 10_000 }, async () => {
+  const { fs, put } = fakeFs('linux', { [`${HOME}/bot.json`]: botJson('upload:v1'), [`${HOME}/avatar.png`]: { text: png() } })
+  const reading = Promise.withResolvers<void>()
+  const started = Promise.withResolvers<void>()
+  const held: AvatarFs = {
+    ...fs,
+    async readFile(p) {
+      if (p.endsWith('.png')) {
+        started.resolve()
+        await reading.promise
+      }
+      return await fs.readFile(p)
+    },
+  }
+  const store = storeOn('linux', held)
+  const raw = rawWith({ [BOT]: [HOME] })
+  await store.sync(raw)
+  const asking = store.get([upload('v1')])
+  await started.promise
+  put(`${HOME}/bot.json`, botJson('upload:v2'))
+  put(`${HOME}/avatar.png`, { text: png(12, 2) })
+  await store.sync(raw)
+  reading.resolve()
+  assert.deepEqual(await asking, { [upload('v1')]: null })
+  assert.deepEqual(await store.get([upload('v1'), upload('v2')]), { [upload('v1')]: null, [upload('v2')]: pngUri(png(12, 2)) })
+})
+
+test('AC-5: pictures and failures are kept by key, so the disk is read once for each', async () => {
+  const { fs, asked } = fakeFs('linux', {
+    [`${DIR}/A1-01234567.svg`]: { text: '<svg/>' },
+    [`${HOME}/bot.json`]: botJson('upload:v1'), [`${HOME}/avatar.png`]: { text: png() },
+  })
+  const store = storeOn('linux', fs, [DIR])
+  const raw = rawWith({ [BOT]: [HOME] })
+  await store.sync(raw)
+  const keys = ['mascot:A1', 'mascot:B1', upload('v1')]
+  const first = await store.get(keys)
+  assert.deepEqual(first, { 'mascot:A1': 'data:image/svg+xml;base64,PHN2Zy8+', 'mascot:B1': null, [upload('v1')]: pngUri(png()) })
+  await store.sync(raw)
+  asked.length = 0
+  assert.deepEqual(await store.get(keys), first)
+  assert.deepEqual(asked, [])
+})
+
+test('AC-5: what is kept is bounded: pictures not asked for lately are read again', async () => {
+  const homes = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`00000000-0000-4000-8000-0000000000${10 + i}`, [`/demo/b${i}`]]))
+  const files = Object.entries(homes).flatMap(([id, [home]]) => [
+    [`${home}/bot.json`, botJson('upload:v1', id)], [`${home}/avatar.png`, { text: png(2 * 1024 * 1024) }],
+  ] as [string, Entry][])
+  const { fs, asked } = fakeFs('linux', Object.fromEntries(files))
+  const store = storeOn('linux', fs)
+  await store.sync(rawWith(homes))
+  const keys = Object.keys(homes).map((id) => upload('v1', id))
+  const pngReads = async (key: string) => {
+    asked.length = 0
+    assert.notEqual((await store.get([key]))[key], null)
+    return asked.filter((p) => p.endsWith('.png')).length > 0
+  }
+  for (const key of keys) assert.equal(await pngReads(key), true)
+  assert.equal(await pngReads(keys.at(-1)!), false, 'the latest is kept')
+  assert.equal(await pngReads(keys[0]!), true, 'the first made room')
+})

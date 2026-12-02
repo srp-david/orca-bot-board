@@ -38,6 +38,10 @@ export type AvatarsOptions = {
 
 const MAX_BOT_JSON_BYTES = 64 * 1024
 const MAX_SVG_BYTES = 64 * 1024
+const MAX_PNG_BYTES = 2 * 1024 * 1024
+const MAX_CACHED_CHARS = 16 * 1024 * 1024
+
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
 /** Whether `target` is under the folder `baseDir`, by path arithmetic; both must be absolute. */
 export function isInsideDir(baseDir: string, target: string, platform: NodeJS.Platform): boolean {
@@ -104,9 +108,46 @@ function isSafeSvg(bytes: Buffer): boolean {
   return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text))
 }
 
+/** Pictures by key, null for those that failed. Over the limit, the ones not asked for longest go. */
+function createPictureCache(maxChars: number) {
+  const pictures = new Map<string, string | null>()
+  let chars = 0
+  const costOf = (key: string, picture: string | null) => key.length + (picture?.length ?? 0)
+
+  function drop(key: string) {
+    const picture = pictures.get(key)
+    if (picture === undefined) return
+    pictures.delete(key)
+    chars -= costOf(key, picture)
+  }
+
+  function put(key: string, picture: string | null) {
+    drop(key)
+    pictures.set(key, picture)
+    chars += costOf(key, picture)
+    for (const oldest of pictures.keys()) {
+      if (chars <= maxChars) break
+      drop(oldest)
+    }
+  }
+
+  return {
+    drop,
+    put,
+    get(key: string): string | null | undefined {
+      const picture = pictures.get(key)
+      if (picture !== undefined) put(key, picture)
+      return picture
+    },
+  }
+}
+
 export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: AvatarsOptions): AvatarsStore {
   const path = platform === 'win32' ? win32 : posix
   let metas = new Map<string, BotAvatarMeta>()
+  /** The upload keys bots have now, and the bot folder each was found in. */
+  let uploads = new Map<string, string>()
+  const cache = createPictureCache(MAX_CACHED_CHARS)
 
   async function isPlainDir(dir: string): Promise<boolean> {
     const stat = await fs.lstat(dir)
@@ -152,9 +193,22 @@ export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: A
     return null
   }
 
+  async function uploadIn(folder: string): Promise<string | null> {
+    const bytes = (await isPlainDir(folder)) ? await readPlainFile(folder, 'avatar.png', MAX_PNG_BYTES) : null
+    if (bytes === null || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return null
+    return `data:image/png;base64,${bytes.toString('base64')}`
+  }
+
   async function pictureOf(key: string): Promise<string | null> {
     const mascotId = MASCOT.exec(key)?.[1]
-    return mascotId === undefined ? null : await mascot(mascotId)
+    const folder = uploads.get(key)
+    if (mascotId === undefined && folder === undefined) return null
+    const cached = cache.get(key)
+    if (cached !== undefined) return cached
+    const picture = mascotId !== undefined ? await mascot(mascotId) : await orNull(() => uploadIn(folder!))
+    if (uploads.get(key) !== folder) return null
+    cache.put(key, picture)
+    return picture
   }
 
   function folderOf(paths: readonly string[]): string | null {
@@ -169,11 +223,16 @@ export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: A
       const homes = homePaths(raw)
       const bots = (raw.bots?.data?.bots ?? []).filter((bot) => isValidBotId(bot.id))
       const next = new Map<string, BotAvatarMeta>()
+      const nextUploads = new Map<string, string>()
       for (const { id } of bots) {
         const folder = folderOf(homes.get(id) ?? [])
-        next.set(id, folder === null ? { avatarKey: null } : await readMeta(id, folder))
+        const meta = folder === null ? { avatarKey: null } : await readMeta(id, folder)
+        next.set(id, meta)
+        if (folder !== null && meta.avatarKey?.startsWith('upload:')) nextUploads.set(meta.avatarKey, folder)
       }
+      for (const [key, folder] of uploads) if (nextUploads.get(key) !== folder) cache.drop(key)
       metas = next
+      uploads = nextUploads
     },
     current: () => metas,
     async get(keys) {
