@@ -127,8 +127,8 @@ test('every bot line has its name, letter, provider, what it does, its last acti
   const hub = p.node(id('hub')).visibleText()
   for (const text of ['H', 'hub', 'claude', '실행 1', '결정 1', '활동 5분 전', '항목 읽음 12초 전']) assert.ok(hub.includes(text), `${text} in ${hub}`)
   for (const node of p.nodes()) assert.match(node.visibleText(), /항목 읽음 12초 전/)
-  assert.match(p.node(id('bot-b')).visibleText(), /막힘 1/)
-  assert.match(p.node(id('bot-a')).visibleText(), /실패 1/)
+  assert.match(p.node(id('bot-b')).visibleText(), /막힘 1 \(추정\)/)
+  assert.match(p.node(id('bot-a')).visibleText(), /실패 1 \(추정\)/)
   assert.match(p.node(id('bot-e')).visibleText(), /기다리는 중/)
   assert.match(p.node(id('bot-d')).visibleText(), /쉬는 중/)
   assert.doesNotMatch(p.node(id('bot-d')).visibleText(), /실행|결정|막힘|실패/)
@@ -522,11 +522,33 @@ const badges = (node: FakeElement) =>
 test("#17 AC-3: a bot's blocked, failed and unusual badges have the rules of their signals", () => {
   const { snapshot, id } = demoBoard('hub')
   const p = openBoard(snapshot)
-  assert.deepEqual(badges(p.node(id('bot-b'))), { '? 결정 1': null, '! 막힘 1': BLOCKED_RULE })
-  assert.deepEqual(badges(p.node(id('bot-a'))), { '? 결정 1': null, '✕ 실패 1': FAILED_AUTOMATION_RULE })
+  assert.deepEqual(badges(p.node(id('bot-b'))), { '? 결정 1': null, '! 막힘 1 (추정)': BLOCKED_RULE })
+  assert.deepEqual(badges(p.node(id('bot-a'))), { '? 결정 1': null, '✕ 실패 1 (추정)': FAILED_AUTOMATION_RULE })
   assert.deepEqual(badges(p.node(id('bot-d'))), { '⚠ 이상 1 (추정)': ORPHAN_RULE })
   for (const badge of p.el.byClass('bot-badge').filter((b) => !b.shown())) assert.equal(badge.getAttribute('title'), null)
 })
+
+for (const [language, shown] of [
+  ['ko', { blocked: ['bot-b', '! 막힘 1 (추정)', '막힘 1 (추정)', /^추정 기준: /], failed: ['bot-a', '✕ 실패 1 (추정)', '실패 1 (추정)', /^추정 기준: /] }],
+  ['en', { blocked: ['bot-b', '! 1 blocked (est.)', '1 blocked (est.)', /^Estimated when: /], failed: ['bot-a', '✕ 1 failed (est.)', '1 failed (est.)', /^Estimated when: /] }],
+] as const) {
+  test(`#17 AC-3: ${language}: a bot's blocked and failed badges say that they are guesses, in what is seen and in the name, beside their rules`, () => {
+    setLanguage(language)
+    const { snapshot, id } = demoBoard('hub')
+    const p = openBoard(snapshot)
+    for (const kind of ['blocked', 'failed'] as const) {
+      const [bot, text, name, title] = shown[kind]
+      const badge = p.node(id(bot)).byClass(`bot-badge-${kind}`)[0]!
+      assert.deepEqual([badge.visibleText(), badge.getAttribute('aria-label'), badge.getAttribute('role')], [text, name, 'img'])
+      assert.match(badge.getAttribute('title')!, title)
+      const main = p.node(id(bot)).byClass('bot-main')[0]!
+      assert.ok(main.accessibleName().includes(name), main.accessibleName())
+    }
+    for (const badge of p.el.byClass('bot-badge').filter((b) => !b.shown())) {
+      assert.deepEqual([badge.getAttribute('aria-label'), badge.getAttribute('role')], [null, null], 'a hidden badge has no name')
+    }
+  })
+}
 
 test('#17 AC-3: several kinds behind one badge have each rule once', () => {
   const { snapshot, id } = demoBoard('hub')
@@ -537,7 +559,7 @@ test('#17 AC-3: several kinds behind one badge have each rule once', () => {
       failed({ kind: 'failed-automation', automationId: 'a' }), failed({ kind: 'failed-automation', automationId: 'b' }), failed({ agentKey: 'wk-1' }),
     ],
   })
-  assert.deepEqual(badges(p.node(id('bot-d'))), { '✕ 실패 3': `${FAILED_AUTOMATION_RULE}\n${FAILED_WORKER_RULE}` })
+  assert.deepEqual(badges(p.node(id('bot-d'))), { '✕ 실패 3 (추정)': `${FAILED_AUTOMATION_RULE}\n${FAILED_WORKER_RULE}` })
 })
 
 test("#17: the failed number is the signals', not of a worker that failed long ago; what the decisions screen marks is not unusual", () => {
@@ -550,7 +572,7 @@ test("#17: the failed number is the signals', not of a worker that failed long a
   const nothingFailed = { ...snapshot, agents: [old], signals: [], score: { ...snapshot.score, failed: 0 } }
   assert.deepEqual(badges(openBoard(nothingFailed).node(id('bot-d'))), {}, 'no signal at all, and none was cut')
   const cut = { ...snapshot, agents: [old], signals: [] }
-  assert.deepEqual(badges(openBoard(cut).node(id('bot-d'))), { '✕ 실패 1': FAILED_WORKER_RULE }, 'the score counts some, but no signal is left')
+  assert.deepEqual(badges(openBoard(cut).node(id('bot-d'))), { '✕ 실패 1 (추정)': FAILED_WORKER_RULE }, 'the score counts some, but no signal is left')
 })
 
 test('#17 AC-3: a failed worker and a failed automation in the card say they are guesses, with their rules', () => {

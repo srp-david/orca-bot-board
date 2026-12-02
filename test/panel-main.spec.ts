@@ -288,7 +288,7 @@ test('a scoreboard number opens the board list with its filter as a chip, which 
   const p = await open()
   const chips = () => p.root.byClass('filter-chip').filter((c) => c.shown()).map((c) => c.visibleText())
   for (const [name, chip] of [
-    ['실행 중 2건', '실행 중'], ['claude 실행 중 1건', 'claude 실행 중'], ['막힘 1건', '막힘'], ['실패 2건', '실패'],
+    ['실행 중 2건', '실행 중'], ['claude 실행 중 1건', 'claude 실행 중'], ['막힘 1건 (추정)', '막힘'], ['실패 2건 (추정)', '실패'],
   ]) {
     p.root.onlyButton(name).click()
     assert.equal(p.shownPanel().id, 'panel-board')
@@ -298,7 +298,7 @@ test('a scoreboard number opens the board list with its filter as a chip, which 
   p.root.onlyButton('거르기 지우기').click()
   assert.deepEqual(chips(), [])
   assert.equal(p.document.activeElement, p.shownPanel(), 'focus is not left on the button that went away')
-  p.root.onlyButton('막힘 1건').click()
+  p.root.onlyButton('막힘 1건 (추정)').click()
   p.root.byClass('score-needsYou')[0].click()
   assert.equal(p.shownPanel().id, 'panel-decisions')
   p.root.byRole('tab')[1].click()
@@ -500,7 +500,7 @@ test('a layout edit that could not be saved is told through the panel and taken 
 
 test('language: every text changes at once, without opening the panel again', async () => {
   const p = await open({ snapshot: { ...hub, agents: hub.agents.map((a) => ({ ...a, title: 'title' })) } })
-  p.root.onlyButton('막힘 1건').click()
+  p.root.onlyButton('막힘 1건 (추정)').click()
   await p.clock.advance(12 * SECOND)
   await p.changeSettings({ language: 'en' })
   assert.equal(p.document.documentElement.getAttribute('lang'), 'en')

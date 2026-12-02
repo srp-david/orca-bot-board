@@ -174,10 +174,10 @@ for (const view of ['graph', 'list'] as const) {
     assert.deepEqual(cut.signals.filter((s) => s.kind === 'blocked-agent').map((s) => s.botId), [botB.id])
     assert.deepEqual([cut.agents, cut.score.blocked], [[], 1])
     const p = open(cut, view)
-    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1']])
+    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1 (추정)']])
     p.pick({ kind: 'blocked' })
     assert.deepEqual(p.names(), ['bot-b'])
-    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1']])
+    assert.deepEqual(p.badges('blocked'), [['bot-b', '! 막힘 1 (추정)']])
   })
 }
 

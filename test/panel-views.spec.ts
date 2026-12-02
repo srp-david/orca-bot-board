@@ -40,7 +40,7 @@ test('scoreboard: working, each provider at work, decisions, blocked and failed,
   const board = scoreboard()
   board.update(withHub())
   const names = board.el.all((el) => el.tagName === 'BUTTON').map((el) => el.accessibleName())
-  assert.deepEqual(names, ['실행 중 2건', 'antigravity 실행 중 1건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건', '실패 2건'])
+  assert.deepEqual(names, ['실행 중 2건', 'antigravity 실행 중 1건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건 (추정)', '실패 2건 (추정)'])
 })
 
 test('scoreboard: a provider with nothing running is hidden, the busier one comes first', () => {
@@ -53,7 +53,7 @@ test('scoreboard: a provider with nothing running is hidden, the busier one come
 test('scoreboard: pressing a number says which one', () => {
   const board = scoreboard()
   board.update(withHub())
-  for (const name of ['실행 중 2건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건', '실패 2건']) board.el.onlyButton(name).click()
+  for (const name of ['실행 중 2건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건 (추정)', '실패 2건 (추정)']) board.el.onlyButton(name).click()
   assert.deepEqual(board.picked, [
     { kind: 'working' }, { kind: 'provider', provider: 'claude' }, { kind: 'needsYou' }, { kind: 'blocked' }, { kind: 'failed' },
   ])
@@ -86,7 +86,7 @@ test('scoreboard: a zero is marked, so it is not made to stand out', () => {
   board.update(withHub({ score: { ...hub.score, needsYou: 0 } }))
   const decisions = board.el.onlyButton('결정 대기 0건')
   assert.equal(decisions.getAttribute('data-zero'), '')
-  assert.equal(board.el.onlyButton('막힘 1건').getAttribute('data-zero'), null)
+  assert.equal(board.el.onlyButton('막힘 1건 (추정)').getAttribute('data-zero'), null)
   board.update(withHub())
   assert.equal(decisions.getAttribute('data-zero'), null)
 })
@@ -97,7 +97,7 @@ test('scoreboard: the language changes on the next update', () => {
   setLanguage('en')
   board.update(withHub())
   const names = board.el.all((el) => el.tagName === 'BUTTON').map((el) => el.accessibleName())
-  assert.deepEqual(names, ['2 working', '1 working: antigravity', '1 working: claude', '4 decisions waiting', '1 blocked', '2 failed'])
+  assert.deepEqual(names, ['2 working', '1 working: antigravity', '1 working: claude', '4 decisions waiting', '1 blocked (est.)', '2 failed (est.)'])
   assert.doesNotMatch(board.el.visibleText(), /[가-힣]/)
 })
 
@@ -243,3 +243,30 @@ test('#17 AC-3: blocked and failed have the rules of what they count, as guesses
   board.update(withHub({}))
   for (const title of titles().slice(2)) assert.match(title!, /^Estimated when: /)
 })
+
+for (const [language, shown] of [
+  ['ko', {
+    blocked: ['! 1 막힘 (추정)', '막힘 1건 (추정)', /^추정 기준: /],
+    failed: ['✕ 2 실패 (추정)', '실패 2건 (추정)', /^추정 기준: .*\n추정 기준: /],
+  }],
+  ['en', {
+    blocked: ['! 1 blocked (est.)', '1 blocked (est.)', /^Estimated when: /],
+    failed: ['✕ 2 failed (est.)', '2 failed (est.)', /^Estimated when: .*\nEstimated when: /],
+  }],
+] as const) {
+  test(`#17 AC-3: ${language}: blocked and failed say that they are guesses, in what is seen and in their names, beside their rules`, () => {
+    setLanguage(language)
+    const board = scoreboard()
+    board.update(withHub())
+    for (const kind of ['blocked', 'failed'] as const) {
+      const [text, name, title] = shown[kind]
+      const cell = board.el.byClass(`score-${kind}`)[0]!
+      assert.deepEqual([cell.visibleText(), cell.getAttribute('aria-label')], [text, name])
+      assert.match(cell.getAttribute('title')!, title)
+    }
+    for (const kind of ['working', 'needsYou']) {
+      const cell = board.el.byClass(`score-${kind}`)[0]!
+      assert.doesNotMatch(`${cell.visibleText()} ${cell.getAttribute('aria-label')}`, /추정|est\./)
+    }
+  })
+}

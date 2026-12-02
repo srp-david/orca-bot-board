@@ -74,9 +74,14 @@ export function createBotNode(document: Document, botId: string, actions: NodeAc
       setText(name, bot.name)
       setText(provider, bot.provider)
       for (const { kind, label, el } of badges) {
-        setText(label, t(`node.${kind}`, { count: counts[kind] }))
+        const text = t(`node.${kind}`, { count: counts[kind] })
+        const rule = counts[kind] === 0 ? undefined : rules[kind]
+        setText(label, text)
         el.hidden = counts[kind] === 0
-        setAttribute(el, 'title', counts[kind] === 0 ? null : (rules[kind] ?? null))
+        setAttribute(el, 'title', rule ?? null)
+        // A plain span may not be named, so a guess is an image with its words as the name.
+        setAttribute(el, 'role', rule === undefined ? null : 'img')
+        setAttribute(el, 'aria-label', rule === undefined ? null : text)
       }
       quiet.hidden = badges.some(({ el }) => !el.hidden)
       setText(quiet, t(state === 'waiting' ? 'node.waiting' : 'node.idle'))
