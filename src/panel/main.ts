@@ -2,8 +2,7 @@
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
 import type { Layout } from '../board/layout.ts'
-import type { NavigateTarget } from '../navigate.ts'
-import type { Snapshot } from '../protocol.ts'
+import type { NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
 import { setLanguage } from '../shared/i18n/index.ts'
 import {

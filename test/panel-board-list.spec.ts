@@ -1,10 +1,9 @@
 // The status list of the board as drawn, and the two views together (docs/design.md 3.1, 3.3).
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
-import type { NavigateTarget } from '../src/navigate.ts'
 import { initialState, reduce, type BoardFilter, type PanelEvent, type PanelState } from '../src/panel/store.ts'
 import { createTabPanels } from '../src/panel/views/tab-panels.ts'
-import type { Agent, Automation, Bot, Snapshot } from '../src/protocol.ts'
+import type { Agent, Automation, Bot, NavigateTarget, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { FakeDocument, asDocument, asFake, demoBoard } from './panel-fakes.ts'
 

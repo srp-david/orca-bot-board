@@ -1,6 +1,5 @@
 // An agent's or a worker's line; pressing it goes there (docs/design.md 3.3, 10).
-import type { NavigateTarget } from '../../navigate.ts'
-import type { Agent } from '../../protocol.ts'
+import type { Agent, NavigateTarget } from '../../protocol.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
 

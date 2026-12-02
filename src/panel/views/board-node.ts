@@ -1,5 +1,5 @@
 // One bot's line, in the graph and in the list (docs/design.md 3.3).
-import type { NavigateTarget } from '../../navigate.ts'
+import type { NavigateTarget } from '../../protocol.ts'
 import { t, timeAgo } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
 import type { BotFacts } from './board-model.ts'

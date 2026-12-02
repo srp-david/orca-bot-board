@@ -3,10 +3,9 @@ import assert from 'node:assert/strict'
 import { dirname, join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
-import type { NavigateTarget } from '../src/navigate.ts'
 import { initialState, reduce, type BoardView, type PanelEvent, type PanelState } from '../src/panel/store.ts'
 import { createBoard } from '../src/panel/views/board.ts'
-import type { Snapshot } from '../src/protocol.ts'
+import type { NavigateTarget, Snapshot } from '../src/protocol.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { readRepoFile } from './guards.ts'
@@ -495,4 +494,19 @@ test('what the panel loads, also from outside its own folder, uses no Node modul
   }
   load('src/panel/main.ts')
   for (const file of ['src/board/layout.ts', 'src/shared/auto-layout.ts', 'src/panel/views/board-list.ts']) assert.ok(loaded.has(file), file)
+})
+
+test('the panel takes nothing, not even a type, from the module that calls the host to go somewhere', () => {
+  // `orca plugin validate` follows type imports too, and warns of the host calls it finds behind them.
+  const read = new Set<string>()
+  const follow = (file: string) => {
+    if (read.has(file)) return
+    read.add(file)
+    for (const [, from] of readRepoFile(file).matchAll(/^(?:import|export)\s[^'"]*?from\s+['"](\.[^'"]+)['"]/gm)) {
+      follow(join(dirname(file), from).replaceAll('\\', '/'))
+    }
+  }
+  follow('src/panel/main.ts')
+  assert.ok(read.has('src/protocol.ts'))
+  assert.ok(!read.has('src/navigate.ts'), [...read].join(', '))
 })
