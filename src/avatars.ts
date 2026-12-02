@@ -198,7 +198,7 @@ export function createAvatarsStore({
 }: AvatarsOptions): AvatarsStore {
   const path = pathOn(platform)
   let metas = new Map<string, BotAvatarMeta>()
-  let uploads = new Map<string, string>()
+  let folderByUploadKey = new Map<string, string>()
   const cache = createLruPictureCache(MAX_CACHED_CHARS)
 
   async function isPlainDir(dir: string): Promise<boolean> {
@@ -252,12 +252,12 @@ export function createAvatarsStore({
 
   async function pictureOf(key: string): Promise<string | null> {
     const mascotId = MASCOT.exec(key)?.[1]
-    const folder = uploads.get(key)
+    const folder = folderByUploadKey.get(key)
     if (mascotId === undefined && folder === undefined) return null
     const cached = cache.get(key)
     if (cached !== undefined) return cached
     const picture = mascotId !== undefined ? await mascot(mascotId) : await orNull(() => uploadIn(folder!))
-    if (uploads.get(key) !== folder) return null
+    if (folderByUploadKey.get(key) !== folder) return null
     cache.put(key, picture)
     return picture
   }
@@ -274,16 +274,16 @@ export function createAvatarsStore({
       const homes = homePaths(raw)
       const bots = (raw.bots?.data?.bots ?? []).filter((bot) => isValidBotId(bot.id))
       const next = new Map<string, BotAvatarMeta>()
-      const nextUploads = new Map<string, string>()
+      const nextFolderByUploadKey = new Map<string, string>()
       for (const { id } of bots) {
         const folder = folderOf(homes.get(id) ?? [])
         const meta = folder === null ? { avatarKey: null } : await readMeta(id, folder)
         next.set(id, meta)
-        if (folder !== null && meta.avatarKey?.startsWith('upload:')) nextUploads.set(meta.avatarKey, folder)
+        if (folder !== null && meta.avatarKey?.startsWith('upload:')) nextFolderByUploadKey.set(meta.avatarKey, folder)
       }
-      for (const [key, folder] of uploads) if (nextUploads.get(key) !== folder) cache.drop(key)
+      for (const [key, folder] of folderByUploadKey) if (nextFolderByUploadKey.get(key) !== folder) cache.drop(key)
       metas = next
-      uploads = nextUploads
+      folderByUploadKey = nextFolderByUploadKey
     },
     current: () => metas,
     async get(keys) {
