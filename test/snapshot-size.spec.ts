@@ -353,10 +353,6 @@ test('with no needs-you item, 1,800 automations named 160 characters are cut to 
   assert.ok(snap.automations.length > 0 && snap.automations.length < 1800, `kept ${snap.automations.length} automations`)
 })
 
-/**
- * 40 needs-you items, 1 to 40 minutes old, and `count` automations whose last run failed, automation
- * `i` `i` minutes before the base time.
- */
 function manyFailures(count: number): { raw: RawInput; baseTime: number } {
   const { raw, baseTime } = manyQuestions(40)
   const list = raw.automations!.data!

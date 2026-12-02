@@ -8,9 +8,7 @@ export type SignalInput = {
   automations: readonly Automation[]
   now: number
   staleNeedsYouMinutes: number
-  /** The keys of the workers whose `attention` tells a failure. */
   workerAttentionFailedKeys?: ReadonlySet<string>
-  /** From a dispatch id to the `Agent.key` of its worker. */
   workerKey?: (dispatchId: string) => string
 }
 
@@ -18,7 +16,6 @@ const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
-/** Over the limit, not at it. */
 const isOlder = (now: number, at: number, limit: number) => now - at > limit
 
 function staleNeedsYou({ items, now, staleNeedsYouMinutes }: SignalInput): Signal[] {
@@ -73,7 +70,6 @@ function longWaiting({ items, now }: SignalInput): Signal[] {
 const targetOf = (s: Signal) => s.itemUid ?? s.automationId ?? s.agentKey ?? s.botId ?? ''
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-/** In the order the kinds have here, the oldest first within each, then by what they are about. */
 export function detectSignals(input: SignalInput): Signal[] {
   return [staleNeedsYou, orphanInProgress, failedAutomations, failedWorkers, blockedAgents, longWaiting].flatMap((detect) =>
     detect(input).sort((a, b) => a.since - b.since || byText(targetOf(a), targetOf(b))),

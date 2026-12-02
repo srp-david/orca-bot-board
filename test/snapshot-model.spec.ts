@@ -146,7 +146,6 @@ test('a new avatar is new content: the rev moves once', () => {
 
 const MINUTE = 60_000
 
-/** The hub demo with every item's last activity moved to `age` before the base time. */
 function hubAged(age: number) {
   const { raw, baseTime } = loadRaw('hub')
   for (const read of Object.values(raw.items!)) {
@@ -190,7 +189,6 @@ test("an automation's last run is a signal only when its word tells a failure; a
   }
 })
 
-/** The hub demo's first listed worker as a bot's work, started `age` ago or at no known time. */
 function firstWorker(change: { state?: string; outcome?: string | null; attention?: string[]; age?: number }) {
   const { raw, baseTime } = loadRaw('hub')
   const { age, ...rest } = change

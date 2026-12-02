@@ -842,7 +842,6 @@ function sweep<T>(value: T): T {
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
  * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  * `avatars` are the bots' pictures by key, never the pictures (#16); left out, every bot shows a letter.
- * `options.staleNeedsYouMinutes` is the setting a decision is stale by (#17).
  */
 export function build(
   raw: RawInput,
