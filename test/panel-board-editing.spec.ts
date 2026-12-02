@@ -99,6 +99,10 @@ function open({ layout = manual() as Layout | null, editing = true, events = [] 
       const n = result().nodes.find((one) => one.botId === id(name))!
       return { clientX: 10 + n.x + n.width / 2, clientY: 100 + n.y + n.height * down }
     },
+    beside: (name: string, along: number) => {
+      const n = result().nodes.find((one) => one.botId === id(name))!
+      return { clientX: 10 + n.x + n.width * along, clientY: 100 + n.y + n.height / 2 }
+    },
     head: (sectionId: string) => ({ clientX: 50, clientY: 100 + result().sections.find((s) => s.id === sectionId)!.y + 10 }),
   }
 }
@@ -695,5 +699,89 @@ test('a drag through a change of layout ends without an edit, or drops by what i
     next.to(p.point('bot-a'))
     next.up(p.point('bot-a'))
     assert.deepEqual(p.ops.slice(done), [{ kind: 'setParent', botId: id('bot-b'), parentId: id('bot-a') }])
+  }
+})
+
+for (const width of [480, 800]) {
+  test(`wide at ${width}px: dragging asks for nothing until it is dropped, and then for one edit; where it cannot go is dim`, () => {
+    const p = open({ width })
+    const drag = dragFrom(p.handle('hub'))
+    for (const name of ['bot-a', 'bot-d', 'bot-e', 'bot-d']) for (const along of [0.1, 0.5, 0.9]) drag.to(p.beside(name, along))
+    assert.deepEqual([p.ops, refusedNames(p)], [[], ['bot-a', 'bot-b', 'bot-e', 'hub']])
+    drag.to(p.beside('bot-d', 0.5))
+    assert.deepEqual([p.mark()!.getAttribute('data-kind'), p.mark()!.style.left], ['box', p.node('bot-d').style.left])
+    drag.to(p.beside('bot-d', 0.9))
+    assert.deepEqual([p.mark()!.getAttribute('data-kind'), p.mark()!.style.width, p.mark()!.style.height], ['line', '2px', p.node('bot-d').style.height])
+    drag.to(p.beside('bot-a', 0.5))
+    assert.equal(p.mark(), null, 'under itself')
+    drag.up(p.beside('bot-d', 0.5))
+    assert.deepEqual(p.ops, [{ kind: 'setParent', botId: id('hub'), parentId: id('bot-d') }])
+    assert.deepEqual([p.mark(), refusedNames(p), p.node('hub').getAttribute('data-dragging')], [null, [], null])
+  })
+
+  test(`wide at ${width}px: each place to drop asks for its one edit, and the bots stand there then`, () => {
+    for (const [handle, to, op] of [
+      [(p: Opened) => p.handle('bot-d'), (p: Opened) => p.beside('bot-b', 0.1), { kind: 'setParent', botId: id('bot-d'), parentId: id('hub'), index: 1 }],
+      [(p: Opened) => p.handle('bot-b'), (p: Opened) => p.beside('bot-a', 0.1), { kind: 'setParent', botId: id('bot-b'), parentId: id('hub'), index: 0 }],
+      [(p: Opened) => p.handle('bot-d'), (p: Opened) => p.head('g-2'), { kind: 'setGroup', botId: id('bot-d'), groupId: 'g-2' }],
+      [(p: Opened) => p.handle('bot-a'), (p: Opened) => p.head('ungrouped'), { kind: 'setGroup', botId: id('bot-a'), groupId: null }],
+      [(p: Opened) => p.handle(UNPLACED), (p: Opened) => p.beside('bot-d', 0.5), { kind: 'place', botId: id(UNPLACED), target: { kind: 'parent', parentId: id('bot-d') } }],
+      [(p: Opened) => p.handle(UNPLACED), (p: Opened) => p.beside('bot-d', 0.9), { kind: 'place', botId: id(UNPLACED), target: { kind: 'group', groupId: null }, index: 1 }],
+      [(p: Opened) => p.groupTools('보관').byClass('edit-handle')[0], (p: Opened) => p.head('g-1'), { kind: 'groupMove', groupId: 'g-2', index: 0 }],
+    ] as const) {
+      const p = open({ width })
+      const drag = dragFrom(handle(p))
+      drag.to(to(p))
+      assert.deepEqual(p.ops, [])
+      drag.up(to(p))
+      assert.deepEqual(p.ops, [op])
+    }
+    const p = open({ width })
+    const left = (name: string) => Number(p.node(name).style.left.replace('px', ''))
+    assert.ok(left('bot-a') < left('bot-b'))
+    const drag = dragFrom(p.handle('bot-b'))
+    drag.to(p.beside('bot-a', 0.1))
+    drag.up(p.beside('bot-a', 0.1))
+    assert.ok(left('bot-b') < left('bot-a'))
+  })
+}
+
+test('wide: Alt with up or down, and the menu, move a bot among its siblings, though it stands in a layer of others too', () => {
+  const layout = manual()
+  layout.bots[id('bot-d')] = at(0, { parent: id('bot-a') })
+  layout.bots[id(UNPLACED)] = at(1, { parent: id('bot-a') })
+  layout.bots[id('bot-c')] = at(0, { parent: id('bot-b') })
+  for (const width of [300, 480, 800]) {
+    const p = open({ layout, width })
+    const main = p.node(UNPLACED).byClass('bot-main')[0]
+    main.focus()
+    main.fire('keydown', { key: 'ArrowDown', altKey: true })
+    main.fire('keydown', { key: 'ArrowUp', altKey: true })
+    p.menu('bot-a').click()
+    p.item('아래로').click()
+    assert.deepEqual(p.ops, [
+      { kind: 'setParent', botId: id(UNPLACED), parentId: id('bot-a'), index: 0 },
+      { kind: 'setParent', botId: id('bot-a'), parentId: id('hub'), index: 1 },
+    ])
+  }
+})
+
+test('the first edit of an automatic board in the wide layout leaves the order stored that the narrow one draws', () => {
+  for (const structure of STRUCTURES) {
+    const { snapshot: read } = demoBoard(structure)
+    const res = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: 'x' }, editContextOf(read, 0))
+    assert.ok(res.ok)
+    for (const width of [480, 800]) {
+      const wide = layoutBoard(boardViewOf(read, res.layout), read.bots, { width })
+      const view = boardViewOf(read, res.layout)
+      const siblings = new Map<string | null, string[]>()
+      const parentOf = new Map(wide.primaryEdges.map((e) => [e.to, e.from]))
+      for (const { botId } of wide.nodes) {
+        const parent = parentOf.get(botId) ?? null
+        siblings.set(parent, [...(siblings.get(parent) ?? []), botId])
+      }
+      assert.deepEqual(siblings.get(null), view.ungrouped.map((n) => n.botId))
+      for (const root of view.ungrouped) assert.deepEqual(siblings.get(root.botId) ?? [], root.children.map((n) => n.botId))
+    }
   }
 })

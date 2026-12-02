@@ -1,7 +1,7 @@
 // The layout edit that puts a bot or a group where the person wants it, by drag, menu or key
 // (docs/design.md 7.2).
 import type { BoardNode, BoardView, Layout, LayoutOp } from '../../board/layout.ts'
-import type { NarrowLayoutResult } from '../../shared/auto-layout.ts'
+import type { BoardLayoutResult } from '../../shared/auto-layout.ts'
 import { bucketOf } from '../board-edit.ts'
 
 /** Where a drawn bot stands: `siblings` as drawn, itself among them. */
@@ -12,7 +12,7 @@ export type Outline = ReadonlyMap<string, Place>
 /** Where a bot is to go. `before`: a sibling, or null for after all of them; without it, at the end. */
 export type Slot = { parentId: string | null; groupId: string | null; before?: string | null }
 
-export function outlineOf({ sections, primaryEdges }: NarrowLayoutResult): Outline {
+export function outlineOf({ sections, primaryEdges }: BoardLayoutResult): Outline {
   const parentOf = new Map(primaryEdges.map((e) => [e.to, e.from]))
   const siblingsOf = new Map<string, string[]>()
   const outline = new Map<string, Place>()

@@ -1,11 +1,12 @@
 // Dragging on the board: pointer events, and what a drop means where (docs/design.md 7.2; ADR 0001 F8).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { resolveBoard, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
+import { applyEdit, resolveBoard, type BoardNode, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
 import { STRIP_HEIGHT, createPointerDrag, dropAt, botsRefusingDrop, type DragSource, type DropScene, type Point } from '../src/panel/drag.ts'
-import { layoutNarrow } from '../src/shared/auto-layout.ts'
+import { outlineOf, stepOp } from '../src/panel/views/board-ops.ts'
+import { inferredGraphOf, layoutBoard } from '../src/shared/auto-layout.ts'
 import { listFiles, readRepoFile } from './guards.ts'
-import { FakeDocument, asElement, demoBoard } from './panel-fakes.ts'
+import { FakeDocument, STRUCTURES, asElement, demoBoard } from './panel-fakes.ts'
 
 const hub = demoBoard('hub')
 const { id } = hub
@@ -30,7 +31,7 @@ function scene(layout: Layout, width = 300, card: { botId: string; height: numbe
   const parent: Record<string, string | null> = Object.fromEntries(ids.map((botId) => [botId, null]))
   for (const e of graph.edges) if (e.primary) parent[e.to] = e.from
   const view = resolveBoard({ bots: ids, parent, edges: graph.edges }, layout, builtAt)
-  return { result: layoutNarrow(view, bots, { width, card }), view, layout }
+  return { result: layoutBoard(view, bots, { width, card }), view, layout }
 }
 
 const bot = (name: string): DragSource => ({ kind: 'bot', botId: id(name) })
@@ -275,6 +276,246 @@ test('the mark shows where it would go: a box on a bot or a head, a line in a ga
   assert.ok(line?.kind === 'line' && line.y > y + height && line.y < nodeIn(s, 'bot-b').y && line.x === nodeIn(s, 'bot-b').x)
   const head = dropAt(bot('bot-d'), onHead(s, 'g-2'), s)?.mark
   assert.ok(head?.kind === 'box' && head.y === s.result.sections[1].y && head.width === 300)
+})
+
+const WIDE_WIDTHS = [420, 480, 800]
+
+/** `along`: 0 at the left side of the bot, 1 at its right. */
+function acrossNode(s: DropScene, name: string, along: number, down = 0.5): Point {
+  const n = nodeIn(s, name)
+  return { x: n.x + n.width * along, y: n.y + n.height * down }
+}
+
+const unfolded = (change: Record<string, LayoutBot> = {}): Layout => ({
+  ...manual(change), groups: ['g-1', 'g-2'].map((gid) => ({ id: gid, name: gid, collapsed: false })),
+})
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide at ${width}px: on the middle of another bot: under it, at the end`, () => {
+    const s = scene(manual(), width)
+    for (const along of [0.26, 0.5, 0.74]) {
+      for (const down of [0.02, 0.5, 0.98]) {
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'bot-a', along, down)), under('bot-d', 'bot-a'))
+        assert.deepEqual(opAt(s, bot('hub'), acrossNode(s, 'bot-d', along, down)), under('hub', 'bot-d'), 'with what is under it')
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'hub', along, down)), under('bot-d', 'hub'), 'also one with bots under it')
+      }
+    }
+    const { x, y, width: w, height } = nodeIn(s, 'bot-a')
+    assert.deepEqual(dropAt(bot('bot-d'), acrossNode(s, 'bot-a', 0.5), s)?.mark, { kind: 'box', x, y, width: w, height })
+  })
+
+  test(`wide at ${width}px: on the left of a bot: before it; on the right: after it; with a line down there`, () => {
+    const s = scene(manual(), width)
+    const [a, b] = [nodeIn(s, 'bot-a'), nodeIn(s, 'bot-b')]
+    assert.equal(a.y, b.y, 'side by side')
+    for (const down of [0.02, 0.5, 0.98]) {
+      for (const along of [0, 0.05, 0.24]) {
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'bot-a', along, down)), under('bot-d', 'hub', 0))
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'bot-b', along, down)), under('bot-d', 'hub', 1))
+        assert.deepEqual(opAt(s, bot('bot-b'), acrossNode(s, 'bot-a', along, down)), under('bot-b', 'hub', 0))
+      }
+      for (const along of [0.76, 0.95, 1]) {
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'bot-a', along, down)), under('bot-d', 'hub', 1))
+        assert.deepEqual(opAt(s, bot('bot-d'), acrossNode(s, 'bot-b', along, down)), under('bot-d', 'hub', 2))
+        assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'bot-b', along, down)), under('bot-a', 'hub', 1), 'counted without itself')
+      }
+    }
+    const y = a.y + a.height / 2
+    const gap = b.x - (a.x + a.width)
+    for (const from of [1, gap / 2 - 1, gap / 2 + 1, gap - 1]) assert.deepEqual(opAt(s, bot('bot-d'), { x: a.x + a.width + from, y }), under('bot-d', 'hub', 1), 'between the boxes')
+    const mark = (point: Point) => dropAt(bot('bot-d'), point, s)?.mark
+    const between = { kind: 'line', x: a.x + a.width + gap / 2 - 1, y: a.y, width: 2, height: a.height }
+    assert.deepEqual(mark(acrossNode(s, 'bot-a', 0.9)), between)
+    assert.deepEqual(mark(acrossNode(s, 'bot-b', 0.1)), between)
+    const first = mark(acrossNode(s, 'bot-a', 0.1))
+    assert.ok(first?.kind === 'line' && first.x >= 0 && first.x <= a.x && first.width === 2 && first.height === a.height)
+    const last = mark(acrossNode(s, 'bot-b', 0.9))
+    assert.ok(last?.kind === 'line' && last.x >= b.x + b.width - 1 && last.x + last.width <= width)
+  })
+
+  test(`wide at ${width}px: beside a root: to that place in its group, also when it has bots under it`, () => {
+    const s = scene(unfolded({ [id('bot-c')]: at(1, { group: 'g-1' }) }), width)
+    assert.equal(nodeIn(s, 'hub').y, nodeIn(s, 'bot-c').y)
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'hub', 0.1)), root('bot-a', 'g-1', 0))
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'hub', 0.9)), root('bot-a', 'g-1', 1))
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'bot-c', 0.1)), root('bot-a', 'g-1', 1))
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'bot-c', 0.9)), root('bot-a', 'g-1', 2))
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'bot-d', 0.1)), root('bot-a', null, 0))
+    assert.deepEqual(opAt(s, bot('bot-a'), acrossNode(s, 'bot-d', 0.9)), root('bot-a', null, 1))
+  })
+
+  test(`wide at ${width}px: siblings that go on in the next line are still one row of places`, () => {
+    const children = ['bot-a', 'bot-b', 'bot-c', 'bot-d', 'bot-e']
+    const layout: Layout = {
+      ...manual(), groups: [], bots: { [id('hub')]: at(0), ...Object.fromEntries(children.map((name, i) => [id(name), at(i, { parent: id('hub') })])) },
+    }
+    const s = scene(layout, width)
+    const lines = [...new Set(children.map((name) => nodeIn(s, name).y))]
+    assert.ok(lines.length > 1)
+    for (const [i, name] of children.entries()) {
+      const others = children.filter((other) => other !== name)
+      for (const [j, target] of others.entries()) {
+        const [before, after] = [j, j + 1]
+        const own = i
+        assert.deepEqual(opAt(s, bot(name), acrossNode(s, target, 0.1)), before === own ? null : under(name, 'hub', before), `${name} before ${target}`)
+        assert.deepEqual(opAt(s, bot(name), acrossNode(s, target, 0.9)), after === own ? null : under(name, 'hub', after), `${name} after ${target}`)
+      }
+    }
+  })
+
+  test(`wide at ${width}px: on a group head, on "no group", in the strip, and from the unplaced bots: as in the narrow layout`, () => {
+    const s = scene(manual(), width)
+    for (const x of [0, 40, width]) {
+      for (let down = 0; down < 28; down += 3) {
+        const onSection = (sectionId: string) => ({ x, y: s.result.sections.find((g) => g.id === sectionId)!.y + down })
+        assert.deepEqual(opAt(s, bot('bot-a'), onSection('g-1')), root('bot-a', 'g-1'))
+        assert.deepEqual(opAt(s, bot('hub'), onSection('g-2')), root('hub', 'g-2'))
+        assert.deepEqual(opAt(s, bot('bot-a'), onSection('ungrouped')), root('bot-a', null))
+        assert.equal(opAt(s, bot('bot-e'), onSection('unplaced')), null)
+      }
+    }
+    assert.deepEqual(dropAt(bot('bot-a'), onHead(s, 'g-2'), s)?.mark, { kind: 'box', x: 0, y: s.result.sections[1].y, width, height: 28 })
+    const place = (target: object, index?: number) => ({ kind: 'place', botId: id('bot-e'), target, ...(index === undefined ? {} : { index }) })
+    assert.deepEqual(opAt(s, bot('bot-e'), acrossNode(s, 'bot-a', 0.5)), place({ kind: 'parent', parentId: id('bot-a') }))
+    assert.deepEqual(opAt(s, bot('bot-e'), acrossNode(s, 'bot-b', 0.05)), place({ kind: 'parent', parentId: id('hub') }, 1))
+    assert.deepEqual(opAt(s, bot('bot-e'), acrossNode(s, 'bot-d', 0.95)), place({ kind: 'group', groupId: null }, 1))
+    assert.deepEqual(opAt(s, bot('bot-e'), onHead(s, 'g-2')), place({ kind: 'group', groupId: 'g-2' }))
+    assert.deepEqual(opAt(s, bot('bot-e'), onHead(s, 'ungrouped')), place({ kind: 'group', groupId: null }))
+    const all = scene(manual({ [id('bot-d')]: at(1, { group: 'g-1' }) }), width)
+    const strip = { x: 40, y: all.result.height + STRIP_HEIGHT / 2 }
+    assert.deepEqual(dropAt(bot('bot-a'), strip, all), { op: root('bot-a', null), mark: { kind: 'strip' } })
+    assert.equal(opAt(s, bot('bot-a'), { x: 40, y: s.result.height + STRIP_HEIGHT / 2 }), null)
+  })
+
+  test(`wide at ${width}px: nothing goes to itself, under itself, onto an unplaced bot, outside, or where it is already`, () => {
+    const s = scene(manual(), width)
+    for (const name of ['hub', 'bot-a', 'bot-b']) {
+      for (const along of [0, 0.1, 0.5, 0.9, 1]) assert.equal(opAt(s, bot('hub'), acrossNode(s, name, along)), null, name)
+    }
+    const [a, b] = [nodeIn(s, 'bot-a'), nodeIn(s, 'bot-b')]
+    assert.equal(opAt(s, bot('hub'), { x: (a.x + a.width + b.x) / 2, y: a.y + 10 }), null, 'a gap under itself')
+    for (const along of [0.1, 0.5, 0.9]) assert.equal(opAt(s, bot('bot-a'), acrossNode(s, 'bot-e', along)), null)
+    assert.equal(opAt(s, bot('bot-a'), acrossNode(s, 'bot-b', 0.1)), null)
+    assert.equal(opAt(s, bot('bot-b'), acrossNode(s, 'bot-a', 0.9)), null)
+    for (const point of [{ x: -1, y: 20 }, { x: width + 1, y: 20 }, { x: 40, y: -1 }]) assert.equal(opAt(s, bot('bot-d'), point), null)
+    assert.equal(opAt(s, { kind: 'bot', botId: '00000000-0000-4000-8000-0000000000ff' }, acrossNode(s, 'bot-a', 0.5)), null)
+    const sources: DragSource[] = [...hub.snapshot.bots.map((one) => bot(one.name)), { kind: 'group', groupId: 'g-1' }]
+    for (const source of sources) {
+      for (const n of s.result.nodes.filter((one) => botsRefusingDrop(source, s.view).has(one.botId))) {
+        for (let x = n.x; x <= n.x + n.width; x += 7) {
+          for (let y = n.y; y < n.y + n.height; y += 5) assert.equal(opAt(s, source, { x, y }), null, nameOf(n.botId))
+        }
+      }
+    }
+  })
+
+  test(`wide at ${width}px: the margin, the room between lines, an empty place in a line and an open card are no place to drop`, () => {
+    const s = scene(manual(), width, { botId: id('bot-a'), height: 120 })
+    for (const { name, other } of [{ name: 'hub', other: 'bot-d' }, { name: 'bot-a', other: 'bot-d' }, { name: 'bot-b', other: 'bot-d' }, { name: 'bot-d', other: 'bot-a' }]) {
+      const n = nodeIn(s, name)
+      for (const along of [0.1, 0.5, 0.9]) {
+        const x = n.x + n.width * along
+        for (const y of [n.y + n.height, n.y + n.height + 4, n.y + n.height + 8]) assert.equal(opAt(s, bot(other), { x, y }), null, `under ${name}`)
+      }
+      assert.equal(opAt(s, bot(other), { x: width - 1, y: n.y + n.height / 2 }), null, 'the margin')
+    }
+    const d = nodeIn(s, 'bot-d')
+    assert.equal(opAt(s, bot('bot-a'), { x: d.x + d.width + 60, y: d.y + d.height / 2 }), null, 'nothing is there')
+    const card = s.result.card!
+    for (const x of [card.x + 1, card.x + card.width / 2, card.x + card.width - 1]) {
+      for (const y of [card.y, card.y + 60, card.y + card.height]) assert.equal(opAt(s, bot('bot-d'), { x, y }), null)
+    }
+  })
+
+  test(`wide at ${width}px: a group goes before or after another by its head, not by a bot or a card of it`, () => {
+    const s = scene(unfolded(), width, { botId: id('hub'), height: 120 })
+    const group = (groupId: string): DragSource => ({ kind: 'group', groupId })
+    const [one, two] = s.result.sections
+    for (const name of ['hub', 'bot-a', 'bot-b']) {
+      for (const along of [0.1, 0.5, 0.9]) assert.equal(opAt(s, group('g-2'), acrossNode(s, name, along)), null)
+    }
+    const card = s.result.card!
+    assert.equal(opAt(s, group('g-2'), { x: card.x + card.width / 2, y: card.y + card.height / 2 }), null)
+    assert.deepEqual(opAt(s, group('g-2'), { x: 40, y: one.y + 5 }), { kind: 'groupMove', groupId: 'g-2', index: 0 })
+    assert.deepEqual(opAt(s, group('g-1'), { x: 40, y: two.y + 20 }), { kind: 'groupMove', groupId: 'g-1', index: 1 })
+    assert.deepEqual(opAt(s, group('g-1'), { x: 40, y: two.y + two.height - 1 }), { kind: 'groupMove', groupId: 'g-1', index: 1 })
+    assert.equal(opAt(s, group('g-1'), { x: 40, y: two.y + 5 }), null, 'where it is already')
+  })
+
+  test(`wide at ${width}px: the two of a pair are places of their own, half of the gap between them each`, () => {
+    const { snapshot, view } = demoBoard('mesh')
+    const layout: Layout = { schema: 1, rev: 0, updatedAt: 0, mode: 'auto', locked: true, groups: [], bots: {} }
+    const s: DropScene = { result: layoutBoard(view, snapshot.bots, { width }), view, layout }
+    const left = s.result.nodes.find((n) => n.partner !== null)!
+    const right = s.result.nodes.find((n) => n.botId === left.partner)!
+    const other = s.result.nodes.filter((n) => n !== left && n !== right).at(-1)!
+    const op = (x: number) => opAt(s, { kind: 'bot', botId: other.botId }, { x, y: left.y + left.height / 2 })
+    for (let x = left.x + left.width - 4; x <= right.x + 4; x++) {
+      const it = op(x)
+      assert.ok(it?.kind === 'setGroup' && it.groupId === null && it.index === view.ungrouped.findIndex((n) => n.botId === right.botId), `${x}`)
+    }
+  })
+}
+
+test('wide: the outline has the parent, the group and the siblings of every bot, though children stand apart from their parents', () => {
+  const ids = hub.snapshot.bots.map((b) => b.id)
+  const layout: Layout = {
+    ...unfolded(),
+    bots: {
+      [ids[0]]: at(0, { group: 'g-1' }), [ids[1]]: at(1, { group: 'g-1' }),
+      [ids[2]]: at(0, { parent: ids[0] }), [ids[3]]: at(0, { parent: ids[1] }), [ids[4]]: at(1, { parent: ids[0] }), [ids[5]]: at(0, { parent: ids[2] }),
+    },
+  }
+  for (const width of [300, ...WIDE_WIDTHS]) {
+    const s = scene(layout, width)
+    assert.deepEqual(Object.fromEntries(outlineOf(s.result)), {
+      [ids[0]]: { parentId: null, groupId: 'g-1', siblings: [ids[0], ids[1]] }, [ids[1]]: { parentId: null, groupId: 'g-1', siblings: [ids[0], ids[1]] },
+      [ids[2]]: { parentId: ids[0], groupId: null, siblings: [ids[2], ids[4]] }, [ids[4]]: { parentId: ids[0], groupId: null, siblings: [ids[2], ids[4]] },
+      [ids[3]]: { parentId: ids[1], groupId: null, siblings: [ids[3]] }, [ids[5]]: { parentId: ids[2], groupId: null, siblings: [ids[5]] },
+    })
+  }
+})
+
+test('wide, auto: the outline has every bot under its parent in the view, and its siblings as drawn', () => {
+  for (const scenario of STRUCTURES) {
+    const { snapshot, view } = demoBoard(scenario)
+    for (const width of WIDE_WIDTHS) {
+      const result = layoutBoard(view, snapshot.bots, { width })
+      const outline = outlineOf(result)
+      const walk = (nodes: readonly BoardNode[], parentId: string | null) => {
+        const drawn = result.nodes.map((n) => n.botId).filter((botId) => nodes.some((n) => n.botId === botId))
+        for (const n of nodes) {
+          assert.deepEqual(outline.get(n.botId), { parentId, groupId: null, siblings: drawn })
+          walk(n.children, n.botId)
+        }
+      }
+      walk(view.ungrouped, null)
+    }
+  }
+})
+
+test('wide, auto: what is dropped beside a bot stands there in the stored order, and the key moves it one place as drawn', () => {
+  const auto: Layout = { schema: 1, rev: 0, updatedAt: 0, mode: 'auto', locked: true, groups: [], bots: {} }
+  const { snapshot } = hub
+  const graph = inferredGraphOf(snapshot)
+  const view = resolveBoard(graph, auto, 0)
+  for (const width of WIDE_WIDTHS) {
+    const s: DropScene = { result: layoutBoard(view, snapshot.bots, { width }), view, layout: auto }
+    const children = outlineOf(s.result).get(id('bot-a'))!.siblings
+    const after = (op: LayoutOp | null) => {
+      assert.ok(op !== null)
+      const res = applyEdit(auto, op, { knownBotIds: graph.bots, graph, now: 0 })
+      assert.ok(res.ok)
+      const bots = res.layout.bots
+      return Object.keys(bots).filter((botId) => bots[botId].parent === id('hub')).sort((a, b) => bots[a].order - bots[b].order)
+    }
+    const [first, last] = [children[0], children.at(-1)!]
+    const n = s.result.nodes.find((one) => one.botId === first)!
+    const dropped = after(opAt(s, { kind: 'bot', botId: last }, { x: n.x + 2, y: n.y + n.height / 2 }))
+    assert.equal(dropped[dropped.indexOf(first) - 1], last)
+    const stepped = after(stepOp(last, -1, outlineOf(s.result), view, auto))
+    assert.equal(stepped[stepped.indexOf(children.at(-2)!) - 1], last)
+  }
 })
 
 type Seen = ['start' | 'tap' | 'end', string] | ['move' | 'drop', string, Point]
