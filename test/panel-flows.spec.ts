@@ -66,7 +66,9 @@ test('AC-1: all there is of a mail stands in the one flex row of its line, which
   assert.match(declared('.flow-mail'), /(^|;)\s*display:\s*flex\s*;/)
   assert.match(declared('.flow-mail'), /(^|;)\s*flex-wrap:\s*wrap\s*;/)
   for (const selector of ['.flow-subject', '.flow-first']) assert.match(declared(selector), /(^|;)\s*min-width:\s*0\s*;/, selector)
-  const ofMail = rules.filter((r) => /\.flow-(mail|from|arrow|to|kind|subject|first)/.test(r.selector)).map((r) => r.declarations).join(';')
+  const flowRules = rules.filter((r) => /\.flow-(mail|from|arrow|to|kind|subject|first)\b/.test(r.selector))
+  assert.ok(flowRules.some((r) => r.selectors.includes('.flow-mail')), 'the rules of the line are found')
+  const ofMail = flowRules.map((r) => r.declarations).join(';')
   assert.doesNotMatch(ofMail, /flex-direction|flex-basis|display:\s*(block|grid)|(^|;)\s*(flex|width):/, 'nothing gives a field a line of its own')
 })
 
