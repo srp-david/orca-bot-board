@@ -795,17 +795,30 @@ function canonical(value: unknown): string {
   return JSON.stringify(value)
 }
 
+const signalKey = (s: Signal): string => JSON.stringify([s.kind, s.automationId ?? null, s.agentKey ?? null])
+
+/** The signals that have no time of their own, so that their `since` is the build time. */
+function untimedSignals(signals: readonly Signal[], agents: readonly Agent[], automations: readonly Automation[]): Signal[] {
+  const agentKeys = new Set<string | undefined>(agents.filter((a) => a.since === null).map((a) => a.key))
+  const automationIds = new Set<string | undefined>(automations.filter((a) => a.lastRunAt === null).map((a) => a.id))
+  return signals.filter((s) => agentKeys.has(s.agentKey) || automationIds.has(s.automationId))
+}
+
+/** The keys of each built Snapshot's untimed signals: the Snapshot itself does not tell them from real ones of the build time. */
+const untimedKeysOf = new WeakMap<Snapshot, ReadonlySet<string>>()
+
 /**
  * What `rev` compares: all but `rev`, `builtAt`, the read time of sources that are ok, and the time
- * of a signal that has none of its own and so is of now. A failing source's last good read time
- * stays in, since the panel shows how long it has failed.
+ * of a signal that has none of its own and so is of now, with its place among the others. A failing
+ * source's last good read time stays in, since the panel shows how long it has failed.
  */
-function contentOf(snapshot: Snapshot): string {
+function contentOf(snapshot: Snapshot, untimedKeys: ReadonlySet<string>): string {
   const { rev: _rev, builtAt, ...content } = snapshot
+  const isUntimed = (s: Signal) => s.since === builtAt && untimedKeys.has(signalKey(s))
   return canonical({
     ...content,
     sources: content.sources.map((s) => (s.ok ? { ...s, lastOkAt: null } : s)),
-    signals: content.signals.map((s) => (s.since === builtAt ? { ...s, since: null } : s)),
+    signals: content.signals.map((s) => canonical(isUntimed(s) ? { ...s, since: null } : s)).sort(),
   })
 }
 
@@ -880,6 +893,10 @@ export function build(
   // Compared at prev's rev first: the same content keeps it. Only new content takes prev.rev + 1,
   // and is fitted again with it, since one more digit can need one more cut.
   const same = sweep(fitToSize(full))
-  if (prev === null || contentOf(same) === contentOf(prev)) return same
-  return sweep(fitToSize({ ...full, rev: prev.rev + 1 }))
+  const untimedKeys = new Set(sweep(untimedSignals(signals, agents, automations)).map(signalKey))
+  // A prev that was not built here, as a copy is, is taken to have the untimed signals of now.
+  const isSame = prev === null || contentOf(same, untimedKeys) === contentOf(prev, untimedKeysOf.get(prev) ?? untimedKeys)
+  const next = isSame ? same : sweep(fitToSize({ ...full, rev: prev.rev + 1 }))
+  untimedKeysOf.set(next, untimedKeys)
+  return next
 }

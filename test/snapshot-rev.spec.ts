@@ -81,6 +81,95 @@ test('a failing source whose last good read moves on is a change, since it is sh
   assert.equal(build(later, null, baseTime + LATER, first).rev, 2)
 })
 
+/** The hub demo, its time of build T, and its failed automation, last run at `at`; null is a time not known. */
+function failedRun(at: (T: number) => number | null) {
+  const { raw, baseTime: T } = loadRaw('hub')
+  const list = raw.automations!.data!
+  const usage = list.items.find((u) => u.usageSummary?.lastRunStatus === 'failed')!
+  const job = list.automations.find((a) => a.id === usage.automationId)!
+  const runAt = (lastRunAt: number | null) => {
+    job.lastRunAt = lastRunAt
+    usage.usageSummary!.lastRunAt = lastRunAt
+  }
+  runAt(at(T))
+  const signal = (snapshot: Snapshot) => snapshot.signals.find((s) => s.kind === 'failed-automation' && s.automationId === job.id)!
+  return { raw, T, list, job, usage, runAt, signal }
+}
+
+for (const [what, at, sinceLater] of [
+  ['really of the build time', (T: number) => T, 0],
+  ['really of a millisecond before the build', (T: number) => T - 1, -1],
+  ['really of a millisecond after the build', (T: number) => T + 1, 1],
+  ['of a time not known', () => null, 1],
+] as const) {
+  test(`a signal ${what}: the same reads a millisecond later keep rev 1`, () => {
+    const { raw, T, signal } = failedRun(at)
+    const first = build(raw, null, T, null)
+    const second = build(raw, null, T + 1, first)
+    assert.equal(signal(second).since, T + sinceLater)
+    assert.deepEqual([first.rev, second.rev], [1, 1])
+    assert.equal(build(raw, null, T + 2, second).rev, 1, 'and a millisecond after that')
+  })
+
+  test(`a signal ${what}: a copy of prev still counts as the same content`, () => {
+    const { raw, T } = failedRun(at)
+    assert.equal(build(raw, null, T + 1, structuredClone(build(raw, null, T, null))).rev, 1)
+  })
+}
+
+for (const known of [true, false]) {
+  test(`a blocked agent ${known ? 'really of the build time' : 'of a time not known'}: the same reads a millisecond later keep rev 1`, () => {
+    const { raw, baseTime: T } = loadRaw('hub')
+    const agents = raw.worktrees!.data!.worktrees.flatMap((w) => w.agents)
+    for (const agent of agents) if (agent.state === 'blocked') agent.stateStartedAt = known ? T : null
+    const first = build(raw, null, T, null)
+    assert.deepEqual(first.signals.filter((s) => s.kind === 'blocked-agent').map((s) => s.since), [T])
+    assert.equal(build(raw, null, T + 1, first).rev, 1)
+  })
+}
+
+test('a signal of a time not known that moves behind one of the build time is no change', () => {
+  const { raw, T, list, job, usage } = failedRun((T) => T)
+  const unknown = { ...structuredClone(job), id: '00000000-0000-4000-8000-000000000000', lastRunAt: null }
+  list.automations.push(unknown)
+  list.items.push({ ...structuredClone(usage), automationId: unknown.id, usageSummary: { ...usage.usageSummary!, lastRunAt: null } })
+  const order = (snapshot: Snapshot) => snapshot.signals.filter((s) => s.kind === 'failed-automation').map((s) => s.automationId)
+  const first = build(raw, null, T, null)
+  const second = build(raw, null, T + 1, first)
+  assert.deepEqual([order(first), order(second)], [[unknown.id, job.id], [job.id, unknown.id]])
+  assert.equal(second.rev, 1)
+})
+
+for (const [what, before, after] of [
+  ['from one time to another', (T: number) => T, (T: number) => T - 1],
+  ['from the build time to one not known', (T: number) => T, () => null],
+  ['from a time not known to the next build time', () => null, (T: number) => T + 1],
+] as const) {
+  test(`a signal whose time goes ${what} moves rev to 2`, () => {
+    const { raw, T, runAt } = failedRun(before)
+    const first = build(raw, null, T, null)
+    runAt(after(T))
+    assert.equal(build(raw, null, T + 1, first).rev, 2)
+  })
+}
+
+for (const [what, at] of [['of the build time', (T: number) => T], ['of a time not known', () => null]] as const) {
+  test(`a signal ${what} that comes, goes or is of another target moves rev to 2`, () => {
+    const { raw, T, job, usage, signal } = failedRun(at)
+    const first = build(raw, null, T, null)
+    const other = '00000000-0000-4000-8000-0000000000ff'
+    job.id = other
+    usage.automationId = other
+    const moved = build(raw, null, T + 1, first)
+    assert.deepEqual([moved.rev, signal(moved).automationId], [2, other])
+    usage.usageSummary!.lastRunStatus = 'completed'
+    const gone = build(raw, null, T + 2, moved)
+    assert.deepEqual([gone.rev, signal(gone)], [3, undefined])
+    usage.usageSummary!.lastRunStatus = 'failed'
+    assert.equal(build(raw, null, T + 3, gone).rev, 4)
+  })
+}
+
 test('time alone moves rev when it makes a decision stale', () => {
   const { raw, baseTime } = loadRaw('hub')
   const asked = Object.values(raw.items!).flatMap((r) => r!.data!.items).filter((i) => i.status === 'needs_you')
