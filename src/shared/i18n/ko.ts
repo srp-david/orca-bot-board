@@ -177,7 +177,7 @@ export const ko = {
   'card.automationNone': '예정된 자동화가 없습니다',
   'card.automationIn': '{duration} 뒤',
   'card.automationDue': '곧',
-  'card.automationFailed': '마지막 실행 실패',
+  'card.automationFailed': '마지막 실행 실패 (추정)',
   'card.lastSaid': '마지막으로 한 말',
   'card.lastSaidNone': '아직 한 말이 없습니다',
   'item.needs_you': '결정 대기 {count}',

@@ -181,7 +181,7 @@ export const en: Record<MessageKey, string> = {
   'card.automationNone': 'No automation planned',
   'card.automationIn': 'in {duration}',
   'card.automationDue': 'due now',
-  'card.automationFailed': 'last run failed',
+  'card.automationFailed': 'last run failed (estimated)',
   'card.lastSaid': 'Said last',
   'card.lastSaidNone': 'Nothing said yet',
   'item.needs_you': 'Decisions {count}',

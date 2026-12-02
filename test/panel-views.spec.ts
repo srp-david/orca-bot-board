@@ -227,3 +227,19 @@ test('header: the same line is not written again, so a screen reader hears it on
   view.update(run({ type: 'lost' }), AT + 5 * SECOND)
   assert.equal(notice(view).textWrites, writes)
 })
+
+test('#17 AC-3: blocked and failed have the rules of what they count, as guesses; the other numbers have none', () => {
+  const board = scoreboard()
+  const titles = () => ['working', 'needsYou', 'blocked', 'failed'].map((kind) => board.el.byClass(`score-${kind}`)[0]!.getAttribute('title'))
+  board.update(withHub({}))
+  assert.deepEqual(titles(), [
+    null,
+    null,
+    '추정 기준: 에이전트의 상태가 막힘(권한 확인 등)',
+    '추정 기준: 마지막 실행 결과가 실패로 분류됨(이름에 fail·error·timeout)\n' +
+      '추정 기준: 감독 작업자의 상태가 실패이거나 주의 표시에 실패·중단이 있음(최근 24시간, 시각을 모르면 포함)',
+  ])
+  setLanguage('en')
+  board.update(withHub({}))
+  for (const title of titles().slice(2)) assert.match(title!, /^Estimated when: /)
+})

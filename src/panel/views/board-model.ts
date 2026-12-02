@@ -15,30 +15,49 @@ export type BotFacts = {
   agents: Agent[]
   items: Item[]
   automations: Automation[]
+  signals: Signal[]
   blocked: number
   failed: number
-  /** Signals that `blocked` and `failed` do not say already. */
+  /** Signals that no other badge, and no other screen, says already (design 6.5). */
   unusual: number
   /** The details above can be short of what was cut; `bot` and its counts are whole. */
   truncated: Snapshot['truncated']
 }
 
-const COUNTED_SIGNALS: readonly Signal['kind'][] = ['blocked-agent', 'failed-worker', 'failed-automation']
+export const FAILED_SIGNALS: readonly Signal['kind'][] = ['failed-automation', 'failed-worker']
+export const UNUSUAL_SIGNALS: readonly Signal['kind'][] = ['orphan-in-progress']
+
+export const ofKinds = (signals: readonly Signal[], kinds: readonly Signal['kind'][]): Signal[] => signals.filter((s) => kinds.includes(s.kind))
+
+/** With no signal at all though the score counts failures, the signals were cut to fit: the states tell what is left. */
+function signalsOf({ signals, score, agents, automations, builtAt }: Snapshot): readonly Signal[] {
+  if (signals.length > 0 || score.failed === 0) return signals
+  const runs = automations.filter((a) => a.lastRun === 'failed')
+  const workers = agents.filter((a) => a.kind === 'worker' && a.state === 'failed')
+  return [
+    ...runs.map((a): Signal => ({ kind: 'failed-automation', botId: a.botId, automationId: a.id, since: a.lastRunAt ?? builtAt })),
+    ...workers.map((a): Signal => ({ kind: 'failed-worker', botId: a.botId, agentKey: a.key, since: a.since ?? builtAt })),
+  ]
+}
 
 export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
   const agents = byBot(snapshot.agents)
   const items = byBot(snapshot.items)
   const automations = byBot(snapshot.automations)
-  const unusual = byBot(snapshot.signals.filter((s) => !COUNTED_SIGNALS.includes(s.kind)))
+  const signals = byBot(signalsOf(snapshot))
   return new Map(
     snapshot.bots.map((bot) => {
-      const its = { agents: agents.get(bot.id) ?? [], items: items.get(bot.id) ?? [], automations: automations.get(bot.id) ?? [] }
+      const its = {
+        agents: agents.get(bot.id) ?? [],
+        items: items.get(bot.id) ?? [],
+        automations: automations.get(bot.id) ?? [],
+        signals: signals.get(bot.id) ?? [],
+      }
       const blocked = its.agents.filter((a) => a.kind === 'agent' && a.state === 'blocked').length
-      const failed =
-        its.agents.filter((a) => a.kind === 'worker' && a.state === 'failed').length +
-        its.automations.filter((a) => a.lastRun === 'failed').length
+      const failed = ofKinds(its.signals, FAILED_SIGNALS).length
+      const unusual = ofKinds(its.signals, UNUSUAL_SIGNALS).length
       const state = stateOf(bot, blocked + failed > 0)
-      return [bot.id, { bot, state, ...its, blocked, failed, unusual: unusual.get(bot.id)?.length ?? 0, truncated: snapshot.truncated }]
+      return [bot.id, { bot, state, ...its, blocked, failed, unusual, truncated: snapshot.truncated }]
     }),
   )
 }
