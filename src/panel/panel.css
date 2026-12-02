@@ -231,7 +231,8 @@ button:hover {
   margin-top: 8px;
 }
 
-.graph-limited {
+.graph-limited,
+.list-partial {
   margin-bottom: 4px;
   color: var(--orca-muted-foreground);
 }

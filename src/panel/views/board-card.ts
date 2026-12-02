@@ -38,21 +38,26 @@ export function createBotCard(document: Document, id: string, { navigate }: Pick
 
   return {
     el,
-    update({ bot, agents, items, automations: its }, now) {
+    update({ bot, agents, items, automations: its, truncated }, now) {
       setText(name, bot.name)
-      doing.update(items.filter((i) => i.status === 'in_progress').map(itemText), 'card.nowNone')
+      doing.update(doingTexts(bot.counts.inProgress, items), truncated.items ? 'card.omitted' : 'card.nowNone')
       open.update(openItemTexts(bot.counts, items), 'card.openNone')
       const started = agents.filter((a) => a.kind === 'worker')
       const lines = workerOf(started.map((a) => a.key))
       for (const [i, worker] of started.entries()) lines[i].update(worker)
-      workers.update([], 'card.workersNone', lines.map((line) => line.el))
-      automations.update(automationTexts(its, now), 'card.automationNone')
+      workers.update([], truncated.agents ? 'card.omitted' : 'card.workersNone', lines.map((line) => line.el))
+      automations.update(automationTexts(its, now), truncated.automations ? 'card.omitted' : 'card.automationNone')
       lastSaid.update(bot.lastSaid === null ? [] : [bot.lastSaid], 'card.lastSaidNone')
     },
   }
 }
 
 const itemText = ({ number, title }: Item) => `#${number} ${title}`
+
+function doingTexts(count: number, items: readonly Item[]): string[] {
+  const listed = items.filter((i) => i.status === 'in_progress').map(itemText)
+  return count > listed.length ? [t('item.in_progress', { count }), ...listed, t('card.omitted')] : listed
+}
 
 const OPEN_STATUSES = [
   ['needs_you', 'needsYou'], ['in_progress', 'inProgress'], ['waiting', 'waiting'], ['planned', 'planned'],

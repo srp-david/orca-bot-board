@@ -1,7 +1,8 @@
 // The status list: a line for each bot, what needs the person first (docs/design.md 3.3).
-import { t } from '../../shared/i18n/index.ts'
+import type { Snapshot } from '../../protocol.ts'
+import { t, type MessageKey } from '../../shared/i18n/index.ts'
 import { element, keyed, setAttribute, setChildren, setText } from '../dom.ts'
-import type { PanelState } from '../store.ts'
+import type { BoardFilter, PanelState } from '../store.ts'
 import { createAgentLine } from './board-agent.ts'
 import { createBotCard } from './board-card.ts'
 import { listedBots, type BotFacts } from './board-model.ts'
@@ -14,9 +15,10 @@ export type BoardList = { el: HTMLElement; update(input: ListInput): void }
 const CARD_ID = 'list-card'
 
 export function createBoardList(document: Document, actions: NodeActions): BoardList {
+  const partial = element(document, 'p', { className: 'list-partial' })
   const rows = element(document, 'ul', { className: 'bot-rows', attributes: { role: 'list' } })
   const empty = element(document, 'p', { className: 'note' })
-  const el = element(document, 'div', { className: 'bot-list' }, [rows, empty])
+  const el = element(document, 'div', { className: 'bot-list' }, [partial, rows, empty])
   const card = createBotCard(document, CARD_ID, actions)
   const rowOf = keyed(createRow)
 
@@ -48,8 +50,18 @@ export function createBoardList(document: Document, actions: NodeActions): Board
       for (const [i, facts] of listed.entries()) shown[i].update(facts, input)
       setChildren(rows, shown.map((row) => row.el))
       setAttribute(rows, 'aria-label', t('board.list'))
+      const partialKey = partialKeyOf(input.state.boardFilter, input.state.snapshot?.truncated)
+      setText(partial, partialKey === null ? '' : t(partialKey))
+      partial.hidden = partialKey === null
       setText(empty, t('list.none'))
-      empty.hidden = listed.length > 0
+      empty.hidden = listed.length > 0 || partialKey !== null
     },
   }
+}
+
+function partialKeyOf(filter: BoardFilter, truncated: Snapshot['truncated'] | undefined): MessageKey | null {
+  if (filter === null || truncated === undefined) return null
+  const automations = filter.kind === 'failed' && truncated.automations
+  if (truncated.agents) return automations ? 'list.partialBoth' : 'list.partialAgents'
+  return automations ? 'list.partialAutomations' : null
 }

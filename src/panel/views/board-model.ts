@@ -17,6 +17,8 @@ export type BotFacts = {
   failed: number
   /** Signals that `blocked` and `failed` do not say already. */
   unusual: number
+  /** The details above can be short of what was cut; `bot` and its counts are whole. */
+  truncated: Snapshot['truncated']
 }
 
 const COUNTED_SIGNALS: readonly Signal['kind'][] = ['blocked-agent', 'failed-worker', 'failed-automation']
@@ -34,7 +36,7 @@ export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
         its.agents.filter((a) => a.kind === 'worker' && a.state === 'failed').length +
         its.automations.filter((a) => a.lastRun === 'failed').length
       const state = stateOf(bot, blocked + failed > 0)
-      return [bot.id, { bot, state, ...its, blocked, failed, unusual: unusual.get(bot.id)?.length ?? 0 }]
+      return [bot.id, { bot, state, ...its, blocked, failed, unusual: unusual.get(bot.id)?.length ?? 0, truncated: snapshot.truncated }]
     }),
   )
 }
