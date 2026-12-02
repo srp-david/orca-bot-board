@@ -68,22 +68,25 @@ export function isInsideDir(baseDir: string, target: string, platform: NodeJS.Pl
   return relative !== '' && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'
 }
 
+/** A folder to read from. Neither `root`, which holds it, nor anything below on the way to `dir` may be a link. */
+type Folder = { root: string; dir: string }
+
+const inVolume = (dir: string, platform: NodeJS.Platform): Folder => ({ root: pathOn(platform).parse(dir).root, dir })
+
 /** The places `findOrcaExe` looks for Orca in (design 12.2), less PATH: their folders of mascots. */
-function installedMascotDirs(platform: NodeJS.Platform, env: Env, home: string, execPath: string): string[] {
+function installedMascotFolders(platform: NodeJS.Platform, env: Env, home: string, execPath: string): Folder[] {
   const path = pathOn(platform)
-  const under = (folder: string, ...parts: string[]) => (isPinned(folder, platform) ? [path.join(folder, ...parts)] : [])
+  const under = (folder: string, ...parts: string[]) => (isPinned(folder, platform) ? [path.resolve(folder, ...parts)] : [])
   const appFolder = path.dirname(execPath)
-  const resources =
-    platform === 'darwin'
-      ? [...under(appFolder, '..', 'Resources'), '/Applications/Orca.app/Contents/Resources']
-      : under(appFolder, 'resources')
+  const installs = platform === 'darwin' ? [...under(appFolder, '..', '..'), '/Applications/Orca.app'] : under(appFolder)
   if (platform === 'win32') {
     const name = Object.keys(env).find((key) => key.toUpperCase() === 'LOCALAPPDATA')
     const set = name === undefined ? undefined : env[name]
     const localAppData = set ? [set] : under(home, 'AppData', 'Local')
-    resources.push(...localAppData.flatMap((folder) => under(folder, 'Programs', 'orca', 'resources')))
+    installs.push(...localAppData.flatMap((folder) => under(folder, 'Programs', 'orca')))
   }
-  return resources.map((folder) => path.join(folder, 'app.asar.unpacked', 'out', 'renderer', 'assets'))
+  const resources = platform === 'darwin' ? ['Contents', 'Resources'] : ['resources']
+  return installs.map((root) => ({ root, dir: path.join(root, ...resources, 'app.asar.unpacked', 'out', 'renderer', 'assets') }))
 }
 
 const MASCOT = /^mascot:([A-Z][0-9])$/
@@ -212,21 +215,35 @@ export function createAvatarsStore({
   env = process.env,
   home = homedir(),
   execPath = process.execPath,
-  mascotDirs = installedMascotDirs(platform, env, home, execPath),
+  mascotDirs,
 }: AvatarsOptions): AvatarsStore {
   const path = pathOn(platform)
+  const mascotFolders =
+    mascotDirs?.filter((d) => isPinned(d, platform)).map((d) => inVolume(path.resolve(d), platform)) ??
+    installedMascotFolders(platform, env, home, execPath)
+  const homeBotsDir = path.join(home, '.orca', 'bots')
   let metas = new Map<string, BotAvatarMeta>()
   let folderByUploadKey = new Map<string, string>()
   const cache = createLruPictureCache(MAX_CACHED_CHARS)
 
-  async function isPlainDir(dir: string): Promise<boolean> {
-    const stat = await fs.lstat(dir)
-    return !stat.isSymbolicLink() && stat.isDirectory()
+  function botFolder(dir: string): Folder {
+    return isInsideDir(homeBotsDir, dir, platform) ? { root: path.resolve(home), dir } : inVolume(dir, platform)
   }
 
-  async function readPlainFile(dir: string, name: string, maxBytes: number): Promise<Buffer | null> {
+  async function isPlainFolder({ root, dir }: Folder): Promise<boolean> {
+    if (!isInsideDir(root, dir, platform)) return false
+    const parts = path.relative(root, dir).split(path.sep)
+    for (let depth = 0; depth <= parts.length; depth++) {
+      const stat = await fs.lstat(path.join(root, ...parts.slice(0, depth)))
+      if (stat.isSymbolicLink() || !stat.isDirectory()) return false
+    }
+    return isInsideDir(await fs.realpath(root), await fs.realpath(dir), platform)
+  }
+
+  async function readPlainFile(folder: Folder, name: string, maxBytes: number): Promise<Buffer | null> {
+    const { dir } = folder
     const file = path.join(dir, name)
-    if (!isInsideDir(dir, file, platform)) return null
+    if (!isInsideDir(dir, file, platform) || !(await isPlainFolder(folder))) return null
     const stat = await fs.lstat(file)
     if (stat.isSymbolicLink() || !stat.isFile() || stat.size > maxBytes) return null
     if (!isInsideDir(await fs.realpath(dir), await fs.realpath(file), platform)) return null
@@ -236,7 +253,7 @@ export function createAvatarsStore({
 
   async function readMeta(botId: string, folder: string): Promise<BotAvatarMeta> {
     const meta = await orNull(async () => {
-      const bytes = (await isPlainDir(folder)) ? await readPlainFile(folder, 'bot.json', MAX_BOT_JSON_BYTES) : null
+      const bytes = await readPlainFile(botFolder(folder), 'bot.json', MAX_BOT_JSON_BYTES)
       if (bytes === null) return null
       const { id, avatar } = JSON.parse(decodeUtf8(bytes)) as { id?: unknown; avatar?: unknown }
       return id === botId ? metaOf(botId, avatar) : null
@@ -244,10 +261,10 @@ export function createAvatarsStore({
     return meta ?? { avatarKey: null }
   }
 
-  async function mascotIn(dir: string, fileName: RegExp): Promise<string | null> {
-    if (!(await isPlainDir(dir))) return null
-    for (const name of (await fs.readdir(dir)).filter((n) => fileName.test(n)).sort()) {
-      const bytes = await orNull(() => readPlainFile(dir, name, MAX_SVG_BYTES))
+  async function mascotIn(folder: Folder, fileName: RegExp): Promise<string | null> {
+    if (!(await isPlainFolder(folder))) return null
+    for (const name of (await fs.readdir(folder.dir)).filter((n) => fileName.test(n)).sort()) {
+      const bytes = await orNull(() => readPlainFile(folder, name, MAX_SVG_BYTES))
       if (bytes !== null && isSafeSvg(bytes)) return `data:image/svg+xml;base64,${bytes.toString('base64')}`
     }
     return null
@@ -255,15 +272,15 @@ export function createAvatarsStore({
 
   async function mascot(id: string): Promise<string | null> {
     const fileName = new RegExp(`^${id}-[A-Za-z0-9_-]{8}\\.svg$`)
-    for (const dir of mascotDirs.filter((d) => isPinned(d, platform)).map((d) => path.resolve(d))) {
-      const found = await orNull(() => mascotIn(dir, fileName))
+    for (const folder of mascotFolders) {
+      const found = await orNull(() => mascotIn(folder, fileName))
       if (found !== null) return found
     }
     return null
   }
 
   async function uploadIn(folder: string): Promise<string | null> {
-    const bytes = (await isPlainDir(folder)) ? await readPlainFile(folder, 'avatar.png', MAX_PNG_BYTES) : null
+    const bytes = await readPlainFile(botFolder(folder), 'avatar.png', MAX_PNG_BYTES)
     if (bytes === null || !bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)) return null
     return `data:image/png;base64,${bytes.toString('base64')}`
   }

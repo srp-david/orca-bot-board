@@ -1,6 +1,6 @@
 // Avatars (docs/design.md 12.3): which picture a bot has, and the pictures themselves.
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import { test } from 'node:test'
@@ -31,7 +31,7 @@ function rawWith(homes: Record<string, string[]>): RawInput {
 }
 
 type Bytes = string | Uint8Array
-type Entry = { text: Bytes; realpath?: string } | { dir: true } | { link: string } | { denied: true }
+type Entry = { text: Bytes; realpath?: string } | { dir: true; realpath?: string } | { link: string } | { denied: true }
 
 const codeError = (code: string) => Object.assign(new Error(code), { code })
 
@@ -41,9 +41,7 @@ function fakeFs(platform: NodeJS.Platform, entries: Record<string, Entry>) {
   const all = new Map<string, { path: string; entry: Entry }>()
   const put = (p: string, entry: Entry) => all.set(keyOf(p), { path: path.normalize(p), entry })
   for (const [p, entry] of Object.entries(entries)) {
-    for (let dir = path.dirname(p); dir !== path.dirname(dir); dir = path.dirname(dir)) {
-      if (!all.has(keyOf(dir))) put(dir, { dir: true })
-    }
+    for (let dir = path.dirname(p); !all.has(keyOf(dir)); dir = path.dirname(dir)) put(dir, { dir: true })
     put(p, entry)
   }
   const asked: string[] = []
@@ -383,6 +381,51 @@ test('AC-2: a bot folder that became a link after the sync is not read', async (
   assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null })
 })
 
+test('AC-2: a bot folder below a linked folder is not read', async () => {
+  for (const [platform, folder, linked] of [
+    ['win32', 'D:\\bots\\linked-parent\\bot-a', 'D:\\bots\\linked-parent'], ['win32', 'D:\\bots\\parent\\bot-a', 'D:\\bots'],
+    ['win32', '\\\\server\\share\\linked\\bot-a', '\\\\server\\share\\linked'], ['linux', '/bots/linked-parent/bot-a', '/bots/linked-parent'],
+    ['linux', '/bots/parent/bot-a', '/bots'],
+  ] as const) {
+    const at = platform === 'win32' ? win32.join : posix.join
+    const { fs, put } = fakeFs(platform, { [at(folder, 'bot.json')]: botJson('upload:v1'), [at(folder, 'avatar.png')]: { text: png() } })
+    const store = storeOn(platform, fs)
+    await store.sync(rawWith({ [BOT]: [folder] }))
+    assert.deepEqual(store.current().get(BOT), { avatarKey: upload('v1') }, folder)
+    put(linked, { link: platform === 'win32' ? 'E:\\elsewhere' : '/elsewhere' })
+    assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null }, `avatar.png below ${linked}`)
+    await store.sync(rawWith({ [BOT]: [folder] }))
+    assert.deepEqual(store.current().get(BOT), NONE, `bot.json below ${linked}`)
+  }
+})
+
+test('AC-2: in .orca/bots of the home folder no folder from the home folder down may be a link, and those above it may', async () => {
+  const metaWith = async (folder: string, linked: string) => {
+    const { fs } = fakeFs('linux', { [linked]: { link: '/elsewhere' }, [`${folder}/bot.json`]: botJson('mascot:A1') })
+    const store = createAvatarsStore({ platform: 'linux', fs, home: '/homes/user/', mascotDirs: [] })
+    await store.sync(rawWith({ [BOT]: [folder] }))
+    return store.current().get(BOT)
+  }
+  const folder = '/homes/user/.orca/bots/team/bot-a'
+  assert.deepEqual(await metaWith(folder, '/homes'), { avatarKey: 'mascot:A1' })
+  for (const linked of ['/homes/user', '/homes/user/.orca', '/homes/user/.orca/bots', '/homes/user/.orca/bots/team', folder]) {
+    assert.deepEqual(await metaWith(folder, linked), NONE, linked)
+  }
+  for (const elsewhere of ['/homes/user/bots/bot-a', '/homes/user/.orca/bots-2/bot-a', '/homes/user/.orca/bots/../bot-a']) {
+    assert.deepEqual(await metaWith(elsewhere, '/homes'), NONE, elsewhere)
+  }
+})
+
+test('AC-2, AC-3: a bot folder that is really outside the folder it was looked for in is not read', async () => {
+  const { fs } = fakeFs('win32', {
+    'D:\\demo\\hub': { dir: true, realpath: 'E:\\elsewhere' },
+    'D:\\demo\\hub\\bot.json': { ...botJson('mascot:A1'), realpath: 'E:\\elsewhere\\bot.json' },
+  })
+  const store = storeOn('win32', fs)
+  await store.sync(rawWith({ [BOT]: ['D:\\demo\\hub'] }))
+  assert.deepEqual(store.current().get(BOT), NONE)
+})
+
 test('AC-2: only the key a bot has now answers its picture; another version, bot or kind is null', async () => {
   const { fs, asked, put } = fakeFs('linux', {
     [`${HOME}/bot.json`]: botJson('upload:v1'), [`${HOME}/avatar.png`]: { text: png(12, 1) },
@@ -540,9 +583,9 @@ test('AC-2, AC-3: on Windows a file that is really outside the bot folder is not
 
 const ASSETS = ['app.asar.unpacked', 'out', 'renderer', 'assets']
 
-async function mascotInstalledAt(dir: string, where: { platform: NodeJS.Platform; env?: Env; home?: string; execPath: string }) {
+async function mascotInstalledAt(dir: string, where: { platform: NodeJS.Platform; env?: Env; home?: string; execPath: string }, extra: Record<string, Entry> = {}) {
   const at = where.platform === 'win32' ? win32.join : posix.join
-  const { fs } = fakeFs(where.platform, { [at(dir, ...ASSETS, 'A1-01234567.svg')]: { text: '<svg/>' } })
+  const { fs } = fakeFs(where.platform, { [at(dir, ...ASSETS, 'A1-01234567.svg')]: { text: '<svg/>' }, ...extra })
   return (await createAvatarsStore({ env: {}, home: '', ...where, fs }).get(['mascot:A1']))['mascot:A1']
 }
 
@@ -558,6 +601,33 @@ test('AC-5: mascots are found beside the running app or in the default install o
   assert.equal(await mascotInstalledAt('/Applications/Orca.app/Contents/Resources', mac), svg)
 })
 
+test('AC-2: of an installed Orca no folder from its own down to the mascots may be a link, and those above it may', async () => {
+  const win = { platform: 'win32', execPath: 'D:\\demo\\orca\\Orca.exe', home: 'D:\\demo\\home' } as const
+  const mac = { platform: 'darwin', execPath: '/demo/Orca.app/Contents/MacOS/Orca' } as const
+  const installs = [
+    ['D:\\demo', ['orca', 'resources'], win],
+    ['E:\\local\\Programs', ['orca', 'resources'], { ...win, env: { LOCALAPPDATA: 'E:\\local' } }],
+    ['D:\\demo\\home\\AppData\\Local\\Programs', ['orca', 'resources'], win],
+    ['/demo', ['orca', 'resources'], { platform: 'linux', execPath: '/demo/orca/orca' }],
+    ['/demo', ['Orca.app', 'Contents', 'Resources'], mac],
+    ['/Applications', ['Orca.app', 'Contents', 'Resources'], mac],
+  ] as const
+  for (const [above, below, where] of installs) {
+    const path = where.platform === 'win32' ? win32 : posix
+    const resources = path.join(above, ...below)
+    const withLink = (linked: string) => mascotInstalledAt(resources, where, { [linked]: { link: path.parse(linked).root + 'elsewhere' } })
+    assert.equal(await withLink(above), 'data:image/svg+xml;base64,PHN2Zy8+', above)
+    const parts = [...below, ...ASSETS]
+    for (const i of parts.keys()) {
+      const linked = path.join(above, ...parts.slice(0, i + 1))
+      assert.equal(await withLink(linked), null, linked)
+    }
+  }
+  const assets = win32.join('D:\\demo\\orca\\resources', ...ASSETS)
+  const moved = { [assets]: { dir: true, realpath: 'E:\\x' }, [win32.join(assets, 'A1-01234567.svg')]: { text: '<svg/>', realpath: 'E:\\x\\A1-01234567.svg' } } as const
+  assert.equal(await mascotInstalledAt('D:\\demo\\orca\\resources', win, moved), null, 'really outside the install')
+})
+
 test('AC-5: with Orca nowhere to be found, or its place not pinned down, mascots are null', async () => {
   assert.equal(await mascotInstalledAt('/demo/elsewhere', { platform: 'linux', execPath: '/demo/orca/orca' }), null)
   assert.equal(await mascotInstalledAt('/Applications/Orca.app/Contents/Resources', { platform: 'linux', execPath: '/demo/orca/orca' }), null)
@@ -570,7 +640,7 @@ test('AC-5: with Orca nowhere to be found, or its place not pinned down, mascots
 })
 
 async function withTempDir(run: (dir: string) => Promise<void>) {
-  const dir = mkdtempSync(join(tmpdir(), 'avatars-'))
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'avatars-')))
   try {
     await run(dir)
   } finally {
@@ -613,6 +683,34 @@ test('AC-2: on the real file system a linked bot folder or mascot folder is not 
       await store.sync(rawWith({ [BOT]: [folder] }))
       assert.deepEqual([store.current().get(BOT), await store.get(['mascot:A1'])], [meta, { 'mascot:A1': svg }])
     }
+  })
+})
+
+test('AC-2: on the real file system a bot folder or mascot folder below a linked folder is not read', async () => {
+  await withTempDir(async (dir) => {
+    const real = join(dir, 'real')
+    const parent = join(dir, 'parent')
+    const folder = join(parent, 'bot-a')
+    mkdirSync(folder, { recursive: true })
+    writeFileSync(join(folder, 'bot.json'), JSON.stringify({ id: BOT, avatar: 'upload:v1' }))
+    writeFileSync(join(folder, 'avatar.png'), png())
+    writeFileSync(join(folder, 'A1-01234567.svg'), '<svg/>')
+    const newStore = () => createAvatarsStore({ platform: process.platform, mascotDirs: [folder] })
+    const keys = [upload('v1'), 'mascot:A1']
+    const raw = rawWith({ [BOT]: [folder] })
+
+    const before = newStore()
+    await before.sync(raw)
+    const syncedOnly = newStore()
+    await syncedOnly.sync(raw)
+    assert.deepEqual(await before.get(keys), { [upload('v1')]: pngUri(png()), 'mascot:A1': 'data:image/svg+xml;base64,PHN2Zy8+' })
+
+    renameSync(parent, real)
+    symlinkSync(real, parent, 'junction')
+    assert.deepEqual(await syncedOnly.get(keys), { [upload('v1')]: null, 'mascot:A1': null })
+    const after = newStore()
+    await after.sync(raw)
+    assert.deepEqual(after.current().get(BOT), NONE)
   })
 })
 
