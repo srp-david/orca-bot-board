@@ -922,6 +922,37 @@ test('#9 AC-6: pictures of decisions are asked for only while the decisions are 
   assert.equal(asked().length, 2)
 })
 
+test('#9 AC-6: what an answer left out is not asked for after the decisions were left, but when they are shown again', async () => {
+  const answers: ((answer: unknown) => void)[] = []
+  const p = await open({
+    snapshot: withAvatars(1, ['mascot:A1', 'mascot:A2']),
+    answers: { 'avatar.get': () => new Promise((resolve) => answers.push(resolve)) },
+  })
+  const asked = () => p.named('avatar.get').map((r) => (r.args[0] as { keys: string[] }).keys)
+  const [decisionsTab, boardTab] = p.root.byRole('tab')
+  assert.deepEqual(asked(), [['mascot:A1', 'mascot:A2']])
+  boardTab.click()
+  answers[0]!({ avatars: { 'mascot:A1': PICTURE } })
+  await p.clock.advance(60 * SECOND)
+  assert.deepEqual(asked(), [['mascot:A1', 'mascot:A2']], 'nothing for a tab that is not shown')
+
+  decisionsTab.click()
+  await p.clock.advance(0)
+  assert.deepEqual(asked(), [['mascot:A1', 'mascot:A2'], ['mascot:A2']])
+})
+
+test('#9: what an answer left out is not asked for after the panel was closed', async () => {
+  let answerPictures: (answer: unknown) => void = () => undefined
+  const p = await open({
+    snapshot: withAvatars(1, ['mascot:A1', 'mascot:A2']),
+    answers: { 'avatar.get': () => new Promise((resolve) => (answerPictures = resolve)) },
+  })
+  p.panel.dispose()
+  answerPictures({ avatars: { 'mascot:A1': PICTURE } })
+  await p.clock.advance(0)
+  assert.equal(p.named('avatar.get').length, 1)
+})
+
 test('#9 AC-6: a stored tab other than the decisions asks for no picture of them', async () => {
   const p = await open({ ui: { ...UI, tab: 'board' }, snapshot: withAvatars(1, ['mascot:A1']) })
   p.worker.snapshot = withAvatars(2, ['mascot:B1'])

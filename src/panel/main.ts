@@ -49,8 +49,11 @@ export function bootPanel(env: PanelEnv): Panel {
     refresh: () => void worker.refresh(),
   })
   const avatars = createPanelAvatarCache({
-    fetchAvatars: async (keys) =>
-      (await orca.plugin.request('avatar.get', { keys: [...keys] })) as unknown as { avatars: Record<string, string | null> },
+    // Also called for what an answer left out, when another tab may be shown: those keys wait for the decisions.
+    fetchAvatars: async (keys) => {
+      if (disposed || state.ui.tab !== 'decisions') return { avatars: {} }
+      return (await orca.plugin.request('avatar.get', { keys: [...keys] })) as unknown as { avatars: Record<string, string | null> }
+    },
   })
   const decisions = createDecisions(document, {
     now: () => env.now(),
