@@ -151,7 +151,6 @@ export const en: Record<MessageKey, string> = {
   'agent.state.failed': 'failed',
   'agent.state.unknown': 'unknown',
   'agent.go': '· go there',
-  'flows.summary': 'Recent mail: {count}',
   'flows.empty': 'No recent mail',
   'flows.hour': 'Last hour: {handoff} handoffs · {question} questions · {status} reports · {worker_done} done',
   'flows.hourOther': '{hour} · {count} other',

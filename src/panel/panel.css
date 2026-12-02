@@ -757,6 +757,51 @@ button:hover {
   cursor: default;
 }
 
+/* Recent flows (docs/design.md 3.4) */
+
+.flow-summary {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.flow-list {
+  margin-top: 6px;
+}
+
+.flow-arrow,
+.flow-first,
+.flow-mail .item-number {
+  color: var(--orca-muted-foreground);
+}
+
+.flow-bot {
+  padding: 0 4px;
+  margin-inline-start: -4px;
+  font-weight: 600;
+}
+
+.flow-bot:disabled {
+  color: var(--orca-muted-foreground);
+  background: transparent;
+  cursor: default;
+}
+
+.flow-run-toggle {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  width: 100%;
+  padding-inline: 0;
+  font-weight: 600;
+  text-align: start;
+}
+
+.flow-run-mails {
+  margin-inline-start: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--orca-border);
+}
+
 /* Motion (docs/design.md 14) */
 
 html[data-animations="off"] *,

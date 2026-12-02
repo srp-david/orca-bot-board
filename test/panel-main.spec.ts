@@ -759,6 +759,39 @@ test('the board is placed again when the panel is resized, until the panel is cl
   assert.equal(left(), wide)
 })
 
+test('#12: the flows tab shows the recent mail, and its time and summary count on while the panel is drawn', async () => {
+  const p = await open({ ui: { ...UI, tab: 'flows' } })
+  const text = () => p.shownPanel().visibleText()
+  assert.match(text(), /^지난 1시간: 위임 5 · 질의 0 · 보고 3 · 완료 1 bot-c → hub 보고 4분 전 .* 최근 9건 기준$/)
+  await p.clock.advance(60 * SECOND)
+  assert.match(text(), /bot-c → hub 보고 5분 전/)
+  await p.clock.advance(20 * 60 * SECOND)
+  assert.match(text(), /^지난 1시간: 위임 4 · /)
+})
+
+test('#12 AC-3: the name of a bot in the flows asks the worker to navigate, by id only', async () => {
+  const p = await open({ ui: { ...UI, tab: 'flows' }, answers: { navigate: () => ({ how: 'workspace' }) } })
+  p.shownPanel().buttons('bot-c')[0].click()
+  await p.clock.advance(0)
+  assert.deepEqual(p.named('navigate').map((r) => r.args), [[{ target: { kind: 'bot', botId: hub.bots[3].id } }]])
+  assert.equal(p.notice(), '')
+})
+
+test('#12 AC-2: an unfolded run stays unfolded over a new snapshot and over another tab', async () => {
+  const [first] = hub.flows
+  const again = (id: string) => ({ ...first, id, subject: id })
+  const p = await open({ ui: { ...UI, tab: 'flows' }, snapshot: { ...hub, flows: [again('again'), ...hub.flows] } })
+  const toggle = () => p.shownPanel().byClass('flow-run-toggle')[0]
+  toggle().click()
+  p.worker.snapshot = { ...hub, rev: 2, flows: [again('newest'), again('again'), ...hub.flows] }
+  await p.post('snapshot.changed', { rev: 2 })
+  p.root.byRole('tab')[1].click()
+  p.root.byRole('tab')[2].click()
+  assert.equal(toggle().getAttribute('aria-expanded'), 'true')
+  assert.match(p.shownPanel().visibleText(), /bot-c → hub 보고 3건/)
+  assert.equal(p.shownPanel().byClass('flow-mail').filter((m) => m.shown()).length, 11)
+})
+
 const HISTORY = { events: [{ id: 'e1', at: hub.builtAt, kind: 'made', actor: 'hub', text: 'made it' }], more: false }
 const firstCard = (p: Awaited<ReturnType<typeof open>>) => p.root.byClass('decision-card')[0]!
 
@@ -770,7 +803,8 @@ test('#9: the decisions tab shows the decisions, and the other tabs are as they 
   assert.equal(p.shownPanel().byClass('bot-node').filter((node) => node.shown()).length, hub.bots.length)
   assert.equal(p.shownPanel().byClass('decision-card').length, 0)
   p.root.byRole('tab')[2].click()
-  assert.match(p.shownPanel().visibleText(), /준비 중/)
+  assert.equal(p.shownPanel().byClass('flow-mail').length, hub.flows.length)
+  assert.doesNotMatch(p.shownPanel().visibleText(), /준비 중/)
   assert.equal(p.shownPanel().byClass('decision-card').length, 0)
 })
 

@@ -149,7 +149,6 @@ export const ko = {
   'agent.state.failed': '실패',
   'agent.state.unknown': '알 수 없음',
   'agent.go': '· 이동',
-  'flows.summary': '최근 메일 {count}건',
   'flows.empty': '최근에 오간 메일이 없습니다',
   'flows.hour': '지난 1시간: 위임 {handoff} · 질의 {question} · 보고 {status} · 완료 {worker_done}',
   'flows.hourOther': '{hour} · 기타 {count}',
