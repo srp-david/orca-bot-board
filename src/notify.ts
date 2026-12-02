@@ -106,8 +106,9 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
     if (stored === 'newer') return
     const now = clock.now()
     for (const [key, at] of stored) {
+      const told = sentAt.get(key) ?? at
       if (at <= now) lastSentAt = Math.max(lastSentAt, at)
-      sentAt.set(key, Math.max(sentAt.get(key) ?? at, at))
+      sentAt.set(key, at <= now ? Math.max(told, at) : told)
     }
   }
 

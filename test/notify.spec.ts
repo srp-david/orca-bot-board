@@ -353,26 +353,28 @@ test('#20 AC-3: what was told before the storage could be read is saved by a lat
   assert.equal(n.shown().length + again.shown().length, 1)
 })
 
-test('#20 AC-2: an older time read late does not replace the time told, so the ten minutes go on over a restart', async () => {
-  const key = `${first!.uid}:${first!.question!.eventId}`
-  const n = await startUnread({ schema: 1, sent: { [key]: T0 - LATER } })
-  await n.notifier.check(hub(), settingsOf())
-  await n.notifier.idle()
-  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [key]: T0 } })
-  await n.notifier.check(hub(0, 14), settingsOf())
-  assert.equal(n.shown().length, 1, 'held in the same session too')
+for (const [what, storedAt] of [['an older', T0 - LATER], ['a future', T0 + LATER]] as const) {
+  test(`#20 AC-2: ${what} time read late does not replace the time told, so the ten minutes go on over a restart`, async () => {
+    const key = `${first!.uid}:${first!.question!.eventId}`
+    const n = await startUnread({ schema: 1, sent: { [key]: storedAt } })
+    await n.notifier.check(hub(), settingsOf())
+    await n.notifier.idle()
+    assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [key]: T0 } })
+    await n.notifier.check(hub(0, 14), settingsOf())
+    assert.equal(n.shown().length, 1, 'held in the same session too')
 
-  const again = start(n.host.storage.get('notify.v1'))
-  const check = () => again.notifier.check(staleOnly(hub(0, 14), second!.uid), settingsOf())
-  await again.clock.advance(2000)
-  await check()
-  await again.clock.advance(10 * MINUTE - 1 - 2000)
-  await check()
-  assert.deepEqual(again.shown(), [], 'held at 599,999 ms')
-  await again.clock.advance(1)
-  await check()
-  assert.equal(again.shown().length, 1, 'told at 600,000 ms')
-})
+    const again = start(n.host.storage.get('notify.v1'))
+    const check = () => again.notifier.check(staleOnly(hub(0, 14), second!.uid), settingsOf())
+    await again.clock.advance(2000)
+    await check()
+    await again.clock.advance(10 * MINUTE - 1 - 2000)
+    await check()
+    assert.deepEqual(again.shown(), [], 'held at 599,999 ms')
+    await again.clock.advance(1)
+    await check()
+    assert.equal(again.shown().length, 1, 'told at 600,000 ms')
+  })
+}
 
 test('#20: what is not saved yet is not a reason to read the storage while nothing may be told', async () => {
   for (const patch of [{ notifyStaleDecisions: false }, { demoData: true }]) {
