@@ -154,7 +154,7 @@ export function createFixtureReader(clock: FakeClock, fixture: Fixture, options:
   const calls: ReaderCall[] = []
   let failing = false
   let inFlight = 0
-  const pluginList: Result = { ok: true, data: { ok: true, result: { plugins: [{ key: 'local.bot-board', status: 'running' }] } } }
+  const pluginList: Result = { ok: true, data: { ok: true, result: { plugins: [{ pluginKey: 'local.bot-board', status: 'running' }] } } }
   return {
     calls,
     inFlight: () => inFlight,

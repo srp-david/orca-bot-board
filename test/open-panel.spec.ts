@@ -6,7 +6,6 @@ import { createPanelToggle, ownPluginKey } from '../src/open-panel.ts'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 
-/** `orca plugin list --json` as this test supposes it: an envelope around `plugins`. */
 const pluginList = (plugins: object[]): Result => ({ ok: true, data: { ok: true, result: { plugins } } })
 
 function setup(options: { visible?: boolean; list?: Result; open?: Result } = {}) {
@@ -18,7 +17,7 @@ function setup(options: { visible?: boolean; list?: Result; open?: Result } = {}
     reader: {
       async read(query) {
         reads.push(query)
-        if (query.kind === 'plugin.list') return options.list ?? pluginList([{ key: 'local.bot-board', status: 'running' }])
+        if (query.kind === 'plugin.list') return options.list ?? pluginList([{ pluginKey: 'local.bot-board', status: 'running' }])
         if (query.kind === 'plugin.open') return options.open ?? { ok: true, data: { ok: true, result: {} } }
         throw new Error(`unexpected ${query.kind}`)
       },
@@ -42,6 +41,25 @@ test('not visible: finds its own key once, then opens its board panel', async ()
   assert.deepEqual(actions, [])
 })
 
+for (const status of ['running', 'idle']) {
+  test(`${status}: the plugin is opened by its pluginKey, once looked up`, async () => {
+    const { toggle, reads } = setup({
+      list: pluginList([
+        { pluginKey: 'acme.todos', status: 'running' },
+        { pluginKey: 'store.bot-board', status: 'disabled' },
+        { pluginKey: 'local.bot-board', status },
+      ]),
+    })
+    assert.equal(await toggle.toggle(), 'opened')
+    assert.equal(await toggle.toggle(), 'opened')
+    assert.deepEqual(reads, [
+      { kind: 'plugin.list' },
+      { kind: 'plugin.open', key: 'local.bot-board' },
+      { kind: 'plugin.open', key: 'local.bot-board' },
+    ])
+  })
+}
+
 test('visible: closes the right sidebar and reads nothing', async () => {
   const { toggle, reads, actions } = setup({ visible: true })
   assert.equal(await toggle.toggle(), 'closed')
@@ -50,7 +68,7 @@ test('visible: closes the right sidebar and reads nothing', async () => {
 })
 
 test('no key of its own, or a failed open, is a failure; a failed open forgets the key', async () => {
-  const none = setup({ list: pluginList([{ key: 'acme.todos', status: 'running' }]) })
+  const none = setup({ list: pluginList([{ pluginKey: 'acme.todos', status: 'running' }]) })
   assert.equal(await none.toggle.toggle(), 'failed')
   assert.deepEqual(none.reads, [{ kind: 'plugin.list' }])
 
@@ -64,12 +82,13 @@ test('no key of its own, or a failed open, is a failure; a failed open forgets t
 })
 
 test('ownPluginKey: the one key ending in .bot-board, a running or idle one first', () => {
-  assert.equal(ownPluginKey({ ok: true, result: { plugins: [{ key: 'acme.todos' }, { key: 'local.bot-board' }] } }), 'local.bot-board')
+  assert.equal(ownPluginKey({ ok: true, result: { plugins: [{ pluginKey: 'acme.todos' }, { pluginKey: 'local.bot-board' }] } }), 'local.bot-board')
   assert.equal(
-    ownPluginKey({ ok: true, result: { plugins: [{ key: 'local.bot-board', status: 'disabled' }, { key: 'store.bot-board', status: 'idle' }] } }),
+    ownPluginKey({ ok: true, result: { plugins: [{ pluginKey: 'local.bot-board', status: 'disabled' }, { pluginKey: 'store.bot-board', status: 'idle' }] } }),
     'store.bot-board',
   )
-  assert.equal(ownPluginKey({ ok: true, result: { plugins: [{ key: 'x.bot-board --json' }, { key: 'Local.bot-board' }, { key: 7 }] } }), null)
+  assert.equal(ownPluginKey({ ok: true, result: { plugins: [{ pluginKey: 'x.bot-board --json' }, { pluginKey: 'Local.bot-board' }, { pluginKey: 7 }] } }), null)
+  assert.equal(ownPluginKey({ ok: true, result: { plugins: [{ key: 'local.bot-board', status: 'running' }] } }), null, 'only pluginKey names a plugin')
   assert.equal(ownPluginKey({ ok: true, result: {} }), null)
   assert.equal(ownPluginKey('not json'), null)
   assert.equal(ownPluginKey(null), null)

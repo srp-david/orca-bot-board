@@ -22,15 +22,15 @@ const OWN_KEY = /^[a-z0-9][a-z0-9._-]{0,80}\.bot-board$/
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 /**
- * This plugin's key in `orca plugin list --json` (`result.plugins[].key`), or null. Of several
+ * This plugin's key in `orca plugin list --json` (`result.plugins[].pluginKey`), or null. Of several
  * matches (an installed copy and a development folder), a running or idle one goes first.
  */
 export function ownPluginKey(output: unknown): string | null {
   const plugins = isRecord(output) && isRecord(output.result) ? output.result.plugins : undefined
   if (!Array.isArray(plugins)) return null
-  const own = plugins.filter(isRecord).filter((p) => typeof p.key === 'string' && OWN_KEY.test(p.key))
+  const own = plugins.filter(isRecord).filter((p) => typeof p.pluginKey === 'string' && OWN_KEY.test(p.pluginKey))
   const live = own.find((p) => p.status === 'running' || p.status === 'idle')
-  return ((live ?? own[0])?.key as string | undefined) ?? null
+  return ((live ?? own[0])?.pluginKey as string | undefined) ?? null
 }
 
 export function createPanelToggle(deps: PanelToggleDeps): PanelToggle {
