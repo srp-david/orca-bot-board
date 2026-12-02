@@ -121,3 +121,23 @@ test('blocked-agent: only a workspace agent that is blocked', () => {
   for (const state of ['working', 'waiting', 'done', 'failed', 'unknown'] as const) assert.deepEqual(detect({ agents: [agent({ state })] }), [], state)
   assert.deepEqual(detect({ agents: [worker({ state: 'blocked' })] }), [])
 })
+
+test('long-waiting: it waits exactly 24 hours, then one millisecond more', () => {
+  const at = (age: number) => detect({ items: [item({ status: 'waiting', wait: { text: 'for a reply', at: NOW - age } })] })
+  assert.deepEqual(at(86_400_000), [])
+  assert.deepEqual(at(86_400_001), [{ kind: 'long-waiting', botId: 'bot-1', itemUid: 'item-1', since: NOW - 86_400_001 }])
+})
+
+test('long-waiting: the start of the wait counts, not the last activity; without one the last activity does', () => {
+  const waits = (wait: Item['wait'], lastActivityAt: number) => detect({ items: [item({ status: 'waiting', wait, lastActivityAt })] }).map((s) => s.since)
+  assert.deepEqual(waits({ text: '', at: NOW - MINUTE }, NOW - 90_000_000), [])
+  assert.deepEqual(waits({ text: '', at: NOW - 90_000_000 }, NOW), [NOW - 90_000_000])
+  assert.deepEqual(waits(null, NOW - 86_400_000), [])
+  assert.deepEqual(waits(null, NOW - 86_400_001), [NOW - 86_400_001])
+})
+
+test('long-waiting: only an item that waits', () => {
+  for (const status of ['needs_you', 'in_progress', 'planned'] as const) {
+    assert.deepEqual(detect({ items: [item({ status, wait: { text: '', at: NOW - 90_000_000 } })] }), [], status)
+  }
+})

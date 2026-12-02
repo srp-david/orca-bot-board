@@ -63,6 +63,13 @@ function blockedAgents({ agents, now }: SignalInput): Signal[] {
     .map((a) => ({ kind: 'blocked-agent', botId: a.botId, agentKey: a.key, since: a.since ?? now }))
 }
 
+function longWaiting({ items, now }: SignalInput): Signal[] {
+  return items
+    .filter((i) => i.status === 'waiting')
+    .map((i): Signal => ({ kind: 'long-waiting', botId: i.botId, itemUid: i.uid, since: i.wait?.at ?? i.lastActivityAt }))
+    .filter((s) => isOlder(now, s.since, DAY))
+}
+
 export function detectSignals(input: SignalInput): Signal[] {
-  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input), ...failedWorkers(input), ...blockedAgents(input)]
+  return [staleNeedsYou, orphanInProgress, failedAutomations, failedWorkers, blockedAgents, longWaiting].flatMap((detect) => detect(input))
 }
