@@ -117,7 +117,6 @@ test('no local path is in any text of the answer', () => {
   assert.equal(answer.questionText, 'open ~ or https://example.com/a')
 })
 
-/** The question of the first needs-you item of the hub demo, as build() shows `text`. */
 function asBuildShows(text: string): string {
   const { raw, baseTime } = loadRaw('hub')
   const item = Object.values(raw.items!).flatMap((read) => read!.data!.items).find((i) => i.status === 'needs_you')!

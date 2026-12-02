@@ -74,7 +74,6 @@ function actorOf(actor: RawItemEventActor | null, botNames: ReadonlyMap<string, 
   return (actor.botId === null ? undefined : botNames.get(actor.botId)) ?? 'bot'
 }
 
-/** `botNames` are the names the panel knows the bots by, by bot id. */
 export function itemHistoryOf(show: RawBotItemShow, botNames: ReadonlyMap<string, string>): ItemHistoryAnswer {
   const { item, nextCursor } = show
   const events = [...show.events].sort((a, b) => a.at - b.at).slice(-MAX_EVENTS).map((event): HistoryEvent => {

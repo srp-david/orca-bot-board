@@ -178,7 +178,6 @@ export class FakeDocument {
     removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
   }
   selected: FakeElement | null = null
-  /** What each copy put on the clipboard; `copyWorks` false is a frame that may not copy. */
   readonly copied: string[] = []
   copyWorks = true
   readonly documentElement = new FakeElement('html', this)

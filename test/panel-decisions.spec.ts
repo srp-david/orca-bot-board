@@ -24,7 +24,6 @@ const item = (uid: string, change: Partial<Item> = {}): Item => ({
   question: null, wait: null, links: [], lastActivityAt: AT - MINUTE, createdAt: AT - HOUR, related: [], ...change,
 })
 
-/** Lets what was promised so far come back. */
 const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 type HistoryCall = { botId: string; number: number; answer(answer: Partial<ItemHistoryAnswer>): Promise<void>; fail(): Promise<void> }

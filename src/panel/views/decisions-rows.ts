@@ -4,7 +4,6 @@ export type Part = { className: string; text: string }
 export type Row = { head: readonly Part[]; at: number; body: readonly Part[] }
 export type Rows = { update(rows: readonly Row[], now: number): void }
 
-/** Rows of text in `list`, each with how long ago its `at` was, which counts on between fills. */
 export function createRows(document: Document, list: HTMLElement, timeText: (ms: number) => string): Rows {
   const fill = createFilled(list)
   let times: { el: HTMLElement; at: number }[] = []

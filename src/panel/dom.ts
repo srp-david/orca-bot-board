@@ -91,7 +91,6 @@ export function createFilled(el: HTMLElement): (shown: unknown, build: () => rea
 
 export type Toggle = { el: HTMLButtonElement; update(label: string, open: boolean, count?: string): void }
 
-/** A button that shows and hides `controlled`. */
 export function createToggle(document: Document, className: string, controlled: HTMLElement, onToggle: () => void): Toggle {
   const glyph = element(document, 'span', { attributes: { 'aria-hidden': 'true' } })
   const name = element(document, 'span')

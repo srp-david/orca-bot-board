@@ -13,7 +13,6 @@ export type CardDeps = {
   now(): number
 }
 
-/** How long a card says what a press came to. */
 const SAID_MS = 3_000
 
 export type CardView = {
@@ -26,7 +25,6 @@ export type CardView = {
 
 export type Card = { el: HTMLElement; update(view: CardView): void }
 
-/** `id` is this card's own, for the ids of its parts. */
 export function createCard(document: Document, id: string, deps: CardDeps): Card {
   const avatar = element(document, 'span', { className: 'avatar', attributes: { 'aria-hidden': 'true' } })
   const name = element(document, 'span', { className: 'bot-name' })
