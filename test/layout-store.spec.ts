@@ -8,6 +8,8 @@ import {
   SAVE_DEBOUNCE_MS,
   type LayoutClock,
   type LayoutStorage,
+  type LayoutStore,
+  type SaveState,
 } from '../src/board/layout-store.ts'
 import {
   BOT_EXPIRE_MS,
@@ -831,21 +833,21 @@ test('AC-6 (#15): each write of the layout tells its rev and whether it failed; 
     await set(key, value)
   }
   const states: { rev: number; failed: boolean }[] = []
-  const stop = store.onSaveState((state) => states.push(state))
+  const stop = store.onSaveState(({ rev, failed }) => states.push({ rev, failed }))
   const edit = async (name: string) => {
     const res = await store.apply((await store.load()).rev, { kind: 'groupCreate', name }, CTX)
     assert.ok(res.ok)
   }
 
   await edit('one')
-  assert.deepEqual([states, store.saveFailed()], [[], false], 'not written yet')
+  assert.deepEqual([states, store.lastSave()?.failed === true], [[], false], 'not written yet')
   await advance(SAVE_DEBOUNCE_MS)
   await tick()
-  assert.deepEqual([states, store.saveFailed()], [[{ rev: 1, failed: true }], true])
+  assert.deepEqual([states, store.lastSave()?.failed === true], [[{ rev: 1, failed: true }], true])
   assert.deepEqual([groupNames(await store.load()), data.has(LAYOUT_STORAGE_KEY)], [['one'], false])
 
   await edit('two')
-  assert.equal(store.saveFailed(), true, 'accepting an edit writes nothing yet')
+  assert.equal(store.lastSave()?.failed === true, true, 'accepting an edit writes nothing yet')
   await advance(SAVE_DEBOUNCE_MS)
   await tick()
   assert.deepEqual(states.at(-1), { rev: 2, failed: true })
@@ -854,7 +856,7 @@ test('AC-6 (#15): each write of the layout tells its rev and whether it failed; 
   await edit('three')
   await advance(SAVE_DEBOUNCE_MS)
   await tick()
-  assert.deepEqual([states.length, states.at(-1), store.saveFailed()], [3, { rev: 3, failed: false }, false])
+  assert.deepEqual([states.length, states.at(-1), store.lastSave()?.failed === true], [3, { rev: 3, failed: false }, false])
   assert.deepEqual(groupNames(data.get(LAYOUT_STORAGE_KEY) as Layout), ['one', 'two', 'three'])
 
   stop()
@@ -872,9 +874,55 @@ test('AC-6 (#15): a lost backup is not a failed layout', async () => {
     await set(key, value)
   }
   const states: { rev: number; failed: boolean }[] = []
-  store.onSaveState((state) => states.push(state))
+  store.onSaveState(({ rev, failed }) => states.push({ rev, failed }))
   const res = await store.apply(0, { kind: 'reset' }, CTX)
   assert.ok(res.ok)
   await assert.rejects(store.flush(), /disk full/)
-  assert.deepEqual([states, store.saveFailed()], [[{ rev: 1, failed: false }], false])
+  assert.deepEqual([states, store.lastSave()?.failed === true], [[{ rev: 1, failed: false }], false])
+})
+
+test('AC-6 (#15): the last write is told with its own rev, not that of an edit not written yet, and each write after the ones before it', async () => {
+  const { storage } = makeFakeStorage()
+  const { clock, advance } = makeFakeClock()
+  const set = storage.set.bind(storage)
+  const disk = { full: true }
+  storage.set = async (key, value) => {
+    if (disk.full && key === LAYOUT_STORAGE_KEY) throw new Error('disk full')
+    await set(key, value)
+  }
+  const states: SaveState[] = []
+  const open = () => {
+    const store = createLayoutStore({ storage, clock })
+    store.onSaveState((state) => states.push(state))
+    return store
+  }
+  const edit = async (store: LayoutStore, name: string) => {
+    assert.ok((await store.apply((await store.load()).rev, { kind: 'groupCreate', name }, CTX)).ok)
+  }
+  const saveDue = async () => {
+    await advance(SAVE_DEBOUNCE_MS)
+    await tick()
+  }
+
+  const store = open()
+  assert.equal(store.lastSave(), null)
+  await edit(store, 'one')
+  await saveDue()
+  await edit(store, 'two')
+  assert.equal((await store.load()).rev, 2)
+  assert.deepEqual([store.lastSave(), states[0].rev, states[0].failed], [states[0], 1, true])
+  await saveDue()
+  await assert.rejects(store.flush(), /disk full/)
+  disk.full = false
+  await store.flush()
+  assert.deepEqual(states.map(({ rev, failed }) => [rev, failed]), [[1, true], [2, true], [2, true], [2, false]])
+  assert.deepEqual(store.lastSave(), states[3])
+
+  const next = open()
+  assert.equal(next.lastSave(), null, 'it wrote nothing yet')
+  await edit(next, 'three')
+  await next.close()
+  const seqs = states.map(({ seq }) => seq)
+  assert.deepEqual([seqs.length, seqs], [5, [...new Set(seqs)].sort((a, b) => a - b)], 'a store made later goes on after it')
+  assert.ok(seqs[0] >= 1_790_000_000_000, 'from the clock: a store in another process goes on after it too')
 })

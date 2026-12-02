@@ -129,9 +129,9 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
-  const tellSaveState = ({ rev, failed }: SaveState): void => {
+  const tellSaveState = ({ rev, failed, seq }: SaveState): void => {
     if (current.stopping) return
-    post('layout.changed', { rev, saveFailed: failed ? 1 : 0 })
+    post('layout.changed', { rev, saveFailed: failed ? 1 : 0, saveSeq: seq })
   }
   const unsubscribeSaves = store.onSaveState(tellSaveState)
   own({ dispose: unsubscribeSaves })
@@ -143,7 +143,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       // A worker that stops tells no panel how its last write went, so it must not answer as if all went well.
       refuseWhileStopping()
       // A panel that opens now has not heard of a write that failed before.
-      if (store.saveFailed()) tellSaveState({ rev: layout.rev, failed: true })
+      const last = store.lastSave()
+      if (last?.failed) tellSaveState(last)
       return layout
     }),
   )

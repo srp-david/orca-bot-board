@@ -208,9 +208,9 @@ type WorkerLink = Disposable & {
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
 
-type Write = { rev: number; failed: boolean }
+type Write = { rev: number; failed: boolean; seq: number }
 
-const NOT_TOLD: Write = { rev: -1, failed: false }
+const NOT_TOLD: Write = { rev: -1, failed: false, seq: -1 }
 
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
 
@@ -264,18 +264,21 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   }
 
   function keepNewest(write: Write) {
-    if (write.rev >= lastWrite.rev) lastWrite = write
+    if (write.seq >= lastWrite.seq) lastWrite = write
   }
 
   function heardOfWrite(write: Write) {
     toldSinceAsked.push(write)
-    keepNewest(write)
+    // A later write of a lower rev is of a worker that started again: what is shown is not yet of that worker.
+    if (write.rev >= lastWrite.rev) keepNewest(write)
     tellSaveFailed()
+    // Of a rev not read yet, or of a worker that is gone: what is read tells which.
+    if (write.rev > (state().layout?.rev ?? write.rev)) void pullOrReconnect(pullLayout, layoutUnread)
   }
 
   /**
    * A worker tells of a failed write again before it answers. One that started again goes on from the
-   * rev it wrote last, so a rev below the last write told is of such a worker: only what it told counts.
+   * rev it wrote last, so a rev below the last write told is of such a worker: only what came after that write counts.
    * Silence says that nothing is unwritten only while connecting: else the panel heard of the last write itself.
    */
   async function readLayout(): Promise<Layout> {
@@ -284,7 +287,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
       const layout = (await plugin.request('layout.get')) as unknown as Layout
       // Told of a newer rev than the answer has: by this worker since, or by one before it. Asking again tells which.
       if (told.some(({ rev }) => rev > layout.rev)) continue
-      if (layout.rev < lastWrite.rev) lastWrite = NOT_TOLD
+      if (layout.rev < lastWrite.rev) lastWrite = { ...NOT_TOLD, seq: lastWrite.seq + 1 }
       else if (connecting) lastWrite = { ...lastWrite, failed: false }
       told.forEach(keepNewest)
       tellSaveFailed()
@@ -338,9 +341,10 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
   onPost('layout.changed', (payload) => {
-    const { rev, saveFailed } = (payload ?? {}) as Record<string, unknown>
-    if (typeof rev === 'number' && typeof saveFailed === 'number') heardOfWrite({ rev, failed: saveFailed !== 0 })
-    else void pullOrReconnect(pullLayout, layoutUnread)
+    const { rev, saveFailed, saveSeq } = (payload ?? {}) as Record<string, unknown>
+    if (typeof rev === 'number' && typeof saveFailed === 'number' && typeof saveSeq === 'number') {
+      heardOfWrite({ rev, failed: saveFailed !== 0, seq: saveSeq })
+    } else void pullOrReconnect(pullLayout, layoutUnread)
   })
   onPost('refresh.progress', (payload) => {
     const { done, total } = (payload ?? {}) as Record<string, unknown>

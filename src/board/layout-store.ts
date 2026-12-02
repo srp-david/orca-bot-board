@@ -45,8 +45,8 @@ export type StoreApplyResult =
   | { ok: true; layout: Layout }
   | { ok: false; reason: StoreApplyErrorCode }
 
-/** How a write of the layout went, and the rev it was of. */
-export type SaveState = { rev: number; failed: boolean }
+/** How a write of the layout went, the rev it was of, and its place among all writes: a later one has a higher `seq`. */
+export type SaveState = { rev: number; failed: boolean; seq: number }
 
 export type LayoutStore = {
   load(): Promise<Layout>
@@ -55,8 +55,8 @@ export type LayoutStore = {
   onChange(cb: (layout: Layout) => void): () => void
   /** After every write of the layout, also one no caller waits for. A lost backup is not told here. */
   onSaveState(cb: (state: SaveState) => void): () => void
-  /** True from a failed write of the layout to the next one that works. */
-  saveFailed(): boolean
+  /** The last write of the layout; null before the first. */
+  lastSave(): SaveState | null
   isReadOnly(): boolean
   /** Saves pending changes, then rejects once with every error no caller has seen yet: this
    *  call's main key error first, then backup write/delete errors in the order they happened.
@@ -180,6 +180,14 @@ function loadStoredRecord(raw: unknown): LoadedRecord {
   return { layout: parseV1Layout(raw) ?? createEmptyLayout(), readOnly: false }
 }
 
+let lastSeq = 0
+
+/** From the clock, as a worker that starts again goes on after the writes of the one before it. */
+function nextSeq(now: number): number {
+  lastSeq = Math.max(lastSeq + 1, now)
+  return lastSeq
+}
+
 export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStore {
   const { storage } = options
   const clock = options.clock ?? defaultClock
@@ -199,7 +207,7 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
   let stalledDelete: BackupAction | null = null
   const listeners = new Set<(layout: Layout) => void>()
   const saveListeners = new Set<(state: SaveState) => void>()
-  let lastSaveFailed = false
+  let lastSave: SaveState | null = null
   // Edits run one at a time: check rev, applyEdit, and commit happen with nothing in between.
   let queue: Promise<unknown> = Promise.resolve()
   let closed = false
@@ -217,8 +225,9 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  function tellSave(state: SaveState): void {
-    lastSaveFailed = state.failed
+  function tellSave(rev: number, failed: boolean): void {
+    const state = { rev, failed, seq: nextSeq(clock.now()) }
+    lastSave = state
     for (const cb of saveListeners) cb(state)
   }
 
@@ -260,10 +269,10 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
         } catch (err) {
           dirty = true
           if (backupAction.kind === 'none') backupAction = pendingBackup
-          tellSave({ rev: snapshot.rev, failed: true })
+          tellSave(snapshot.rev, true)
           throw err
         }
-        tellSave({ rev: snapshot.rev, failed: false })
+        tellSave(snapshot.rev, false)
       }
 
       if (pendingBackup.kind === 'set') {
@@ -431,10 +440,6 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  function saveFailed(): boolean {
-    return lastSaveFailed
-  }
-
   function isReadOnly(): boolean {
     return readOnly
   }
@@ -458,5 +463,5 @@ export function createLayoutStore(options: CreateLayoutStoreOptions): LayoutStor
     }
   }
 
-  return { load, apply, touch, onChange, onSaveState, saveFailed, isReadOnly, flush, close, dispose }
+  return { load, apply, touch, onChange, onSaveState, lastSave: () => lastSave, isReadOnly, flush, close, dispose }
 }

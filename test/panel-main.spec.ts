@@ -1167,15 +1167,15 @@ test('an edit that could not be saved is taken back and told, until one is saved
 test('a layout the worker could not write is told until it writes one: neither a taken edit nor an older rev ends it', async () => {
   const p = await openEditing()
   const gets = p.named('layout.get').length
-  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 1 })
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
   await p.makeGroup('새 그룹')
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
-  await p.post('layout.changed', { rev: 2, saveFailed: 0 })
+  await p.post('layout.changed', { rev: 2, saveFailed: 0, saveSeq: 0 })
   assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'of an older rev')
-  await p.post('layout.changed', { rev: 4, saveFailed: 0 })
+  await p.post('layout.changed', { rev: 4, saveFailed: 0, saveSeq: 2 })
   assert.equal(p.notice(), '')
-  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 1 })
   assert.equal(p.notice(), '', 'of an older rev')
   assert.ok(p.headings().includes('새 그룹 (0)'))
   assert.equal(p.named('layout.get').length, gets, 'how a save went is no new layout')
@@ -1185,7 +1185,7 @@ test('an edit refused at once is told until one is taken, also while other saves
   const p = await openEditing()
   p.editWorker.refuse = 'invalid_params'
   await p.makeGroup('거절')
-  await p.post('layout.changed', { rev: 3, saveFailed: 0 })
+  await p.post('layout.changed', { rev: 3, saveFailed: 0, saveSeq: 1 })
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
   await p.makeGroup('새 그룹')
   assert.equal(p.notice(), '')
@@ -1193,20 +1193,25 @@ test('an edit refused at once is told until one is taken, also while other saves
 
 test('a layout of a rev before the last write told is of a worker that started again, and its saves are told', async () => {
   const p = await openEditing()
-  await p.post('layout.changed', { rev: 9, saveFailed: 1 })
+  p.setStored(manual({ rev: 9 }))
+  await p.post('layout.changed', { rev: 9, saveFailed: 1, saveSeq: 1 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
   p.setStored(manual({ rev: 4 }))
   await p.post('layout.changed', { rev: 4 })
   assert.equal(p.notice(), '', 'what that worker has is written')
-  await p.post('layout.changed', { rev: 5, saveFailed: 1 })
+  p.setStored(manual({ rev: 5 }))
+  await p.post('layout.changed', { rev: 5, saveFailed: 1, saveSeq: 2 })
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
 })
 
 test('a worker of older revs that tells of a failed write while it is connected to is believed', async () => {
   const p = await openEditing()
-  await p.post('layout.changed', { rev: 9, saveFailed: 1 })
+  p.setStored(manual({ rev: 9 }))
+  await p.post('layout.changed', { rev: 9, saveFailed: 1, saveSeq: 1 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
   p.setStored(manual({ rev: 4 }))
   p.worker.answers['layout.get'] = () => {
-    void p.post('layout.changed', { rev: 4, saveFailed: 1 })
+    void p.post('layout.changed', { rev: 4, saveFailed: 1, saveSeq: 2 })
     return p.stored()
   }
   p.editWorker.refuse = 'unavailable'
@@ -1215,13 +1220,13 @@ test('a worker of older revs that tells of a failed write while it is connected 
   await p.makeGroup('y')
   assert.ok(p.headings().includes('y (0)'))
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
-  await p.post('layout.changed', { rev: 5, saveFailed: 0 })
+  await p.post('layout.changed', { rev: 5, saveFailed: 0, saveSeq: 3 })
   assert.equal(p.notice(), '')
 })
 
 test('a panel that lost the worker forgets how its saves went: the worker tells again when one failed', async () => {
   const p = await openEditing()
-  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 1 })
   p.editWorker.refuse = 'unavailable'
   await p.makeGroup('x')
   await p.makeGroup('y')
