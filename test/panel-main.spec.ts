@@ -603,7 +603,6 @@ test('a change heard of while connecting again is not missed', async () => {
   assert.equal(p.panel.state().snapshot?.rev, 5)
 })
 
-/** Boots with `slow` unanswered, so that the panel is still connecting; call `answer` to finish. */
 async function openConnecting(slow: 'snapshot.get' | 'layout.get', value: unknown) {
   let answer: (value: unknown) => void = () => undefined
   const p = await open({ answers: { [slow]: () => new Promise((resolve) => (answer = resolve)) } })

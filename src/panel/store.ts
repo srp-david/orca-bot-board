@@ -38,7 +38,6 @@ export type PanelState = {
   layout: Layout | null
   settings: PanelSettings
   ui: UiState
-  /** What the person set in this panel: it wins over a `ui.v1` read later. */
   dirtyUiFields: ReadonlySet<UiField>
   boardFilter: BoardFilter
   progress: { done: number; total: number } | null
@@ -225,10 +224,7 @@ export type UiStorage = {
 
 type Storage = { get(key: string): Promise<unknown>; set(key: string, value: UiState): Promise<unknown> }
 
-/**
- * Never rejects: when `ui.v1` cannot be read or written, the panel goes on with what it has.
- * A save before `ui.v1` was read only reads it: `onRead` gets the stored value once, to merge and save again.
- */
+/** Never rejects: when `ui.v1` cannot be read or written, the panel goes on with what it has. */
 export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void): UiStorage {
   let access: 'unread' | 'ours' | 'newer' = 'unread'
   let reading = false
