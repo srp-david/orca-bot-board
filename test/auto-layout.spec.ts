@@ -799,11 +799,11 @@ const demoLarge = (): { view: BoardView; bots: Bot[] } => {
 }
 
 for (const [shape, make] of [
-  ['tree', () => twoHundred('tree')], ['star', () => twoHundred('star')], ['flat', () => twoHundred('flat')],
-  ['mesh', twoHundredMutual], ['manual', twoHundredManual], ['large demo', demoLarge],
+  ['200 bots (tree)', () => twoHundred('tree')], ['200 bots (star)', () => twoHundred('star')], ['200 bots (flat)', () => twoHundred('flat')],
+  ['200 bots (mesh)', twoHundredMutual], ['200 bots (manual)', twoHundredManual], ['the large demo', demoLarge],
 ] as const) {
   for (const width of WIDE_WIDTHS) {
-    test(`wide: 200 bots (${shape}) at ${width}px are laid out within 16ms, over nothing and inside the panel`, (t) => {
+    test(`wide: ${shape} at ${width}px laid out within 16ms, over nothing and inside the panel`, (t) => {
       const { view, bots } = make()
       const options = { width, selectedBotId: bots[0].id }
       for (let i = 0; i < 50; i++) layoutWide(view, bots, options)

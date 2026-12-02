@@ -1,8 +1,8 @@
-// The relation graph: bots placed by layoutNarrow, the lines between them behind, and the handles and
+// The relation graph: bots placed by layoutBoard, the lines between them behind, and the handles and
 // menus of editing (docs/design.md 3.3, 6.4, 7.2).
 import type { BoardView, Layout, LayoutOp } from '../../board/layout.ts'
 import type { Bot } from '../../protocol.ts'
-import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutResult, type SectionKind } from '../../shared/auto-layout.ts'
+import { WIDE_NODE_WIDTH, layoutBoard, type BoardLayoutResult, type LayoutSection, type SectionKind } from '../../shared/auto-layout.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, keyed, setAttribute, setChildren, setText, svgElement } from '../dom.ts'
 import { STRIP_HEIGHT, createPointerDrag, dropAt, hasStrip, botsRefusingDrop, type DragSource, type Drop, type DropScene, type Point } from '../drag.ts'
@@ -27,7 +27,7 @@ export type GraphInput = {
 export type BoardGraph = {
   el: HTMLElement
   /** What is drawn; null while the graph has no width. */
-  update(input: GraphInput): NarrowLayoutResult | null
+  update(input: GraphInput): BoardLayoutResult | null
   cancelPress(): boolean
 }
 
@@ -51,11 +51,11 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
   let cardHeight = 0
   const layout = rememberLast(
     (view: BoardView, bots: readonly Bot[], width: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
-      layoutNarrow(view, bots, {
+      layoutBoard(view, bots, {
         width, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
       }),
   )
-  let drawn: NarrowLayoutResult | null = null
+  let drawn: BoardLayoutResult | null = null
   let scene: DropScene | null = null
   let editing = false
   let openSheet: EditSheet | null = null
@@ -153,9 +153,10 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     }
   }
 
-  function place(result: NarrowLayoutResult) {
+  function place(result: BoardLayoutResult) {
     if (result === drawn) return
     drawn = result
+    setAttribute(canvas, 'data-layout', result.layout)
     canvas.style.height = `${result.height}px`
     edges.setAttribute('width', String(result.width))
     edges.setAttribute('height', String(result.height))
@@ -194,7 +195,7 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     )
   }
 
-  function describe(result: NarrowLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
+  function describe(result: BoardLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
     const nameOf = (botId: string) => facts.get(botId)?.bot.name ?? ''
     const parentOf = new Map(result.primaryEdges.map((e) => [e.to, e.from]))
     const suggestedParentOf = new Map(result.sections.flatMap((s) => s.unplaced.map((u) => [u.botId, u.suggestedParent])))

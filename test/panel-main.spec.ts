@@ -751,10 +751,13 @@ test('the board is placed again when the panel is resized, until the panel is cl
   const p = await openBoard()
   const left = () => p.shownPanel().byClass('bot-node').filter((n) => n.shown())[0].style.width
   const narrow = left()
+  const layout = () => p.shownPanel().byClass('graph')[0].getAttribute('data-layout')
+  assert.equal(layout(), 'narrow')
   p.document.width = 420
   p.document.resize()
   const wide = left()
   assert.notEqual(wide, narrow)
+  assert.equal(layout(), 'wide')
   p.panel.dispose()
   p.document.width = 300
   p.document.resize()
