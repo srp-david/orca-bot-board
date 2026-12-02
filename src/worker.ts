@@ -40,7 +40,6 @@ export type WorkerDeps = {
   platform: NodeJS.Platform
   /** Left out, each activation makes its own store; null is no relations. */
   relationsSource?: RelationsSource | null
-  /** Left out, the avatars on this computer's disk. */
   avatars?: (input: { platform: NodeJS.Platform }) => AvatarsStore
 }
 

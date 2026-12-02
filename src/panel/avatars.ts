@@ -18,7 +18,6 @@ const MAX_ENTRIES = 256
 const SAFE_PREFIX = /^data:image\/(?:png|svg\+xml);base64,/
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
-/** Whether `value` is a PNG or SVG data URI with a whole, standard base64 body. */
 export function isSafeAvatarDataUri(value: unknown): value is string {
   if (typeof value !== 'string') return false
   const prefix = SAFE_PREFIX.exec(value)?.[0]
@@ -35,7 +34,6 @@ export function createPanelAvatarCache(deps: {
   const pictures = new Map<string, string | null>()
   const loading = new Map<string, Promise<boolean>>()
 
-  /** Asks again for keys the worker left out of a full answer, until a call answers none. Never rejects. */
   async function load(batch: readonly string[]): Promise<boolean> {
     let changed = false
     let missing = batch
@@ -74,7 +72,6 @@ export function createPanelAvatarCache(deps: {
   }
 }
 
-/** The first code point of the name, upper-cased when it is an ASCII letter. */
 function firstLetter(name: string): string {
   const first = [...name][0] ?? ''
   return /^[a-z]$/.test(first) ? first.toUpperCase() : first

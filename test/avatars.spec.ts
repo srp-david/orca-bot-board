@@ -16,7 +16,6 @@ const OTHER = '00000000-0000-4000-8000-000000000002'
 
 const read = <T>(data: T) => ({ data, lastOkAt: 1, error: null })
 
-/** Bots by id, each with the paths of its home worktrees. */
 function rawWith(homes: Record<string, string[]>): RawInput {
   const bots = Object.keys(homes).map((id, i) => ({ id, name: `bot-${i}`, agent: 'claude', paused: false, specialty: '', chats: null }))
   const worktrees = Object.entries(homes).flatMap(([bot, paths]) =>
@@ -36,7 +35,6 @@ type Entry = { text: Bytes; realpath?: string } | { dir: true } | { link: string
 
 const codeError = (code: string) => Object.assign(new Error(code), { code })
 
-/** A file system made of `entries` and the folders above them only. Windows paths ignore case. */
 function fakeFs(platform: NodeJS.Platform, entries: Record<string, Entry>) {
   const path = platform === 'win32' ? win32 : posix
   const keyOf = (p: string) => (platform === 'win32' ? path.normalize(p).toLowerCase() : path.normalize(p))
@@ -90,7 +88,6 @@ const storeOn = (platform: NodeJS.Platform, fs: AvatarFs, mascotDirs: string[] =
 
 const HOME = '/demo/hub/home'
 
-/** What the bot at HOME shows with `botJson` as its bot.json. */
 async function metaOf(botJson: unknown, entry?: Entry) {
   const text = typeof botJson === 'string' ? botJson : JSON.stringify(botJson)
   const { fs } = fakeFs('linux', { [`${HOME}/bot.json`]: entry ?? { text } })
@@ -175,14 +172,12 @@ test('AC-5: current() follows the latest sync: changed avatars, and bots that le
 const DIR = '/demo/orca/assets'
 const SAFE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><path d="M0 0h8v8z"/></svg>'
 
-/** What `mascot:A1` is with `svg` as its file. */
 async function mascotOf(svg: Bytes, name = 'A1-abcDEF_-.svg', key = 'mascot:A1') {
   const { fs } = fakeFs('linux', { [`${DIR}/${name}`]: { text: svg } })
   return (await storeOn('linux', fs, [DIR]).get([key]))[key]
 }
 
 test('AC-1: a safe mascot SVG is a base64 data URI of its own bytes', async () => {
-  // Written out, not computed by the code under test.
   assert.equal(await mascotOf('<svg/>'), 'data:image/svg+xml;base64,PHN2Zy8+')
   const safe = [
     SAFE_SVG, `\n  ${SAFE_SVG}`, `﻿${SAFE_SVG}`, '<SVG></SVG>', '<svg\n/>',
@@ -215,7 +210,6 @@ test('AC-1: an SVG with a script, handler, javascript:, foreignObject, outside h
       '<style>g{background:image-set("http://example.com/a" 1x)}</style>',
       '<iframe xmlns="http://www.w3.org/1999/xhtml" src="http://example.com"/>',
     ].map(inside),
-    // Other spellings of the same: references, CSS escapes, comments and CDATA that join what they split.
     ...[
       '<a title="&#106;avascript:x"/>', '<g fill="u&#x72;l(http://example.com)"/>', '<g x="&foo;"/>', '<g x="&amp"/>',
       '<style>g{fill:u\\72l(http://example.com)}</style>', '<style>@\\69mport "a"</style>',
@@ -290,7 +284,6 @@ const pngUri = (bytes: Buffer) => `data:image/png;base64,${bytes.toString('base6
 const botJson = (avatar: string, id = BOT) => ({ text: JSON.stringify({ id, avatar }) })
 const upload = (version: string, id = BOT) => `upload:${id}:${version}`
 
-/** What `upload:<BOT>:v1` is, with the files of the bot's home as given. */
 async function uploadOf(files: Record<string, Entry>, extra: Record<string, Entry> = {}) {
   const inHome = Object.fromEntries(Object.entries(files).map(([name, e]) => [`${HOME}/${name}`, e]))
   const { fs } = fakeFs('linux', { [`${HOME}/bot.json`]: botJson('upload:v1'), ...inHome, ...extra })
@@ -513,7 +506,6 @@ test('AC-2, AC-3: on Windows a file that is really outside the bot folder is not
 
 const ASSETS = ['app.asar.unpacked', 'out', 'renderer', 'assets']
 
-/** `mascot:A1` on a computer whose only mascot is in `dir`, with no folder given. */
 async function mascotInstalledAt(dir: string, where: { platform: NodeJS.Platform; env?: Env; home?: string; execPath: string }) {
   const at = where.platform === 'win32' ? win32.join : posix.join
   const { fs } = fakeFs(where.platform, { [at(dir, ...ASSETS, 'A1-01234567.svg')]: { text: '<svg/>' } })
@@ -543,7 +535,6 @@ test('AC-5: with Orca nowhere to be found, or its place not pinned down, mascots
   assert.deepEqual(asked, [])
 })
 
-/** A temporary folder on the real file system, taken away after `run`. */
 async function withTempDir(run: (dir: string) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), 'avatars-'))
   try {
@@ -617,12 +608,9 @@ test('AC-2: on the real file system a linked avatar.png, bot.json or mascot is n
   })
 })
 
-// --- The panel's side (src/panel/avatars.ts) --------------------------------------------------
-
 const SVG_URI = 'data:image/svg+xml;base64,PHN2Zy8+'
 const mascots = (count: number) => Array.from({ length: count }, (_, i) => `mascot:${'ABCDEFGHIJ'[Math.floor(i / 10)]}${i % 10}`)
 
-/** A panel cache whose worker answers as `answer` says. */
 function panelCache(answer: (keys: readonly string[]) => unknown, options: { maxEntries?: number } = {}) {
   const calls: (readonly string[])[] = []
   const cache = createPanelAvatarCache({

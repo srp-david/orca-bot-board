@@ -164,7 +164,6 @@ function responseFor(fixture: Fixture, query: Query): unknown {
   }
 }
 
-/** Avatars without a disk: `metas` are what the next sync finds, `pictures` the pictures by key. */
 export function createFakeAvatars(metas: Record<string, BotAvatarMeta> = {}, pictures: Record<string, string> = {}) {
   const synced: RawInput[] = []
   const asked: (readonly string[])[] = []
@@ -173,7 +172,6 @@ export function createFakeAvatars(metas: Record<string, BotAvatarMeta> = {}, pic
     metas,
     synced,
     asked,
-    /** What the next sync or get waits for. */
     hold: null as Promise<unknown> | null,
     async sync(raw: RawInput) {
       synced.push(raw)

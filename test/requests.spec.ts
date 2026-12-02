@@ -201,7 +201,6 @@ test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does
     assert.ok(Buffer.byteLength(JSON.stringify({ avatars })) <= MIB)
     return avatars
   }
-  // {"avatars":{"mascot:A0":"…"}} is 28 bytes around the picture.
   const largest = 'x'.repeat(MIB - 28)
   assert.equal((await answerOf({ 'mascot:A0': largest }))['mascot:A0'], largest)
   assert.equal((await answerOf({ 'mascot:A0': `${largest}x` }))['mascot:A0'], null)
@@ -211,7 +210,6 @@ test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does
   const half = 'x'.repeat(MIB / 2)
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': half, 'mascot:A2': null })), ['mascot:A0'])
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': largest, 'mascot:A1': 'small' })), ['mascot:A0'], 'the first key is always answered')
-  // A second entry is ,"mascot:A1":"…": 15 bytes around its picture.
   const rest = 'y'.repeat(MIB - 28 - half.length - 15)
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': rest })), ['mascot:A0', 'mascot:A1'])
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': `${rest}y` })), ['mascot:A0'])

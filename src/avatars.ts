@@ -40,7 +40,6 @@ export type AvatarsOptions = {
   home?: string
   /** `process.execPath` of the worker: the Orca app executable. */
   execPath?: string
-  /** Left out, the assets folders of the places Orca is installed in. */
   mascotDirs?: readonly string[]
 }
 
@@ -62,7 +61,6 @@ function isPinned(p: string, platform: NodeJS.Platform): boolean {
   return WINDOWS_ROOT.test(win32.parse(win32.normalize(p)).root)
 }
 
-/** Whether `target` is under the folder `baseDir`, by path arithmetic. */
 export function isInsideDir(baseDir: string, target: string, platform: NodeJS.Platform): boolean {
   if (!isPinned(baseDir, platform) || !isPinned(target, platform)) return false
   const path = pathOn(platform)
@@ -153,7 +151,6 @@ function isSafeSvg(bytes: Buffer): boolean {
   return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text))
 }
 
-/** Pictures by key, null for those that failed. Over the limit, the ones not asked for longest go. */
 function createPictureCache(maxChars: number) {
   const pictures = new Map<string, string | null>()
   let chars = 0
@@ -197,7 +194,6 @@ export function createAvatarsStore({
 }: AvatarsOptions): AvatarsStore {
   const path = pathOn(platform)
   let metas = new Map<string, BotAvatarMeta>()
-  /** The upload keys bots have now, and the bot folder each was found in. */
   let uploads = new Map<string, string>()
   const cache = createPictureCache(MAX_CACHED_CHARS)
 
@@ -206,7 +202,6 @@ export function createAvatarsStore({
     return !stat.isSymbolicLink() && stat.isDirectory()
   }
 
-  /** The bytes of the plain file `name` in `dir`; null when it is a link, too large, or really elsewhere. */
   async function readPlainFile(dir: string, name: string, maxBytes: number): Promise<Buffer | null> {
     const file = path.join(dir, name)
     if (!isInsideDir(dir, file, platform)) return null
