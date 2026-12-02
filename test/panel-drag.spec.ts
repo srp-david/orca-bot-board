@@ -1,7 +1,7 @@
 // Dragging on the board: pointer events, and what a drop means where (docs/design.md 7.2; ADR 0001 F8).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { applyEdit, resolveBoard, type BoardNode, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
+import { applyEdit, resolveBoard, type BoardNode, type BoardView, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
 import type { Edge } from '../src/protocol.ts'
 import { STRIP_HEIGHT, createPointerDrag, dropAt, botsRefusingDrop, type DragSource, type DropScene, type Point } from '../src/panel/drag.ts'
 import { outlineOf, stepOp } from '../src/panel/views/board-ops.ts'
@@ -579,6 +579,34 @@ for (const width of [480, 800]) {
     const step = (name: string, by: -1 | 1) => stepOp(id(name), by, outline, s.view, s.layout)
     assert.deepEqual(['bot-a', 'bot-b', 'bot-c'].map((name) => step(name, 1)), [under('bot-a', 'hub', 1), under('bot-b', 'hub', 2), null])
     assert.deepEqual(['bot-a', 'bot-b', 'bot-c'].map((name) => step(name, -1)), [null, under('bot-b', 'hub', 0), under('bot-c', 'hub', 1)])
+  })
+}
+
+for (const width of [300, 800]) {
+  test(`at ${width}px finding what is under the pointer takes a time that grows with the bots, not with their square`, () => {
+    const readsOf = (count: number, along: number) => {
+      const view: BoardView = {
+        readOnly: false, mode: 'manual', locked: true, groups: [], unplaced: [], edges: [],
+        ungrouped: Array.from({ length: count }, (_, i) => ({ botId: String(i), children: [] })),
+      }
+      const result = layoutBoard(view, [], { width })
+      let reads = 0
+      const nodes = result.nodes.map((n) => ({
+        ...n,
+        get y() {
+          reads++
+          return n.y
+        },
+      }))
+      const last = result.nodes.at(-1)!
+      dropAt({ kind: 'bot', botId: '0' }, { x: along, y: last.y + 1 }, { result: { ...result, nodes }, view, layout: { ...manual(), bots: {} } })
+      return reads
+    }
+    for (const along of [5, width - 1]) {
+      for (const count of [50, 100, 200]) {
+        assert.ok(readsOf(count, along) <= 4 * count, `${readsOf(count, along)} reads for ${count} bots at ${along}`)
+      }
+    }
   })
 }
 

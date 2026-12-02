@@ -331,7 +331,8 @@ function untangled(layers: readonly (readonly BotOrPair[])[], parentOf: Readonly
         })
         .sort((a, b) => a.pull - b.pull || a.rank - b.rank)
       const isPulled = new Set(pulled.map(({ unit }) => unit))
-      return units.map((unit) => (isPulled.has(unit) ? pulled.shift()!.unit : unit))
+      let head = 0
+      return units.map((unit) => (isPulled.has(unit) ? pulled[head++].unit : unit))
     }
     const families = new Map<string, { middle: number; left: number; units: BotOrPair[] }>()
     for (const unit of ordered[depth]) {

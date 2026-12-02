@@ -70,11 +70,12 @@ function botDropAt(
 
   const section = result.sections.find((s) => s.kind !== 'unplaced' && isIn(headOf(s, result), point))
   const onHeading = section !== undefined && section.headerHeight > 0
-  const node = onHeading ? undefined : result.nodes.find((n) => isIn(withGaps(n, result), point))
-  if (node === undefined) {
+  const hit = onHeading ? undefined : nodeAt(point, result)
+  if (hit === undefined) {
     if (section === undefined) return null
     return drop({ parentId: null, groupId: section.kind === 'group' ? section.id : null }, { kind: 'box', ...headOf(section, result) })
   }
+  const { node, gaps } = hit
   if (!outline.has(node.botId)) return null
   const { x, y, width, height } = node
   const under = () => drop({ parentId: node.botId, groupId: null }, { kind: 'box', x, y, width, height })
@@ -83,7 +84,6 @@ function botDropAt(
     const part = (point.x - x) / width
     if (part >= EDGE_PART && part <= 1 - EDGE_PART) return under()
     const isBefore = part < EDGE_PART
-    const gaps = withGaps(node, result)
     const lineX = Math.max(0, (isBefore ? gaps.x : gaps.x + gaps.width) - LINE_THICKNESS / 2)
     return drop(beside(isBefore ? 'before' : 'after'), { kind: 'line', x: lineX, y, width: LINE_THICKNESS, height })
   }
@@ -96,11 +96,17 @@ function botDropAt(
   return drop(beside('after'), line(y + height + HALF_GAP, node))
 }
 
-function withGaps({ x, y, width, height }: LayoutNode, { layout, nodes }: BoardLayoutResult): Box {
-  if (layout === 'narrow') return { x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP }
-  const line = nodes.filter((n) => n.y === y)
-  const before = line.filter((n) => n.x < x).at(-1)
-  const after = line.find((n) => n.x > x)
+function nodeAt(point: Point, { layout, nodes }: BoardLayoutResult): { node: LayoutNode; gaps: Box } | undefined {
+  const reach = layout === 'narrow' ? HALF_GAP : 0
+  const line = nodes.filter(({ y, height }) => point.y >= y - reach && point.y < y + height + reach)
+  return line
+    .map((node, i) => ({ node, gaps: layout === 'narrow' ? withGapsOver(node) : withGapsBeside(node, line[i - 1], line[i + 1]) }))
+    .find(({ gaps }) => isIn(gaps, point))
+}
+
+const withGapsOver = ({ x, y, width, height }: LayoutNode): Box => ({ x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP })
+
+function withGapsBeside({ x, y, width, height }: LayoutNode, before?: LayoutNode, after?: LayoutNode): Box {
   const left = before === undefined ? COL_GAP : x - (before.x + before.width)
   const right = after === undefined ? COL_GAP : after.x - (x + width)
   return { x: x - left / 2, y, width: width + (left + right) / 2, height }
