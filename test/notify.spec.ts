@@ -372,6 +372,26 @@ test('#20 AC-2: an older time read late does not replace the time told, so the t
   assert.equal(again.shown().length, 1, 'told at 600,000 ms')
 })
 
+test('#20: what is not saved yet is not a reason to read the storage while nothing may be told', async () => {
+  for (const patch of [{ notifyStaleDecisions: false }, { demoData: true }]) {
+    const n = await startUnread()
+    await n.notifier.check(hub(), settingsOf(patch))
+    assert.deepEqual([n.reads, n.host.storage.size], [[], 0])
+  }
+  const n = await startUnread()
+  n.state.stopping = true
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual([n.reads, n.host.storage.size], [[], 0])
+})
+
+test('#20 AC-3: a newer schema that is read late stays as it is', async () => {
+  const newer = { schema: 2, sent: { something: 'else' } }
+  const n = await startUnread(newer)
+  await n.notifier.check(hub(), settingsOf())
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual([n.reads, n.shown().length, n.host.storage.get('notify.v1')], [['notify.v1'], 1, newer])
+})
+
 test('#20: what cannot be saved is not told of again in the session, and is saved by a later check', async () => {
   const n = start()
   const set = n.host.orca.storage.set
