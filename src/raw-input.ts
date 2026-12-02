@@ -129,7 +129,6 @@ const RELATION_MAIL: readonly string[] = ['handoff', 'status', 'question']
 
 const WAITING_MAIL_MAX = 500
 
-/** What mail still waits for: the next bot list, then the chats of the bots that list asked for. */
 type Round = 'bot list' | Set<string>
 
 const isOver = (round: Round) => round !== 'bot list' && round.size === 0
@@ -153,7 +152,6 @@ export type RelationMail = {
  */
 export function createRelationMail(collector: RawCollector): RelationMail {
   let countedUpTo = -1
-  /** By sequence. No round: every address was known when the mail came. */
   const waiting = new Map<number, { message: RawInboxMessage; round: Round | null }>()
 
   const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.sequence - b.sequence
