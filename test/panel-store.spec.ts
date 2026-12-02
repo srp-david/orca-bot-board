@@ -127,6 +127,21 @@ test('restoring ui.v1 does not undo what the person already chose', () => {
   )
 })
 
+test('restoring ui.v1 does not undo the tab and view a scoreboard number opened, and restores the rest', () => {
+  assert.deepEqual(
+    after(
+      initialState(),
+      { type: 'score.picked', target: { kind: 'blocked' } },
+      { type: 'ui.restored', ui: { ...stored, boardView: 'graph' } },
+    ).ui,
+    { ...stored, tab: 'board', boardView: 'list' },
+  )
+  assert.deepEqual(
+    after(initialState(), { type: 'score.picked', target: { kind: 'needsYou' } }, { type: 'ui.restored', ui: stored }).ui,
+    { ...stored, tab: 'decisions' },
+  )
+})
+
 test('scoreboard: decisions opens the decisions tab and drops the filter', () => {
   const state = after(
     initialState(),
