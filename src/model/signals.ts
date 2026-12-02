@@ -70,6 +70,12 @@ function longWaiting({ items, now }: SignalInput): Signal[] {
     .filter((s) => isOlder(now, s.since, DAY))
 }
 
+const targetOf = (s: Signal) => s.itemUid ?? s.automationId ?? s.agentKey ?? s.botId ?? ''
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+/** In the order the kinds have here, the oldest first within each, then by what they are about. */
 export function detectSignals(input: SignalInput): Signal[] {
-  return [staleNeedsYou, orphanInProgress, failedAutomations, failedWorkers, blockedAgents, longWaiting].flatMap((detect) => detect(input))
+  return [staleNeedsYou, orphanInProgress, failedAutomations, failedWorkers, blockedAgents, longWaiting].flatMap((detect) =>
+    detect(input).sort((a, b) => a.since - b.since || byText(targetOf(a), targetOf(b))),
+  )
 }

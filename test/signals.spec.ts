@@ -141,3 +141,27 @@ test('long-waiting: only an item that waits', () => {
     assert.deepEqual(detect({ items: [item({ status, wait: { text: '', at: NOW - 90_000_000 } })] }), [], status)
   }
 })
+
+test('signals go by kind, then the oldest first, then by what they are about, whatever the order of the input', () => {
+  const old = NOW - 100_000_000
+  const input: Pick<SignalInput, 'items' | 'agents' | 'automations'> = {
+    items: [
+      item({ uid: 'w', status: 'waiting', lastActivityAt: old }),
+      item({ uid: 'n-b', lastActivityAt: old }),
+      item({ uid: 'n-a', lastActivityAt: old }),
+      item({ uid: 'n-z', lastActivityAt: old - 1 }),
+      item({ uid: 'p', botId: 'bot-9', status: 'in_progress', lastActivityAt: old }),
+    ],
+    agents: [
+      agent({ key: 'ag-b', state: 'blocked' }), agent({ key: 'ag-a', state: 'blocked' }), worker({ key: 'wk-b' }), worker({ key: 'wk-a' }),
+    ],
+    automations: [automation({ id: 'auto-b' }), automation({ id: 'auto-a' })],
+  }
+  const order = (i: typeof input) => detect(i).map((s) => `${s.kind} ${s.itemUid ?? s.automationId ?? s.agentKey}`)
+  const expected = [
+    'stale-needs-you n-z', 'stale-needs-you n-a', 'stale-needs-you n-b', 'orphan-in-progress p', 'failed-automation auto-a', 'failed-automation auto-b',
+    'failed-worker wk-a', 'failed-worker wk-b', 'blocked-agent ag-a', 'blocked-agent ag-b', 'long-waiting w',
+  ]
+  assert.deepEqual(order(input), expected)
+  assert.deepEqual(order({ items: input.items.toReversed(), agents: input.agents.toReversed(), automations: input.automations.toReversed() }), expected)
+})
