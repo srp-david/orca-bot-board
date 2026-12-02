@@ -5,6 +5,7 @@ import { parseLayoutApplyInput } from './board/layout.ts'
 import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
+import { createRelationsStore } from './model/relations-store.ts'
 import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
 import type { Snapshot } from './protocol.ts'
@@ -20,14 +21,12 @@ import { createStatusBar } from './status-bar.ts'
 
 export type LayoutContextProvider = () => StoreContext
 
-/**
- * Where `build` gets its relations from (#10 fills it). `update` sees every new RawInput once the
- * bots and their chats have been read; `flush` saves on deactivate. None by default: no relations.
- */
+/** Where `build` gets its relations from: the `relations.v1` store (#10), or a fake in tests. */
 export type RelationsSource = {
-  update(raw: RawInput, now: number): void
-  current(): Relations | null
+  update(raw: RawInput, now: number): Promise<void>
+  current(): { relations: Relations | null }
   flush(): Promise<void>
+  dispose(): void
 }
 
 /** What the worker runs on; tests replace any of it with fakes. */
@@ -39,7 +38,8 @@ export type WorkerDeps = {
   loadDemo(): Promise<DemoFixture>
   /** The locale `language: auto` follows: the worker cannot read Orca's display language. */
   locale(): string
-  relationsSource: RelationsSource | null
+  /** Left out, each activation makes its own store; null is no relations. */
+  relationsSource?: RelationsSource | null
 }
 
 const realClock: Clock = {
@@ -55,7 +55,6 @@ const realDeps: WorkerDeps = {
   loadDemo: async () =>
     ((await import('../demo/fixtures/hub.json', { with: { type: 'json' } })) as { default: DemoFixture }).default,
   locale: () => Intl.DateTimeFormat().resolvedOptions().locale,
-  relationsSource: null,
 }
 
 let deps: WorkerDeps = realDeps
@@ -157,7 +156,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   // --- settings, snapshot, status bar -----------------------------------------------------------
   let settings: WorkerSettings = await readSettings(orca.settings)
   setLanguage(resolveLanguage(settings.language, deps.locale()))
-  const relations = deps.relationsSource
+  const relations: RelationsSource | null =
+    deps.relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : deps.relationsSource
   const collector = createRawCollector()
   const presence = createPresence(clock)
   const progress = createRefreshProgress((p) => orca.panels.post('refresh.progress', p))
@@ -175,7 +175,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     return build(raw, infer(evidence, resolveHandles(raw).botIds, demo.baseTime), demo.baseTime, prev)
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
-    build(collector.raw(), relations?.current() ?? null, clock.now(), prev)
+    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev)
 
   snapshot = liveSnapshot(null)
   if (settings.demoData) {
@@ -205,15 +205,29 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   scheduler.setSettings(settings)
   scheduler.setPresence(presence)
 
-  /** Both bots and their chats have been read once: relations can start counting (#10). */
-  const readOnce = () => collector.raw().bots?.data != null && collector.raw().chats != null
+  /**
+   * Every known bot's chats were tried once, well or not. Mail counts once by sequence, so an update
+   * before that would use up mail whose chats it cannot yet tell a bot by.
+   */
+  const readOnce = (raw: RawInput) =>
+    raw.bots?.data != null && raw.bots.data.bots.every((bot) => Object.hasOwn(raw.chats ?? {}, bot.id))
+
+  /** Relation updates run one after another; each one's result is shown when it is done. */
+  let relating: Promise<void> = Promise.resolve()
+  const relate = (source: RelationsSource, raw: RawInput, now: number) => {
+    relating = relating.then(async () => {
+      await source.update(raw, now)
+      if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
+    })
+  }
 
   scheduler.onRaw((read) => {
     if (!collector.add(read)) return
     progress.read(read.query)
     if (current.stopping || settings.demoData) return
-    if (relations && readOnce()) relations.update(collector.raw(), read.at)
     publish(liveSnapshot(snapshot))
+    const raw = collector.raw()
+    if (relations && readOnce(raw)) relate(relations, raw, read.at)
   })
 
   const tier = (): Tier => {

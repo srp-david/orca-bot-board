@@ -12,22 +12,32 @@ import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
 import { createFakeClock, MINUTE, SECOND, type FakeClock } from './schedule-fakes.ts'
 import { loadFixture } from './snapshot-fixtures.ts'
-import { createFakeOrca, createFixtureReader, type FakeOrca } from './worker-fakes.ts'
+import { createFakeOrca, createFixtureReader, type FakeOrca, type Fixture } from './worker-fakes.ts'
 
 const hubFixture = loadFixture('hub')
 const T0 = hubFixture.baseTime
 
 type Mounted = { clock: FakeClock; reader: ReturnType<typeof createFixtureReader>; host: FakeOrca }
 
-async function mount(options: { settings?: Record<string, unknown>; delayMs?: number; relations?: RelationsSource } = {}): Promise<Mounted> {
-  const clock = createFakeClock(T0)
-  const reader = createFixtureReader(clock, hubFixture, { delayMs: options.delayMs })
+type MountOptions = {
+  settings?: Record<string, unknown>
+  delayMs?: number
+  fixture?: Fixture
+  /** No relations unless given; 'store' is the worker's own, over the fake host's storage. */
+  relations?: RelationsSource | 'store'
+}
+
+let lastClock: FakeClock | undefined
+
+async function mount(options: MountOptions = {}): Promise<Mounted> {
+  const clock = (lastClock = createFakeClock(T0))
+  const reader = createFixtureReader(clock, options.fixture ?? hubFixture, { delayMs: options.delayMs })
   setWorkerDeps({
     clock,
     reader: () => reader,
     loadDemo: async () => structuredClone(hubFixture),
     locale: () => 'ko-KR',
-    relationsSource: options.relations ?? null,
+    relationsSource: options.relations === 'store' ? undefined : (options.relations ?? null),
   })
   const host = createFakeOrca(options.settings)
   await activate(host.orca as never)
@@ -36,7 +46,10 @@ async function mount(options: { settings?: Record<string, unknown>; delayMs?: nu
 }
 
 afterEach(async () => {
-  await deactivate().catch(() => undefined)
+  // A test that failed mid-read leaves one waiting on its clock: let it finish, or deactivate never does.
+  const stopping = deactivate().catch(() => undefined)
+  await lastClock?.advance(MINUTE)
+  await stopping
   setWorkerDeps(null)
   setLanguage('ko')
 })
@@ -47,6 +60,14 @@ const demoSnapshot = (): Snapshot => {
   const relations = infer(ingest(emptyRelationsState(), evidenceFrom(raw), T0), resolveHandles(raw).botIds, T0)
   return build(raw, relations, T0, null)
 }
+const snapshotOf = async (m: Mounted) => ((await m.host.request('snapshot.get')) as { snapshot: Snapshot }).snapshot
+const fakeRelations = (parts: Partial<RelationsSource>): RelationsSource => ({
+  update: async () => undefined,
+  current: () => ({ relations: null }),
+  flush: async () => undefined,
+  dispose: () => undefined,
+  ...parts,
+})
 /** The graph's main hierarchy by bot name. */
 const primaryNames = (snapshot: Snapshot) => {
   const name = new Map(snapshot.bots.map((b) => [b.id, b.name]))
@@ -258,6 +279,62 @@ test('AC-6: the Scheduler plans from the Snapshot: every bot, and an event bring
   assert.ok(at('worktree.ps').includes(nextTurn), 'worktree ps in the next turn')
 })
 
+test('AC-6: by default the relations.v1 store is updated with what was read and its relations are shown', async () => {
+  const m = await mount({ relations: 'store' })
+  await visibleFor(m, 15 * MINUTE)
+  const answer = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.equal(answer.snapshot.graph.structure, 'hub')
+  assert.deepEqual(primaryNames(answer.snapshot), HUB_PRIMARY)
+  assert.equal(answer.rev, (m.host.postsOf('snapshot.changed') as { rev: number }[]).at(-1)!.rev, 'the panel heard of it')
+  const stored = m.host.storage.get('relations.v1') as { schema: number; pairs: Record<string, unknown> }
+  assert.equal(stored.schema, 1)
+  assert.ok(Object.keys(stored.pairs).length > 0)
+})
+
+test('AC-6: relations wait until every known bot had its chats read once, well or not', async () => {
+  const fixture = structuredClone(hubFixture)
+  const ids = demoSnapshot().bots.map((b) => b.id)
+  delete fixture.responses[`bot chats --bot ${ids.at(-1)} --json`] // this one's chats always fail
+  const given: string[][] = []
+  const m = await mount({ fixture, relations: fakeRelations({ update: async (raw) => void given.push(Object.keys(raw.chats ?? {}).sort()) }) })
+  const chatsTried = () => new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.chats' ? [c.query.bot] : [])))
+  while (chatsTried().size < ids.length) {
+    assert.deepEqual(given, [], `${chatsTried().size} of ${ids.length} bots' chats read`)
+    await visibleFor(m, 5 * SECOND)
+  }
+  await visibleFor(m, MINUTE)
+  assert.ok(given.length > 0, 'a failed read counts: the others are not held up')
+  for (const chats of given) assert.deepEqual(chats, [...ids].sort())
+})
+
+test('AC-6: with no bots at all there is nothing to wait for', async () => {
+  const fixture = structuredClone(hubFixture)
+  fixture.responses['bot list --json'] = { ok: true, result: { bots: [] } }
+  let updates = 0
+  const m = await mount({ fixture, relations: fakeRelations({ update: async () => void updates++ }) })
+  await m.clock.advance(MINUTE)
+  assert.ok(updates > 0)
+})
+
+test('AC-6: a bot that joins holds relations back until its chats were read; its mail is counted then', async () => {
+  // The hub demo without bot-e at first: the mail about it is in the inbox all along.
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
+  const everyone = list.result.bots
+  const bots = everyone.filter((b) => b.name !== 'bot-e')
+  list.result.bots = bots
+  const inbox = Object.entries(fixture.responses).find(([k]) => k.startsWith('orchestration inbox '))![1] as { result: { messages: unknown[] } }
+  const messages = inbox.result.messages
+  inbox.result.messages = []
+  const m = await mount({ fixture, relations: 'store' })
+  await visibleFor(m, 10 * MINUTE)
+  list.result.bots = everyone
+  while (!(await snapshotOf(m)).bots.some((b) => b.name === 'bot-e')) await visibleFor(m, 5 * SECOND)
+  inbox.result.messages = messages
+  await visibleFor(m, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(m)), HUB_PRIMARY)
+})
+
 test('AC-6: the first layout edit starts from the inferred main hierarchy', async () => {
   const m = await mount({ settings: { demoData: true } })
   const { snapshot } = (await m.host.request('snapshot.get')) as { snapshot: Snapshot }
@@ -304,14 +381,15 @@ test('AC-7: the refresh command refreshes as refresh.now does', async () => {
 test('AC-8: deactivate waits for the read going on, stops every timer, saves, then lets go of everything', async () => {
   const order: string[] = []
   const relations: RelationsSource = {
-    update: (raw: RawInput) => void order.push(`update:${raw.bots?.data != null && raw.chats != null}`),
-    current: () => null,
+    update: async (raw: RawInput) => void order.push(`update:${raw.bots!.data!.bots.length}/${Object.keys(raw.chats ?? {}).length}`),
+    current: () => ({ relations: null }),
     flush: async () => void order.push('flush'),
+    dispose: () => undefined,
   }
   const m = await mount({ delayMs: 2 * SECOND, relations })
   await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })
-  await visibleFor(m, 3 * MINUTE)
-  assert.ok(order.length > 0 && order.every((o) => o === 'update:true'), 'relations start once bots and chats were read')
+  await visibleFor(m, 10 * MINUTE)
+  assert.ok(order.length > 0 && order.every((o) => o === 'update:6/6'), "relations start once every bot's chats were read")
 
   await m.host.request('refresh.now')
   await m.clock.advance(SECOND)
