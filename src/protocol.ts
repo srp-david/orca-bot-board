@@ -126,6 +126,7 @@ export type Signal = {
   agentKey?: string
   automationId?: string
   since: number
+  thresholdMinutes?: number // the setting a `stale-needs-you` was judged by
 }
 
 export type Score = { working: number; byProvider: Record<string, number>; needsYou: number; blocked: number; failed: number }
