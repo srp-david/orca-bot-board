@@ -212,7 +212,7 @@ test('AC-1: only the references of an SVG must stay inside it: an id, a title or
   const safe = [
     '<svg><defs><path id="href" d="M0 0"/></defs><use href="#href"/></svg>',
     '<svg><title>href</title><circle r="4"/></svg>',
-    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><g id="xlink:href"/><use xlink:href="#xlink:href"/></svg>',
+    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><g id="xlink:href"/><use xlink:href="#xlink-href"/></svg>',
     '<svg><title>href = "https://example.com"</title><g class="href a>b" data-href="x"/></svg>',
     "<svg><g id='href'\n/><use\thref\r\n=\n'#href' /></svg >",
   ]
@@ -226,6 +226,31 @@ test('AC-1: only the references of an SVG must stay inside it: an id, a title or
     '<animate attributeName="href" to="#a"/>', '<set ATTRIBUTENAME=" x:HREF " to="a"/>',
   ].map((content) => `<svg>${content}</svg>`)
   for (const svg of bad) assert.equal(await mascotOf(svg), null, svg)
+})
+
+test('AC-1: a link to an id inside an SVG may be in any script, but holds letters, digits, marks, _, - and . only', async () => {
+  const inside = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${content}</svg>`
+  const refs = (ref: string) => [
+    `<use href="${ref}"/>`, `<use xlink:href='${ref}'/>`,
+    `<rect clip-path="url(${ref})" width="8" height="8"/>`, `<rect clip-path="url( '${ref}' )"/>`, `<rect clip-path='URL("${ref}")'/>`,
+  ].map(inside)
+  const ids = ['별', '\u1107\u1167\u11af', 'é', 'e\u0301', '星', 'नमस्ते', '\u{20000}', '٣', '별_1-가.b', 'star']
+  const safe = [
+    '<svg xmlns="http://www.w3.org/2000/svg"><defs><rect id="별" width="8" height="8"/></defs><use href="#별"/></svg>',
+    inside('<defs><rect id="별" width="8" height="8"/></defs><use xlink:href="#별"/>'),
+    inside('<defs><clipPath id="별"><rect width="8" height="8"/></clipPath></defs><rect clip-path="url(#별)" width="8" height="8"/>'),
+    ...ids.flatMap((id) => refs(`#${id}`)),
+  ]
+  for (const svg of safe) assert.equal(await mascotOf(svg), `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, svg)
+  const notIds = [
+    ' ', '\t', '\n', '\u00a0', '\u3000', '\u0001', '\u007f', '\u0085', '\u200b', '\u200d', '\u202e', '\ufeff', '\ufffd',
+    ':', '/', '\\', '?', '#', '&', '&amp;', ';', '(', '"', "'", '<', '>', '%', '=', ',', '@', '\uff1a', '\uff0f', '\uff03', '★', '⭐',
+  ]
+  const bad = [
+    '#', '별', 'https://example.com/x.svg#별', '//example.com/x.svg#별', '/x.svg#별', 'x.svg#별', '별.svg#별', 'javascript:별', 'javascript:alert(1)#별', 'data:image/svg+xml,별#별', '\uff03별', '#)별',
+    ...notIds.flatMap((c) => [`#${c}별`, `#별${c}별`]),
+  ].flatMap(refs).concat(inside('<use href="#별)"/>'))
+  for (const svg of bad) assert.equal(await mascotOf(svg), null, JSON.stringify(svg))
 })
 
 test('AC-1: an SVG with a script, handler, javascript:, foreignObject, outside href, @import or outside url() is null', async () => {

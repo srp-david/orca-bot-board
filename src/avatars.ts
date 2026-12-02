@@ -123,7 +123,7 @@ async function orNull<T>(read: () => Promise<T | null>): Promise<T | null> {
 
 const decodeUtf8 = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true }).decode(bytes)
 
-const INSIDE_ID = String.raw`#[\w.:-]+`
+const INSIDE_ID = String.raw`#[\p{L}\p{N}\p{M}_.-]+`
 const INSIDE_REF = `(?:"${INSIDE_ID}"|'${INSIDE_ID}')`
 
 /**
@@ -140,7 +140,7 @@ const SVG_BANNED: readonly RegExp[] = [
   /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i,
   /xml:base/i,
   /@\s*import/i,
-  new RegExp(`url\\s*\\((?!\\s*(?:${INSIDE_ID}|${INSIDE_REF})\\s*\\))`, 'i'),
+  new RegExp(`url\\s*\\((?!\\s*(?:${INSIDE_ID}|${INSIDE_REF})\\s*\\))`, 'iu'),
   /image-set\s*\(/i,
   /1999\/xhtml/i,
 ]
@@ -149,7 +149,7 @@ const NAME = String.raw`[A-Za-z_][\w.:-]*`
 const ATTRIBUTE = String.raw`[ \t\r\n]+(${NAME})[ \t\r\n]*=[ \t\r\n]*("[^"<]*"|'[^'<]*')`
 const TAG = new RegExp(String.raw`<(?:/${NAME}|${NAME}(?:${ATTRIBUTE})*)[ \t\r\n]*/?>`, 'g')
 const ATTRIBUTES = new RegExp(ATTRIBUTE, 'g')
-const INSIDE_HREF = new RegExp(`^${INSIDE_REF}$`)
+const INSIDE_HREF = new RegExp(`^${INSIDE_REF}$`, 'u')
 
 /** No picture passes with a tag that is not plain XML, so a browser finds the same attributes in it. */
 function everyHrefStaysInside(svg: string): boolean {
