@@ -23,7 +23,11 @@ export function demoBoard(scenario: Scenario): { snapshot: Snapshot; view: Board
 }
 
 type Listener = (event: FakeEvent) => void
-export type FakeEvent = { type: string; key?: string; preventDefault(): void; defaultPrevented: boolean }
+type FakeEventInit = {
+  key?: string; code?: string; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; shiftKey?: boolean; isComposing?: boolean
+  pointerId?: number; pointerType?: string; button?: number; clientX?: number; clientY?: number
+}
+export type FakeEvent = FakeEventInit & { type: string; target: FakeElement; preventDefault(): void; defaultPrevented: boolean }
 
 export class FakeElement {
   readonly tagName: string
@@ -45,6 +49,7 @@ export class FakeElement {
   #text = ''
   readonly #attributes = new Map<string, string>()
   readonly #listeners = new Map<string, Listener[]>()
+  readonly capturedPointers = new Set<number>()
 
   constructor(tagName: string, ownerDocument: FakeDocument, exactTagName = tagName.toUpperCase()) {
     this.tagName = exactTagName
@@ -91,11 +96,31 @@ export class FakeElement {
   get offsetHeight(): number {
     return this.shown() ? this.ownerDocument.cardHeight : 0
   }
+  /** Where it is in the window: below and beside what `graphLeft` and `graphTop` say. */
+  getBoundingClientRect(): { left: number; top: number } {
+    return { left: this.ownerDocument.graphLeft, top: this.ownerDocument.graphTop }
+  }
+  get isConnected(): boolean {
+    return this === this.ownerDocument.body || (this.parent?.isConnected ?? false)
+  }
+  contains(el: FakeElement | null): boolean {
+    return el !== null && (el === this || this.contains(el.parent))
+  }
+  setPointerCapture(pointerId: number) {
+    this.capturedPointers.add(pointerId)
+  }
+  releasePointerCapture(pointerId: number) {
+    if (this.capturedPointers.delete(pointerId)) this.fire('lostpointercapture', { pointerId })
+  }
+  hasPointerCapture(pointerId: number): boolean {
+    return this.capturedPointers.has(pointerId)
+  }
   replaceChildren(...nodes: FakeElement[]) {
     for (const child of [...this.children]) child.remove()
     this.append(...nodes)
   }
   remove() {
+    if (this.contains(this.ownerDocument.activeElement)) this.ownerDocument.activeElement = null
     const siblings = this.parent?.children
     if (siblings) siblings.splice(siblings.indexOf(this), 1)
     this.parent = null
@@ -115,16 +140,20 @@ export class FakeElement {
     return this.#listeners.size > 0
   }
 
-  fire(type: string, init: { key?: string } = {}): FakeEvent {
+  /** Goes up through the parents, as the events used here do. */
+  fire(type: string, init: FakeEventInit = {}): FakeEvent {
     const event: FakeEvent = {
       type,
+      target: this,
       ...init,
       defaultPrevented: false,
       preventDefault() {
         this.defaultPrevented = true
       },
     }
-    for (const listener of this.#listeners.get(type) ?? []) listener(event)
+    for (let el: FakeElement | null = this; el !== null; el = el.parent) {
+      for (const listener of el.#listeners.get(type) ?? []) listener(event)
+    }
     return event
   }
   click() {
@@ -171,6 +200,8 @@ export class FakeElement {
 export class FakeDocument {
   width = 300
   cardHeight = 120
+  graphLeft = 0
+  graphTop = 0
   activeElement: FakeElement | null = null
   readonly #resizeListeners = new Set<() => void>()
   readonly defaultView = {
@@ -208,3 +239,5 @@ export const noDecisions = (document: FakeDocument): Decisions => ({
   el: document.createElement('div') as unknown as HTMLElement,
   update() {},
 })
+
+export const asElement = (element: FakeElement): HTMLElement => element as unknown as HTMLElement
