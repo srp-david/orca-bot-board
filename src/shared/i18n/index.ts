@@ -8,6 +8,28 @@ export type Language = 'ko' | 'en'
 const tables: Record<Language, Record<MessageKey, string>> = { ko, en }
 let current: Language = 'ko'
 
+const UNITS = [
+  ['day', 86_400_000],
+  ['hour', 3_600_000],
+  ['minute', 60_000],
+  ['second', 1_000],
+] as const
+
+function inLargestUnit(ms: number) {
+  const [unit, size] = UNITS.find(([, size]) => ms >= size) ?? UNITS[3]
+  return { unit, value: Math.floor(ms / size) }
+}
+
+export function timeAgo(ms: number): string {
+  const { unit, value } = inLargestUnit(ms)
+  return new Intl.RelativeTimeFormat(current, { numeric: 'auto' }).format(-value, unit)
+}
+
+export function duration(ms: number): string {
+  const { unit, value } = inLargestUnit(ms)
+  return new Intl.NumberFormat(current, { style: 'unit', unit, unitDisplay: 'long' }).format(value)
+}
+
 export function setLanguage(language: Language): void {
   current = language
 }

@@ -181,6 +181,154 @@ export function checkPanelSinks(file: string, content: string): Violation[] {
   return findViolations(file, content, PANEL_SINK_RULES)
 }
 
+// --- Panel styles (docs/design.md 14) ----------------------------------------------------------
+// Colours come from Orca's variables. Only declaration values are looked at: a selector such as
+// `#add` or `.red` is not a colour.
+
+const NAMED_COLORS =
+  'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood ' +
+  'cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray ' +
+  'darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen ' +
+  'darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue ' +
+  'firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew ' +
+  'hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan ' +
+  'lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray ' +
+  'lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue ' +
+  'mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred ' +
+  'midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid ' +
+  'palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple ' +
+  'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue ' +
+  'slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white ' +
+  'whitesmoke yellow yellowgreen'
+
+const CSS_COLOR_RULES: Rule[] = [
+  { rule: 'hex color', pattern: /#[0-9a-f]{3,8}\b/gi },
+  { rule: 'color function', pattern: /(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi },
+  { rule: 'named color', pattern: new RegExp(`(?<![\\w-])(?:${NAMED_COLORS.replaceAll(' ', '|')})(?![\\w-])`, 'gi') },
+]
+
+const blankKeepingOffsets = (text: string) => text.replace(/[^\n]/g, ' ')
+
+// One pattern, so that whichever opens first wins: a string may hold a comment opener, a comment a quote.
+const CSS_OPAQUE = new RegExp(
+  [
+    /\/\*[\s\S]*?(?:\*\/|$)/,
+    /"(?:\\[\s\S]|[^"\\\n])*"?/,
+    /'(?:\\[\s\S]|[^'\\\n])*'?/,
+    /(?<![\w-])url\(\s*(?!["'\s])(?:\\[\s\S]|[^)\\])*\)?/,
+    /\\[\s\S]/,
+  ].map((p) => p.source).join('|'),
+  'gi',
+)
+
+const maskCss = (css: string) =>
+  css.replace(CSS_OPAQUE, (found) => (found.startsWith('\\') ? found.replace(/[^\n]/g, '_') : blankKeepingOffsets(found)))
+
+const withoutComments = (css: string) => css.replace(CSS_OPAQUE, (found) => (found.startsWith('/*') ? '' : found))
+
+function cssPieces(css: string): { start: number; text: string; end: string }[] {
+  return Array.from(maskCss(css).matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
+}
+
+function onlyValues(css: string): string {
+  const out = [...blankKeepingOffsets(css)]
+  for (const { start, text, end } of cssPieces(css)) {
+    const colon = text.indexOf(':')
+    if (end === '{' || colon < 0) continue
+    for (let i = colon + 1; i < text.length; i++) out[start + i] = text[i]
+  }
+  return out.join('')
+}
+
+const HTML_MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(?:[!?]|\/(?![a-z]))[^>]*>?|<(\/?[a-z][^\s/>]*)/gi
+const HTML_ATTRIBUTE = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/y
+const HTML_TAG_END = /[\s/]*>/y
+const HTML_TEXT_ONLY = new Set(['style', 'script', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
+
+function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
+  pattern.lastIndex = at
+  return pattern.exec(text)
+}
+
+function htmlStyleRanges(html: string): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = []
+  let at = 0
+  for (let markup; (markup = matchAt(HTML_MARKUP, html, at)); ) {
+    at = HTML_MARKUP.lastIndex
+    if (markup[1] === undefined) continue
+    const name = markup[1].toLowerCase()
+    let style: { start: number; end: number } | undefined
+    for (let attribute; (attribute = matchAt(HTML_ATTRIBUTE, html, at)); ) {
+      at = HTML_ATTRIBUTE.lastIndex
+      const [, key, value] = attribute
+      if (style || value === undefined || key.toLowerCase() !== 'style') continue
+      const quote = /^["']/.test(value) ? 1 : 0
+      style = { start: at - value.length + quote, end: at - quote }
+    }
+    if (!matchAt(HTML_TAG_END, html, at)) break
+    at = HTML_TAG_END.lastIndex
+    if (style && !name.startsWith('/')) ranges.push(style)
+    if (!HTML_TEXT_ONLY.has(name)) continue
+    const close = matchAt(new RegExp(`</${name}(?=[\\s/>])`, 'gi'), html, at)
+    const end = close ? close.index : html.length
+    if (name === 'style') ranges.push({ start: at, end })
+    at = end
+  }
+  return ranges
+}
+
+function stylesAtTheirOffsets(file: string, content: string): string[] {
+  if (!file.endsWith('.html')) return [content]
+  return htmlStyleRanges(content).map(({ start, end }) => blankKeepingOffsets(content.slice(0, start)) + content.slice(start, end))
+}
+
+const checkEachStyle = (file: string, content: string, check: (css: string) => Violation[]) =>
+  stylesAtTheirOffsets(file, content).flatMap(check).sort((a, b) => a.line - b.line)
+
+export function checkCssColors(file: string, content: string): Violation[] {
+  return checkEachStyle(file, content, (css) => findViolations(file, onlyValues(css), CSS_COLOR_RULES))
+}
+
+/** Every `--orca-*` variable Orca gives a frame (orca-plugin-authoring, "Theme variables in frames"). */
+export const ORCA_VARIABLES = new Set([
+  'background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground', 'primary', 'primary-foreground',
+  'secondary', 'secondary-foreground', 'muted', 'muted-foreground', 'accent', 'accent-foreground', 'destructive',
+  'destructive-foreground', 'border', 'input', 'ring', 'radius', 'font-sans', 'font-mono',
+])
+
+const CSS_VARIABLE = /(?:(?<![\w-])var\(\s*|(?<![\w-])(?=--orca-))(--[^\s,:;(){}]*)/gi
+
+export function checkCssVariables(file: string, content: string): Violation[] {
+  return checkEachStyle(file, content, (css) =>
+    [...maskCss(css).matchAll(CSS_VARIABLE)]
+      .filter(([, name]) => !(name.startsWith('--orca-') && ORCA_VARIABLES.has(name.slice('--orca-'.length))))
+      .map((m) => ({ file, line: lineAt(css, m.index), rule: `unknown variable: ${m[1]}` })),
+  )
+}
+
+export type CssRule = { selector: string; media: string | null; declarations: string }
+
+export function cssRules(css: string): CssRule[] {
+  const rules: CssRule[] = []
+  const open: string[] = []
+  let declarations = ''
+  for (const { start, text, end } of cssPieces(css)) {
+    const raw = withoutComments(css.slice(start, start + text.length)).trim()
+    if (end === '{') {
+      open.push(raw)
+      declarations = ''
+      continue
+    }
+    declarations += `${raw};`
+    if (end !== '}') continue
+    const selector = open.pop() ?? ''
+    const media = open.find((s) => s.startsWith('@media '))?.slice('@media '.length) ?? null
+    if (!selector.startsWith('@')) rules.push({ selector, media, declarations })
+    declarations = ''
+  }
+  return rules
+}
+
 // --- Anonymity (docs/design.md 12.4) ---------------------------------------------------------
 // Applies to published text only: src/ and test/ handle made-up Windows paths on purpose.
 // A violation names the rule, never the matched text, since test output may be shared.

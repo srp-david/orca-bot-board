@@ -1,0 +1,688 @@
+// The whole panel over a fake frame API, clock, animation frames and document
+// (docs/design.md 8.5, 9, 11, 14; ADR 0001 F3~F7).
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { afterEach, test } from 'node:test'
+import { bootPanel, type PanelEnv } from '../src/panel/main.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { setLanguage } from '../src/shared/i18n/index.ts'
+import { FakeDocument, asDocument } from './panel-fakes.ts'
+import { SECOND, createFakeClock } from './schedule-fakes.ts'
+import { expectedPath } from './snapshot-fixtures.ts'
+
+const hub = JSON.parse(readFileSync(expectedPath('hub'), 'utf8')) as Snapshot
+const LAYOUT = { schema: 1, rev: 3, updatedAt: 0, mode: 'auto', locked: true, groups: [], bots: {} }
+const UI = { schema: 1, tab: 'decisions', boardView: 'graph', collapsed: [], showSecondaryEdges: true }
+
+const refused = (code: string) => Object.assign(new Error(code), { code })
+
+type Answer = (input: unknown) => unknown
+
+type Options = {
+  snapshot?: Snapshot
+  ui?: unknown
+  settings?: Record<string, unknown>
+  locale?: string
+  answers?: Record<string, Answer>
+  settingsFailures?: number
+  storageGet?: () => Promise<unknown>
+}
+
+const opened: { dispose(): void }[] = []
+afterEach(() => {
+  for (const panel of opened.splice(0)) panel.dispose()
+  setLanguage('ko')
+})
+
+async function open(options: Options = {}) {
+  const clock = createFakeClock(hub.builtAt)
+  const document = new FakeDocument()
+  const requests: { name: string; args: unknown[]; at: number }[] = []
+  const storageSets: unknown[] = []
+  const pluginListeners = new Map<string, Set<(payload: unknown) => void>>()
+  const settingsListeners = new Set<(change: { key: string }) => void>()
+  let settings: Record<string, unknown> = { language: 'ko', animations: 'system', visibleSeconds: 20, ...options.settings }
+  let settingsFailures = options.settingsFailures ?? 0
+  let drawing = true
+  let waitingFrame: (() => void) | null = null
+
+  const worker = {
+    snapshot: options.snapshot ?? hub,
+    down: null as string | null,
+    answers: {
+      'presence.report': () => ({ tier: 'visible' }),
+      'snapshot.get': (input) => {
+        const { haveRev } = (input ?? {}) as { haveRev?: number }
+        const { snapshot } = worker
+        return haveRev === snapshot.rev ? { rev: snapshot.rev, unchanged: true } : { rev: snapshot.rev, snapshot }
+      },
+      'layout.get': () => LAYOUT,
+      'refresh.now': () => ({ started: true }),
+      ...options.answers,
+    } as Record<string, Answer>,
+  }
+
+  const storage = {
+    async get() {
+      return options.storageGet ? await options.storageGet() : (options.ui ?? null)
+    },
+    async set(_key: string, value: unknown) {
+      storageSets.push(value)
+    },
+  }
+
+  const orca = {
+    locale: options.locale ?? 'en-US',
+    plugin: {
+      async request(name: string, ...args: unknown[]) {
+        requests.push({ name, args, at: clock.now() - hub.builtAt })
+        if (worker.down !== null) throw refused(worker.down)
+        const answer = worker.answers[name]
+        if (!answer) throw refused('unknown_method')
+        return await answer(args[0])
+      },
+      on(event: string, handler: (payload: unknown) => void) {
+        const set = pluginListeners.get(event) ?? new Set()
+        set.add(handler)
+        pluginListeners.set(event, set)
+        return { dispose: () => void set.delete(handler) }
+      },
+    },
+    storage,
+    settings: {
+      async get() {
+        if (settingsFailures-- > 0) throw refused('action_failed')
+        return { ...settings }
+      },
+      onDidChange(listener: (change: { key: string }) => void) {
+        settingsListeners.add(listener)
+        return { dispose: () => void settingsListeners.delete(listener) }
+      },
+    },
+  }
+
+  const env = {
+    orca,
+    document: asDocument(document),
+    panelId: 'panel-test-1',
+    now: clock.now,
+    setTimeout: clock.setTimeout,
+    clearTimeout: clock.clearTimeout,
+    requestAnimationFrame(cb: () => void) {
+      if (drawing) clock.setTimeout(cb, 0)
+      else waitingFrame = cb
+    },
+  } as unknown as PanelEnv
+
+  const panel = bootPanel(env)
+  opened.push(panel)
+  await clock.advance(0)
+  const root = document.body
+  return {
+    clock, document, worker, requests, storageSets, panel, root, storage, orca,
+    named: (name: string) => requests.filter((r) => r.name === name),
+    post: async (event: string, payload: unknown) => {
+      for (const listener of pluginListeners.get(event) ?? []) listener(payload)
+      await clock.advance(0)
+    },
+    changeSettings: async (patch: Record<string, unknown>) => {
+      settings = { ...settings, ...patch }
+      for (const key of Object.keys(patch)) for (const listener of settingsListeners) listener({ key })
+      await clock.advance(0)
+    },
+    stopDrawing: () => {
+      drawing = false
+    },
+    draw: async () => {
+      drawing = true
+      waitingFrame?.()
+      waitingFrame = null
+      await clock.advance(0)
+    },
+    listeners: () => settingsListeners.size + [...pluginListeners.values()].reduce((n, set) => n + set.size, 0),
+    notice: () => root.byRole('status')[0].textContent,
+    updated: () => root.byClass('updated')[0].textContent,
+    shownPanel: () => {
+      const shown = root.byRole('tabpanel').filter((p) => p.shown())
+      assert.equal(shown.length, 1, 'one tab panel at a time')
+      return shown[0]
+    },
+  }
+}
+
+test('the demo snapshot is drawn: scoreboard, three tabs, refresh, update time, a quiet header', async () => {
+  const p = await open()
+  assert.equal(p.root.byClass('score-needsYou')[0].accessibleName(), '결정 대기 4건')
+  assert.deepEqual(p.root.byRole('tab').map((tab) => tab.accessibleName()), ['결정 대기 4건', '봇 보드', '최근 흐름'])
+  assert.ok(p.root.onlyButton('새로고침'))
+  assert.equal(p.updated(), '지금')
+  assert.equal(p.notice(), '')
+})
+
+test('the update time counts on while the panel is drawn', async () => {
+  const p = await open()
+  await p.clock.advance(12 * SECOND)
+  assert.equal(p.updated(), '12초 전')
+})
+
+test('each tab shows its own panel, named by its tab, and is remembered', async () => {
+  const p = await open()
+  const [decisions, board, flows] = p.root.byRole('tab')
+  for (const tab of [flows, board, decisions]) {
+    tab.click()
+    await p.clock.advance(0)
+    assert.equal(p.shownPanel().getAttribute('aria-labelledby'), tab.id)
+    assert.equal(p.shownPanel().id, tab.getAttribute('aria-controls'))
+  }
+  assert.deepEqual(p.storageSets, [{ ...UI, tab: 'flows' }, { ...UI, tab: 'board' }, UI])
+})
+
+test('the stored tab is opened again, and nothing is written for it', async () => {
+  const p = await open({ ui: { ...UI, tab: 'flows' } })
+  assert.equal(p.shownPanel().id, 'panel-flows')
+  assert.deepEqual(p.storageSets, [])
+})
+
+test('a ui.v1 of a newer schema is not overwritten by using the panel', async () => {
+  const p = await open({ ui: { ...UI, schema: 2, tab: 'flows' } })
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+  p.root.byRole('tab')[1].click()
+  await p.clock.advance(0)
+  assert.equal(p.shownPanel().id, 'panel-board')
+  assert.deepEqual(p.storageSets, [])
+})
+
+test('a ui.v1 that cannot be saved leaves the header quiet and the tab chosen', async () => {
+  const p = await open()
+  p.storage.set = async () => {
+    throw refused('too_large')
+  }
+  p.root.byRole('tab')[2].click()
+  await p.clock.advance(60 * SECOND)
+  assert.equal(p.shownPanel().id, 'panel-flows')
+  assert.equal(p.notice(), '')
+})
+
+test('a ui.v1 read again after a failed read keeps what the person did not choose', async () => {
+  const saved = { schema: 1, tab: 'decisions', boardView: 'list', collapsed: ['g'], showSecondaryEdges: false }
+  let reads = 0
+  const p = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return saved
+    },
+  })
+  p.root.byRole('tab')[1].click()
+  await p.clock.advance(0)
+  const merged = { schema: 1, tab: 'board', boardView: 'list', collapsed: ['g'], showSecondaryEdges: false }
+  assert.deepEqual(p.storageSets.at(-1), merged)
+  assert.deepEqual(p.panel.state().ui, merged)
+  assert.equal(p.shownPanel().id, 'panel-board')
+})
+
+test('the last tab chosen while ui.v1 is being read wins, also when it is the default one', async () => {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ storageGet: () => new Promise((resolve) => (answer = resolve)) })
+  const [decisions, board] = p.root.byRole('tab')
+  board.click()
+  decisions.click()
+  await p.clock.advance(0)
+  answer({ ...UI, tab: 'flows', collapsed: ['g'] })
+  await p.clock.advance(0)
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+  assert.deepEqual(p.storageSets.at(-1), { ...UI, collapsed: ['g'] })
+})
+
+test('choosing the tab already shown counts as a choice, while ui.v1 is being read and after that failed', async () => {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ storageGet: () => new Promise((resolve) => (answer = resolve)) })
+  p.root.byRole('tab')[0].click()
+  answer({ ...UI, tab: 'flows' })
+  await p.clock.advance(0)
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+
+  let reads = 0
+  const q = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return { ...UI, tab: 'flows' }
+    },
+  })
+  q.root.byRole('tab')[0].click()
+  await q.clock.advance(0)
+  assert.equal(q.shownPanel().id, 'panel-decisions')
+  assert.deepEqual(q.storageSets, [UI])
+})
+
+test('a ui.v1 of a newer schema found on the second read is not overwritten either', async () => {
+  let reads = 0
+  const p = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return { ...UI, schema: 2, tab: 'flows' }
+    },
+  })
+  for (const tab of [1, 2]) {
+    p.root.byRole('tab')[tab].click()
+    await p.clock.advance(0)
+  }
+  assert.equal(p.shownPanel().id, 'panel-flows')
+  assert.deepEqual(p.storageSets, [])
+})
+
+test('the panels sum up what the snapshot has, or say there is nothing', async () => {
+  const p = await open()
+  assert.match(p.shownPanel().visibleText(), /4건/)
+  p.worker.snapshot = {
+    ...hub, rev: 2, bots: [], flows: [], score: { ...hub.score, needsYou: 0 },
+  }
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.match(p.shownPanel().visibleText(), /답이 필요한 항목이 없습니다/)
+  p.root.byRole('tab')[2].click()
+  assert.match(p.shownPanel().visibleText(), /오간 메일이 없습니다/)
+})
+
+test('a scoreboard number opens the board list with its filter as a chip, which can be cleared', async () => {
+  const p = await open()
+  const chips = () => p.root.byClass('filter-chip').filter((c) => c.shown()).map((c) => c.visibleText())
+  for (const [name, chip] of [
+    ['실행 중 2건', '실행 중'], ['claude 실행 중 1건', 'claude 실행 중'], ['막힘 1건', '막힘'], ['실패 2건', '실패'],
+  ]) {
+    p.root.onlyButton(name).click()
+    assert.equal(p.shownPanel().id, 'panel-board')
+    assert.match(p.shownPanel().visibleText(), /상태 목록/)
+    assert.deepEqual(chips(), [chip])
+  }
+  p.root.onlyButton('거르기 지우기').click()
+  assert.deepEqual(chips(), [])
+  assert.equal(p.document.activeElement, p.shownPanel(), 'focus is not left on the button that went away')
+  p.root.onlyButton('막힘 1건').click()
+  p.root.byClass('score-needsYou')[0].click()
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+  p.root.byRole('tab')[1].click()
+  assert.deepEqual(chips(), [], 'going to the decisions drops the filter')
+})
+
+test('at the start it gets the snapshot and the layout, and never holds a request', async () => {
+  const p = await open()
+  assert.deepEqual(p.named('snapshot.get').map((r) => r.args), [[{}]])
+  assert.deepEqual(p.named('layout.get').map((r) => r.args), [[]])
+  assert.deepEqual(p.panel.state().layout, LAYOUT)
+  await p.clock.advance(120 * SECOND)
+  const known = ['snapshot.get', 'layout.get', 'presence.report']
+  assert.deepEqual(p.requests.filter((r) => !known.includes(r.name)), [])
+})
+
+test('snapshot.changed gets what is new since the rev it has', async () => {
+  const p = await open()
+  p.worker.snapshot = { ...hub, rev: 7, score: { ...hub.score, needsYou: 9 } }
+  await p.post('snapshot.changed', { rev: 7 })
+  assert.deepEqual(p.named('snapshot.get').at(-1)?.args, [{ haveRev: hub.rev }])
+  assert.ok(p.root.byClass('score-needsYou')[0].accessibleName().includes('9'))
+  await p.post('snapshot.changed', { rev: 7 })
+  assert.deepEqual(p.named('snapshot.get').at(-1)?.args, [{ haveRev: 7 }])
+  assert.ok(p.root.byClass('score-needsYou')[0].accessibleName().includes('9'), 'unchanged keeps the snapshot')
+})
+
+test('a burst of snapshot.changed is answered with one more read after the one going on, and the last wins', async () => {
+  const answers: (() => void)[] = []
+  const p = await open()
+  p.worker.answers['snapshot.get'] = () => {
+    const { snapshot } = p.worker
+    return new Promise((resolve) => answers.push(() => resolve({ rev: snapshot.rev, snapshot })))
+  }
+  const before = p.named('snapshot.get').length
+  for (const rev of [2, 3, 4]) {
+    p.worker.snapshot = { ...hub, rev }
+    await p.post('snapshot.changed', { rev })
+  }
+  answers.shift()?.()
+  await p.clock.advance(0)
+  answers.shift()?.()
+  await p.clock.advance(0)
+  assert.equal(p.named('snapshot.get').length - before, 2)
+  assert.equal(p.panel.state().snapshot?.rev, 4)
+})
+
+test('layout.changed gets the layout again, without input', async () => {
+  const p = await open()
+  p.worker.answers['layout.get'] = () => ({ ...LAYOUT, rev: 4 })
+  await p.post('layout.changed', { rev: 4 })
+  assert.deepEqual(p.named('layout.get').map((r) => r.args), [[], []])
+  assert.equal(p.panel.state().layout?.rev, 4)
+})
+
+test('refresh.progress only moves the progress shown: nothing is read again for it', async () => {
+  const p = await open()
+  const before = p.requests.length
+  await p.post('refresh.progress', { done: 2, total: 9 })
+  assert.equal(p.updated(), '읽는 중 2/9')
+  await p.post('refresh.progress', { done: 9, total: 9 })
+  assert.equal(p.updated(), '지금')
+  await p.post('refresh.progress', 'broken')
+  assert.equal(p.updated(), '지금')
+  assert.equal(p.requests.length, before)
+})
+
+test('the refresh button asks the worker to read, and a refusal is told', async () => {
+  const p = await open()
+  p.root.onlyButton('새로고침').click()
+  await p.clock.advance(0)
+  assert.equal(p.named('refresh.now').length, 1)
+  assert.equal(p.updated(), '지금')
+  p.worker.answers['refresh.now'] = () => ({ started: false, retryAfterMs: 20_000 })
+  p.root.onlyButton('새로고침').click()
+  await p.clock.advance(0)
+  assert.equal(p.updated(), '방금 읽었습니다')
+  await p.clock.advance(4 * SECOND)
+  assert.equal(p.updated(), '4초 전')
+})
+
+test('presence: reported when it opens and every 15 seconds, with the panel id', async () => {
+  const p = await open()
+  await p.clock.advance(46 * SECOND)
+  const reports = p.named('presence.report')
+  assert.deepEqual(reports.map((r) => r.at / SECOND), [0, 15, 30, 45])
+  for (const r of reports) assert.deepEqual(r.args, [{ panelId: 'panel-test-1' }])
+})
+
+test('presence: nothing is reported while the panel is not drawn, and at once when it is again', async () => {
+  const p = await open()
+  await p.clock.advance(5 * SECOND)
+  p.stopDrawing()
+  await p.clock.advance(600 * SECOND)
+  assert.equal(p.named('presence.report').length, 1)
+  await p.draw()
+  assert.equal(p.named('presence.report').length, 2)
+  await p.clock.advance(15 * SECOND)
+  assert.equal(p.named('presence.report').length, 3)
+})
+
+const connectTimes = (p: Awaited<ReturnType<typeof open>>) => p.named('layout.get').map((r) => r.at / SECOND)
+
+test('a worker that cannot be reached: waiting is shown, tried again after 5, 10, 20, then every 30 seconds', async () => {
+  const down = () => {
+    throw refused('unavailable')
+  }
+  const p = await open({ answers: { 'snapshot.get': down, 'layout.get': down } })
+  assert.equal(p.notice(), '연결을 기다리는 중')
+  await p.clock.advance(130 * SECOND)
+  assert.deepEqual(connectTimes(p), [0, 5, 15, 35, 65, 95, 125])
+  assert.equal(p.notice(), '연결을 기다리는 중')
+})
+
+test('connected again: the line goes away, everything is read afresh, and the next wait starts at 5 seconds', async () => {
+  const p = await open()
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.notice(), '연결을 기다리는 중')
+  assert.ok(p.root.byClass('score-needsYou')[0].accessibleName().includes('4'), 'what was read stays on the screen')
+  await p.clock.advance(16 * SECOND)
+  p.worker.down = null
+  p.worker.snapshot = { ...hub, score: { ...hub.score, needsYou: 8 } }
+  await p.clock.advance(20 * SECOND)
+  assert.equal(p.notice(), '')
+  assert.deepEqual(p.named('snapshot.get').at(-1)?.args, [{}], 'a restarted worker counts revs from 1 again')
+  assert.ok(p.root.byClass('score-needsYou')[0].accessibleName().includes('8'))
+
+  const tries = connectTimes(p).length
+  p.worker.down = 'timeout'
+  await p.post('layout.changed', { rev: 9 })
+  const failedAt = (p.clock.now() - hub.builtAt) / SECOND
+  await p.clock.advance(5 * SECOND)
+  assert.equal(connectTimes(p).length, tries + 2)
+  assert.equal(connectTimes(p).at(-1), failedAt + 5)
+})
+
+test('a heartbeat or a refresh that cannot reach the worker shows waiting too', async () => {
+  const p = await open()
+  p.worker.down = 'unavailable'
+  await p.clock.advance(15 * SECOND)
+  assert.equal(p.notice(), '연결을 기다리는 중')
+
+  const q = await open()
+  q.worker.down = 'unavailable'
+  q.root.onlyButton('새로고침').click()
+  await q.clock.advance(0)
+  assert.equal(q.notice(), '연결을 기다리는 중')
+})
+
+test('while waiting, hearing from the worker or pressing refresh tries at once', async () => {
+  for (const nudge of ['post', 'refresh'] as const) {
+    const p = await open()
+    p.worker.down = 'unavailable'
+    await p.post('snapshot.changed', { rev: 2 })
+    assert.equal(p.notice(), '연결을 기다리는 중')
+    p.worker.down = null
+    if (nudge === 'post') await p.post('snapshot.changed', { rev: 2 })
+    else {
+      p.root.onlyButton('새로고침').click()
+      await p.clock.advance(0)
+    }
+    assert.equal(p.notice(), '', nudge)
+  }
+})
+
+test('an answer that is not a snapshot counts as no answer', async () => {
+  const p = await open({ answers: { 'snapshot.get': () => null } })
+  assert.equal(p.notice(), '연결을 기다리는 중')
+})
+
+test('a layout the worker fails to read is asked for again without saying the worker is gone', async () => {
+  const p = await open({ answers: { 'layout.get': () => { throw refused('action_failed') } } })
+  assert.equal(p.notice(), '')
+  p.worker.answers['layout.get'] = () => LAYOUT
+  await p.clock.advance(5 * SECOND)
+  assert.deepEqual(p.panel.state().layout, LAYOUT)
+})
+
+test('a source failing for more than twice the expected period gets a line, and recovering clears it', async () => {
+  const sources = hub.sources.map((s) => (s.source === 'inbox' ? { ...s, ok: false, error: { code: 'timeout', message: '' } } : s))
+  const p = await open({ snapshot: { ...hub, sources } })
+  await p.clock.advance(40 * SECOND)
+  assert.equal(p.notice(), '')
+  await p.clock.advance(1 * SECOND)
+  assert.equal(p.notice(), '메일을 41초째 못 읽음')
+  p.worker.snapshot = { ...hub, rev: 2 }
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.notice(), '')
+})
+
+test('a layout edit that could not be saved is told through the panel and taken back', async () => {
+  const p = await open()
+  p.panel.dispatch({ type: 'save.changed', failed: true })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  p.panel.dispatch({ type: 'save.changed', failed: false })
+  assert.equal(p.notice(), '')
+})
+
+test('language: every text changes at once, without opening the panel again', async () => {
+  const p = await open()
+  p.root.onlyButton('막힘 1건').click()
+  await p.clock.advance(12 * SECOND)
+  await p.changeSettings({ language: 'en' })
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
+  assert.doesNotMatch(p.root.visibleText(), /[가-힣]/)
+  const labels = p.root.all((el) => el.getAttribute('aria-label') !== null).map((el) => el.getAttribute('aria-label'))
+  assert.doesNotMatch(labels.join(' '), /[가-힣]/)
+  assert.equal(p.updated(), '12 seconds ago')
+  assert.equal(p.root.byRole('tab')[2].accessibleName(), 'Recent flows')
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.notice(), 'Waiting for the connection')
+  await p.changeSettings({ language: 'ko' })
+  assert.equal(p.notice(), '연결을 기다리는 중')
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'ko')
+})
+
+test('language auto follows Orca: ko tags are Korean, every other one English', async () => {
+  for (const [locale, lang] of [['ko', 'ko'], ['ko-KR', 'ko'], ['KO-kr', 'ko'], ['en-US', 'en'], ['ja', 'en'], ['kok-IN', 'en']]) {
+    const p = await open({ settings: { language: 'auto' }, locale })
+    assert.equal(p.document.documentElement.getAttribute('lang'), lang, locale)
+  }
+})
+
+test('animations: the setting is on <html> at the start and as soon as it changes', async () => {
+  const p = await open()
+  const onHtml = () => p.document.documentElement.getAttribute('data-animations')
+  assert.equal(onHtml(), 'system')
+  await p.changeSettings({ animations: 'off' })
+  assert.equal(onHtml(), 'off')
+  await p.changeSettings({ animations: 'system' })
+  assert.equal(onHtml(), 'system')
+})
+
+test('settings out of their range are the defaults', async () => {
+  const p = await open({ settings: { language: 'fr', animations: 3, visibleSeconds: 5 } })
+  assert.deepEqual(p.panel.state().settings, { language: 'ko', animations: 'system', visibleSeconds: 20 })
+})
+
+test('an older settings read that comes back late is not used', async () => {
+  const p = await open()
+  const answers: ((values: Record<string, unknown>) => void)[] = []
+  p.orca.settings.get = () => new Promise((resolve) => answers.push(resolve as never))
+  await p.changeSettings({ language: 'ko' })
+  await p.changeSettings({ language: 'en' })
+  answers[1]({ language: 'en' })
+  await p.clock.advance(0)
+  answers[0]({ language: 'ko' })
+  await p.clock.advance(0)
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
+})
+
+test('settings that cannot be read at the start are asked for again', async () => {
+  const p = await open({ settings: { language: 'en' }, settingsFailures: 1 })
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'ko')
+  assert.equal(p.notice(), '')
+  await p.clock.advance(5 * SECOND)
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
+})
+
+test('dispose leaves no timer, no listener and no request behind', async () => {
+  const p = await open()
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  p.panel.dispose()
+  const before = p.requests.length
+  await p.clock.advance(120 * SECOND)
+  assert.equal(p.listeners(), 0)
+  assert.equal(p.clock.pending(), 0)
+  assert.equal(p.requests.length, before)
+})
+
+test('closing while a request is going on starts no retry when it fails', async () => {
+  let fail: (error: Error) => void = () => undefined
+  const p = await open({ answers: { 'snapshot.get': () => new Promise((_resolve, reject) => (fail = reject)) } })
+  p.panel.dispose()
+  fail(refused('unavailable'))
+  await p.clock.advance(0)
+  assert.equal(p.clock.pending(), 0)
+})
+
+test('a refresh the worker was lost in the middle of does not stay on the screen', async () => {
+  const p = await open()
+  await p.post('refresh.progress', { done: 2, total: 9 })
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.updated(), '지금')
+})
+
+test('a change heard of while connecting again is not missed', async () => {
+  const p = await open()
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  p.worker.down = null
+  let answerLayout: (layout: unknown) => void = () => undefined
+  p.worker.answers['layout.get'] = () => new Promise((resolve) => (answerLayout = resolve))
+  await p.clock.advance(5 * SECOND)
+  p.worker.snapshot = { ...hub, rev: 5 }
+  await p.post('snapshot.changed', { rev: 5 })
+  answerLayout(LAYOUT)
+  await p.clock.advance(0)
+  assert.equal(p.notice(), '')
+  assert.equal(p.panel.state().snapshot?.rev, 5)
+})
+
+async function openConnecting(slow: 'snapshot.get' | 'layout.get', value: unknown) {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ answers: { [slow]: () => new Promise((resolve) => (answer = resolve)) } })
+  return {
+    ...p,
+    finish: async () => {
+      answer(value)
+      await p.clock.advance(0)
+    },
+  }
+}
+
+for (const code of ['timeout', 'action_failed']) {
+  test(`a snapshot change whose read fails (${code}) while the panel is connecting is read again later`, async () => {
+    const p = await openConnecting('layout.get', LAYOUT)
+    const get = p.worker.answers['snapshot.get']
+    p.worker.snapshot = { ...hub, rev: 2, score: { ...hub.score, needsYou: 9 } }
+    p.worker.answers['snapshot.get'] = () => {
+      throw refused(code)
+    }
+    await p.post('snapshot.changed', { rev: 2 })
+    p.worker.answers['snapshot.get'] = get
+    p.worker.answers['layout.get'] = () => LAYOUT
+    await p.finish()
+    assert.equal(p.notice(), '')
+    assert.equal(p.panel.state().connection, 'connected')
+    assert.equal(p.named('snapshot.get').length, 2)
+    assert.equal(p.panel.state().snapshot?.rev, 1)
+    await p.clock.advance(5 * SECOND)
+    assert.equal(p.named('snapshot.get').length, 3)
+    assert.equal(p.panel.state().snapshot?.rev, 2)
+    assert.equal(p.root.byClass('score-needsYou')[0].accessibleName(), '결정 대기 9건')
+    await p.clock.advance(120 * SECOND)
+    assert.equal(p.named('snapshot.get').length, 3, 'once it is read, nothing is tried again')
+  })
+}
+
+test('a layout change whose read fails while the panel is connecting is read again later', async () => {
+  for (const code of ['timeout', 'action_failed']) {
+    const p = await openConnecting('snapshot.get', { rev: hub.rev, snapshot: hub })
+    p.worker.answers['layout.get'] = () => {
+      throw refused(code)
+    }
+    await p.post('layout.changed', { rev: 4 })
+    p.worker.answers['layout.get'] = () => ({ ...LAYOUT, rev: 4 })
+    p.worker.answers['snapshot.get'] = () => ({ rev: hub.rev, snapshot: hub })
+    await p.finish()
+    assert.equal(p.notice(), '')
+    assert.equal(p.panel.state().layout?.rev, 3)
+    await p.clock.advance(5 * SECOND)
+    assert.equal(p.panel.state().layout?.rev, 4, code)
+  }
+})
+
+test('a settings change whose read fails while the panel is connecting is read again later', async () => {
+  const p = await openConnecting('layout.get', LAYOUT)
+  const get = p.orca.settings.get
+  p.orca.settings.get = async () => {
+    throw refused('action_failed')
+  }
+  await p.changeSettings({ language: 'en' })
+  p.orca.settings.get = get
+  p.worker.answers['layout.get'] = () => LAYOUT
+  await p.finish()
+  await p.clock.advance(5 * SECOND)
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
+})
+
+test('reads that fail while connecting again and again wait longer each time', async () => {
+  let answerLayout: (layout: unknown) => void = () => undefined
+  const p = await open({ answers: { 'layout.get': () => new Promise((resolve) => (answerLayout = resolve)) } })
+  const get = p.worker.answers['snapshot.get']
+  for (let round = 0; round < 3; round++) {
+    p.worker.answers['snapshot.get'] = () => {
+      throw refused('timeout')
+    }
+    await p.post('snapshot.changed', { rev: 2 })
+    p.worker.answers['snapshot.get'] = get
+    answerLayout(LAYOUT)
+    await p.clock.advance([5, 10, 20][round] * SECOND)
+  }
+  assert.deepEqual(connectTimes(p), [0, 5, 15, 35])
+})
