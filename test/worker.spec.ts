@@ -1285,6 +1285,79 @@ test('#13 AC-3: a workspace created or removed, or a move, brings Bot.home up to
   assert.equal(listed(), before)
 })
 
+for (const [ac, who, target] of [
+  ['AC-3', 'a bot', (snapshot: Snapshot) => toBot(botNamed(snapshot, 'bot-b').id)],
+  ['AC-2', 'an agent whose terminal is not focused', () => toAgent(worktreesOf(hubFixture)[2]!.agents[0]!.paneKey)],
+] as const) {
+  test(`#13 ${ac}: ${who} is not moved to by a list older than the one Bot.home follows`, async () => {
+    const m = await mount()
+    await visibleFor(m, 3 * MINUTE)
+    m.host.answers['terminal.focus'] = { focused: false }
+    const older = Promise.withResolvers<unknown>()
+    letGo = () => older.resolve(workspaceList([]))
+    m.host.answers['workspace.list'] = older.promise
+    const listed = m.host.callsOf('workspace.list').length
+    const moving = m.host.request('navigate', target(await snapshotOf(m)))
+    await m.clock.advance(0)
+    assert.equal(m.host.callsOf('workspace.list').length, listed + 1)
+
+    m.host.answers['workspace.list'] = workspaceList([...hubPaths, hubPaths[2]!])
+    await m.host.emit('workspace.created', WORKSPACE)
+    await m.clock.advance(0)
+    assert.equal(botNamed(await snapshotOf(m), 'bot-b').home, false)
+
+    older.resolve(workspaceList(hubPaths))
+    assert.deepEqual([await moving, m.host.callsOf('workspace.open')], [{ how: 'none' }, []])
+  })
+}
+
+type HubWorktree = ReturnType<typeof worktreesOf>[number]
+for (const [ac, what, target, remove, left] of [
+  [
+    'AC-3',
+    'a bot that loses its home',
+    (snapshot: Snapshot) => toBot(botNamed(snapshot, 'bot-b').id),
+    (row: HubWorktree) => void (row.botHome = false),
+    { home: false, agent: true },
+  ],
+  [
+    'AC-2',
+    'an agent that goes away, its terminal not focused,',
+    () => toAgent(worktreesOf(hubFixture)[2]!.agents[0]!.paneKey),
+    (row: HubWorktree) => void (row.agents = []),
+    { home: true, agent: false },
+  ],
+] as const) {
+  test(`#13 ${ac}: ${what} while the workspaces are listed is not moved to where it was`, async () => {
+    const fixture = structuredClone(hubFixture)
+    const row = worktreesOf(fixture)[2]!
+    const key = agentKey('agent', row.agents[0]!.paneKey)
+    const shown = (snapshot: Snapshot) => ({
+      home: botNamed(snapshot, 'bot-b').home,
+      agent: snapshot.agents.some((a) => a.key === key),
+    })
+    const m = await mount({ fixture })
+    await visibleFor(m, 3 * MINUTE)
+    assert.deepEqual(shown(await snapshotOf(m)), { home: true, agent: true })
+    m.host.answers['terminal.focus'] = { focused: false }
+    const list = Promise.withResolvers<unknown>()
+    letGo = () => list.resolve(workspaceList([]))
+    m.host.answers['workspace.list'] = list.promise
+    const listed = m.host.callsOf('workspace.list').length
+    const moving = m.host.request('navigate', target(await snapshotOf(m)))
+    await m.clock.advance(0)
+    assert.equal(m.host.callsOf('workspace.list').length, listed + 1)
+
+    remove(row)
+    m.host.answers['workspace.list'] = workspaceList(hubPaths)
+    await visibleFor(m, 2 * MINUTE)
+    assert.deepEqual(shown(await snapshotOf(m)), left)
+
+    list.resolve(workspaceList(hubPaths))
+    assert.deepEqual([await moving, m.host.callsOf('workspace.open')], [{ how: 'none' }, []])
+  })
+}
+
 test('#13 AC-5: in demo mode nothing is asked of the host to navigate, and the demo homes stay', async () => {
   const m = await mount({ settings: { demoData: true } })
   m.host.answers['workspace.list'] = workspaceList([])

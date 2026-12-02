@@ -53,7 +53,7 @@ export type NavigatorDeps = {
 export type Navigator = {
   /** Never rejects. */
   go(target: NavigateTarget): Promise<{ how: How }>
-  /** Asks Orca for its workspaces again; none when they cannot be listed, or not opened. Never rejects. */
+  /** Asks Orca for its workspaces again, then gives the list last adopted: none when it cannot be listed, or not opened. Never rejects. */
   listWorkspaces(): Promise<readonly Workspace[]>
   /** The bots whose home could be opened, by the latest reads and the workspaces last listed. */
   homeBotIds(): Set<string>
@@ -82,7 +82,7 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     const turn = ++turns
     const workspaces = await readWorkspaces()
     if (turn > latest.turn) latest = { turn, workspaces }
-    return workspaces
+    return latest.workspaces
   }
 
   async function focusTerminal(terminalId: string): Promise<boolean> {
@@ -95,9 +95,11 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     }
   }
 
-  async function openWorkspace(path: string | null): Promise<How> {
-    if (path === null) return 'none'
-    const workspace = findHomeWorkspace(path, await listWorkspaces(), platform)
+  async function openWorkspace(target: NavigateTarget): Promise<How> {
+    if (place(target).path === null) return 'none'
+    await listWorkspaces()
+    const { path } = place(target)
+    const workspace = path === null ? null : findHomeWorkspace(path, latest.workspaces, platform)
     if (workspace === null || !offers('workspace.open')) return 'none'
     try {
       const result: unknown = await host.call('workspace.open', { workspaceId: workspace.id })
@@ -131,9 +133,9 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     },
     async go(target) {
       if (!live()) return { how: 'none' }
-      const { terminalId, path } = place(target)
+      const { terminalId } = place(target)
       if (terminalId !== null && (await focusTerminal(terminalId))) return { how: 'terminal' }
-      return { how: await openWorkspace(path) }
+      return { how: await openWorkspace(target) }
     },
   }
 }

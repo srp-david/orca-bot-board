@@ -350,8 +350,23 @@ test('AC-3: of two lists answered out of order, the one asked for later stays', 
   second.resolve(listOf(HOME_A))
   await newer
   first.resolve(listOf())
-  await older
+  assert.deepEqual(await older, await newer)
   assert.deepEqual([...navigator.homeBotIds()], [BOT_A])
+})
+
+test('AC-3: a move goes by the list adopted when it opens, though a newer one came right after its own', async () => {
+  const first = Promise.withResolvers<unknown>()
+  const second = Promise.withResolvers<unknown>()
+  const answers: Answers = { 'workspace.list': first.promise, ...OPENS }
+  const { calls, navigator } = navigatorOver(answers, rawOf([homeOfA]))
+  const moving = navigator.go({ kind: 'bot', botId: BOT_A })
+  answers['workspace.list'] = second.promise
+  const newer = navigator.listWorkspaces()
+  first.resolve(listOf(HOME_A))
+  second.resolve(listOf(HOME_A, HOME_A))
+  await newer
+  assert.deepEqual(await moving, { how: 'none' })
+  assert.deepEqual(calls.map(([method]) => method), ['workspace.list', 'workspace.list'])
 })
 
 test('AC-5: once no longer live, a move going on asks the host nothing more', async () => {
