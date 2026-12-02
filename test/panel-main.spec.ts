@@ -153,7 +153,7 @@ test('the demo snapshot is drawn: scoreboard, three tabs, refresh, update time, 
   const p = await open()
   assert.equal(p.root.byClass('score-needsYou')[0].accessibleName(), '결정 대기 4건')
   assert.deepEqual(p.root.byRole('tab').map((tab) => tab.accessibleName()), ['결정 대기 4건', '봇 보드', '최근 흐름'])
-  assert.ok(p.root.button('새로고침'))
+  assert.ok(p.root.onlyButton('새로고침'))
   assert.equal(p.updated(), '지금')
   assert.equal(p.notice(), '')
 })
@@ -220,15 +220,15 @@ test('a scoreboard number opens the board list with its filter as a chip, which 
   for (const [name, chip] of [
     ['실행 중 2건', '실행 중'], ['claude 실행 중 1건', 'claude 실행 중'], ['막힘 1건', '막힘'], ['실패 2건', '실패'],
   ]) {
-    p.root.button(name).click()
+    p.root.onlyButton(name).click()
     assert.equal(p.shownPanel().id, 'panel-board')
     assert.match(p.shownPanel().visibleText(), /상태 목록/)
     assert.deepEqual(chips(), [chip])
   }
-  p.root.button('거르기 지우기').click()
+  p.root.onlyButton('거르기 지우기').click()
   assert.deepEqual(chips(), [])
   assert.equal(p.document.activeElement, p.shownPanel(), 'focus is not left on the button that went away')
-  p.root.button('막힘 1건').click()
+  p.root.onlyButton('막힘 1건').click()
   p.root.byClass('score-needsYou')[0].click()
   assert.equal(p.shownPanel().id, 'panel-decisions')
   p.root.byRole('tab')[1].click()
@@ -298,12 +298,12 @@ test('refresh.progress only moves the progress shown: nothing is read again for 
 
 test('the refresh button asks the worker to read, and a refusal is told', async () => {
   const p = await open()
-  p.root.button('새로고침').click()
+  p.root.onlyButton('새로고침').click()
   await p.clock.advance(0)
   assert.equal(p.named('refresh.now').length, 1)
   assert.equal(p.updated(), '지금')
   p.worker.answers['refresh.now'] = () => ({ started: false, retryAfterMs: 20_000 })
-  p.root.button('새로고침').click()
+  p.root.onlyButton('새로고침').click()
   await p.clock.advance(0)
   assert.equal(p.updated(), '방금 읽었습니다')
   await p.clock.advance(4 * SECOND)
@@ -374,7 +374,7 @@ test('a heartbeat or a refresh that cannot reach the worker shows waiting too', 
 
   const q = await open()
   q.worker.down = 'unavailable'
-  q.root.button('새로고침').click()
+  q.root.onlyButton('새로고침').click()
   await q.clock.advance(0)
   assert.equal(q.notice(), '연결을 기다리는 중')
 })
@@ -388,7 +388,7 @@ test('while waiting, hearing from the worker or pressing refresh tries at once',
     p.worker.down = null
     if (nudge === 'post') await p.post('snapshot.changed', { rev: 2 })
     else {
-      p.root.button('새로고침').click()
+      p.root.onlyButton('새로고침').click()
       await p.clock.advance(0)
     }
     assert.equal(p.notice(), '', nudge)
@@ -430,7 +430,7 @@ test('a layout edit that could not be saved is told through the panel and taken 
 
 test('language: every text changes at once, without opening the panel again', async () => {
   const p = await open()
-  p.root.button('막힘 1건').click()
+  p.root.onlyButton('막힘 1건').click()
   await p.clock.advance(12 * SECOND)
   await p.changeSettings({ language: 'en' })
   assert.equal(p.document.documentElement.getAttribute('lang'), 'en')

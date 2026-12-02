@@ -96,7 +96,7 @@ export class FakeElement {
       ? this.children.map((c) => c.visibleText()).filter((t) => t !== '').join(' ')
       : this.textContent
   }
-  button(name: string): FakeElement {
+  onlyButton(name: string): FakeElement {
     const found = this.all((el) => el.tagName === 'BUTTON' && el.shown() && el.accessibleName() === name)
     if (found.length !== 1) {
       const names = this.all((el) => el.tagName === 'BUTTON' && el.shown()).map((el) => el.accessibleName())

@@ -53,7 +53,7 @@ test('scoreboard: a provider with nothing running is hidden, the busier one come
 test('scoreboard: pressing a number says which one', () => {
   const board = scoreboard()
   board.update(withHub())
-  for (const name of ['실행 중 2건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건', '실패 2건']) board.el.button(name).click()
+  for (const name of ['실행 중 2건', 'claude 실행 중 1건', '결정 대기 4건', '막힘 1건', '실패 2건']) board.el.onlyButton(name).click()
   assert.deepEqual(board.picked, [
     { kind: 'working' }, { kind: 'provider', provider: 'claude' }, { kind: 'needsYou' }, { kind: 'blocked' }, { kind: 'failed' },
   ])
@@ -62,9 +62,9 @@ test('scoreboard: pressing a number says which one', () => {
 test('scoreboard: a provider button stays the same element while its number changes, so focus stays', () => {
   const board = scoreboard()
   board.update(withHub())
-  const claude = board.el.button('claude 실행 중 1건')
+  const claude = board.el.onlyButton('claude 실행 중 1건')
   board.update(withHub({ score: { ...hub.score, byProvider: { claude: 5 } } }))
-  assert.equal(board.el.button('claude 실행 중 5건'), claude)
+  assert.equal(board.el.onlyButton('claude 실행 중 5건'), claude)
   assert.equal(board.el.byClass('score-provider').length, 1)
 })
 
@@ -84,9 +84,9 @@ test('scoreboard: no number is made up before the first snapshot', () => {
 test('scoreboard: a zero is marked, so it is not made to stand out', () => {
   const board = scoreboard()
   board.update(withHub({ score: { ...hub.score, needsYou: 0 } }))
-  const decisions = board.el.button('결정 대기 0건')
+  const decisions = board.el.onlyButton('결정 대기 0건')
   assert.equal(decisions.getAttribute('data-zero'), '')
-  assert.equal(board.el.button('막힘 1건').getAttribute('data-zero'), null)
+  assert.equal(board.el.onlyButton('막힘 1건').getAttribute('data-zero'), null)
   board.update(withHub())
   assert.equal(decisions.getAttribute('data-zero'), null)
 })
@@ -139,7 +139,7 @@ test('header: tabs change by click, and by arrow, Home and End keys which move t
 test('header: the refresh button refreshes', () => {
   const view = header()
   view.update(withHub())
-  view.el.button('새로고침').click()
+  view.el.onlyButton('새로고침').click()
   assert.deepEqual(view.actions, ['refresh'])
 })
 
