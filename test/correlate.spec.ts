@@ -16,7 +16,7 @@ const link = (kind: Item['links'][number]['kind'], ref: string) => ({ links: [{ 
 
 type Pair = [string, string, CorrelationConfidence]
 
-function pairsOf(items: readonly Item[], flows: readonly Flow[] = []): Pair[] {
+function checkedPairsOf(items: readonly Item[], flows: readonly Flow[] = []): Pair[] {
   const found = correlateItems(items, flows)
   const sides = [...found].flatMap(([uid, { related, confidence }]) => {
     assert.ok(related.length > 0, `${uid} has an entry only when it has links`)
@@ -39,17 +39,17 @@ test('AC-3: items with the same PR link are linked high, whatever the case and t
     item('d', link('pr', 'https://example.test/team/repo/pull/8')),
     item('e', link('url', 'https://example.test/team/repo/pull/7')),
   ]
-  assert.deepEqual(pairsOf(items), [['a', 'b', 'high'], ['a', 'c', 'high'], ['b', 'c', 'high']])
+  assert.deepEqual(checkedPairsOf(items), [['a', 'b', 'high'], ['a', 'c', 'high'], ['b', 'c', 'high']])
 })
 
 test('AC-3: a PR link with nothing in it links nothing, and one item with the same link twice is not linked to itself', () => {
-  assert.deepEqual(pairsOf([item('a', link('pr', '')), item('b', link('pr', '  '))]), [])
-  assert.deepEqual(pairsOf([item('a', { links: [{ kind: 'pr', ref: 'x' }, { kind: 'pr', ref: 'X' }] })]), [])
+  assert.deepEqual(checkedPairsOf([item('a', link('pr', '')), item('b', link('pr', '  '))]), [])
+  assert.deepEqual(checkedPairsOf([item('a', { links: [{ kind: 'pr', ref: 'x' }, { kind: 'pr', ref: 'X' }] })]), [])
 })
 
 test('AC-3: an item that is listed twice is not linked to itself', () => {
   const twice = [item('a', { ...link('pr', 'x'), number: 1 }), item('a', { ...link('pr', 'x'), number: 2, botId: 'other', title: '#1' })]
-  assert.deepEqual(pairsOf(twice, [mail([1, 2], { kind: 'unknown' })]), [])
+  assert.deepEqual(checkedPairsOf(twice, [mail([1, 2], { kind: 'unknown' })]), [])
 })
 
 test('AC-3: items with the same dispatch link are linked high; letter case tells dispatches apart', () => {
@@ -57,7 +57,7 @@ test('AC-3: items with the same dispatch link are linked high; letter case tells
     item('a', link('dispatch', 'ctx_Ab1')), item('b', link('dispatch', ' ctx_Ab1')), item('c', link('dispatch', 'ctx_aB1')),
     item('d', link('dispatch', ' ')), item('e', link('dispatch', '')), item('f', link('pr', 'ctx_Ab1')), item('g', link('automation', 'ctx_Ab1')),
   ]
-  assert.deepEqual(pairsOf(items), [['a', 'b', 'high']])
+  assert.deepEqual(checkedPairsOf(items), [['a', 'b', 'high']])
 })
 
 const MADE_AT = AT - 60 * 60_000
@@ -68,26 +68,26 @@ const makers = (change: Partial<Item> = {}) => item('source', { botId: 'maker', 
 
 test('AC-3: an item made for another bot is linked medium to what the maker had made or touched within two minutes', () => {
   for (const gap of [0, 1, WITHIN, -WITHIN]) {
-    assert.deepEqual(pairsOf([madeFor(), makers({ createdAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `made ${gap}ms apart`)
-    assert.deepEqual(pairsOf([madeFor(), makers({ lastActivityAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `touched ${gap}ms apart`)
+    assert.deepEqual(checkedPairsOf([madeFor(), makers({ createdAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `made ${gap}ms apart`)
+    assert.deepEqual(checkedPairsOf([madeFor(), makers({ lastActivityAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `touched ${gap}ms apart`)
   }
   for (const gap of [WITHIN + 1, -WITHIN - 1]) {
-    assert.deepEqual(pairsOf([madeFor(), makers({ createdAt: MADE_AT + gap, lastActivityAt: MADE_AT + gap })]), [], `${gap}ms apart`)
+    assert.deepEqual(checkedPairsOf([madeFor(), makers({ createdAt: MADE_AT + gap, lastActivityAt: MADE_AT + gap })]), [], `${gap}ms apart`)
   }
 })
 
 test('AC-3: made for itself, by nobody, by a bot that has no such item, or in no chat, an item is not linked', () => {
   const near = { createdAt: MADE_AT, lastActivityAt: MADE_AT }
-  assert.deepEqual(pairsOf([madeFor({ botId: 'maker' }), makers(near)]), [])
-  assert.deepEqual(pairsOf([madeFor({ madeByBotId: null }), makers(near)]), [])
-  assert.deepEqual(pairsOf([madeFor(), makers({ ...near, botId: 'third' })]), [])
-  assert.deepEqual(pairsOf([madeFor(), makers({ ...near, chat: { id: '', kind: 'chat', title: '' } })]), [])
+  assert.deepEqual(checkedPairsOf([madeFor({ botId: 'maker' }), makers(near)]), [])
+  assert.deepEqual(checkedPairsOf([madeFor({ madeByBotId: null }), makers(near)]), [])
+  assert.deepEqual(checkedPairsOf([madeFor(), makers({ ...near, botId: 'third' })]), [])
+  assert.deepEqual(checkedPairsOf([madeFor(), makers({ ...near, chat: { id: '', kind: 'chat', title: '' } })]), [])
 })
 
 test('AC-3: a time that is not known is near nothing', () => {
-  assert.deepEqual(pairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
-  assert.deepEqual(pairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 60_000, lastActivityAt: 60_000 })]), [])
-  assert.deepEqual(pairsOf([madeFor({ createdAt: 60_000 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
+  assert.deepEqual(checkedPairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
+  assert.deepEqual(checkedPairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 60_000, lastActivityAt: 60_000 })]), [])
+  assert.deepEqual(checkedPairsOf([madeFor({ createdAt: 60_000 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
 })
 
 const bot = (botId: string): Flow['from'] => ({ kind: 'bot', botId })
@@ -100,23 +100,23 @@ test('AC-3: mail that names two items links them medium, each of either bot it g
     item('a', { number: 1, botId: 'x' }), item('b', { number: 2, botId: 'y' }), item('c', { number: 2, botId: 'x' }),
     item('d', { number: 1, botId: 'z' }), item('e', { number: 3, botId: 'y' }),
   ]
-  assert.deepEqual(pairsOf(items, [mail([1, 2], bot('x'), bot('y'))]), [['a', 'b', 'medium'], ['a', 'c', 'medium']])
-  assert.deepEqual(pairsOf(items, [mail([1, 2], { kind: 'worker' }, bot('x'))]), [['a', 'c', 'medium']])
-  assert.deepEqual(pairsOf(items, [mail([1, 2, 3], bot('x'), bot('y'))]), [
+  assert.deepEqual(checkedPairsOf(items, [mail([1, 2], bot('x'), bot('y'))]), [['a', 'b', 'medium'], ['a', 'c', 'medium']])
+  assert.deepEqual(checkedPairsOf(items, [mail([1, 2], { kind: 'worker' }, bot('x'))]), [['a', 'c', 'medium']])
+  assert.deepEqual(checkedPairsOf(items, [mail([1, 2, 3], bot('x'), bot('y'))]), [
     ['a', 'b', 'medium'], ['a', 'c', 'medium'], ['a', 'e', 'medium'], ['b', 'e', 'medium'], ['c', 'e', 'medium'],
   ])
-  assert.deepEqual(pairsOf(items, [mail([1, 2], bot('y'), { kind: 'run' })]), [], 'neither bot has number 1')
+  assert.deepEqual(checkedPairsOf(items, [mail([1, 2], bot('y'), { kind: 'run' })]), [], 'neither bot has number 1')
 })
 
 test('AC-3: mail that names one number, or the same one twice, links nothing: two bots may each have that number', () => {
   const items = [item('a', { number: 5, botId: 'x' }), item('b', { number: 5, botId: 'y' })]
-  for (const numbers of [[], [5], [5, 5], [5, 6]]) assert.deepEqual(pairsOf(items, [mail(numbers, bot('x'), bot('y'))]), [], numbers.join())
+  for (const numbers of [[], [5], [5, 5], [5, 6]]) assert.deepEqual(checkedPairsOf(items, [mail(numbers, bot('x'), bot('y'))]), [], numbers.join())
 })
 
 test('AC-3: mail between no bots links items only by numbers that one item alone has', () => {
   const unknown: Flow['from'] = { kind: 'unknown' }
   const items = [item('a', { number: 1 }), item('b', { number: 2 }), item('c', { number: 3 }), item('d', { number: 3 })]
-  assert.deepEqual(pairsOf(items, [mail([1, 2, 3], unknown, unknown)]), [['a', 'b', 'medium']])
+  assert.deepEqual(checkedPairsOf(items, [mail([1, 2, 3], unknown, unknown)]), [['a', 'b', 'medium']])
 })
 
 const NAMED = [item('other', { number: 42 }), item('third', { number: 4 })]
@@ -128,18 +128,18 @@ for (const [title, linked] of [
   ['item42', false], ['items 42', false], ['item 420', false], ['myitem 42', false], ['item 42x', false], ['#-42', false],
 ] as const) {
   test(`AC-3: a title "${title}" ${linked ? 'links low to' : 'says nothing of'} item 42`, () => {
-    assert.deepEqual(pairsOf([item('named', { number: 1, title }), ...NAMED]), linked ? [['named', 'other', 'low']] : [])
+    assert.deepEqual(checkedPairsOf([item('named', { number: 1, title }), ...NAMED]), linked ? [['named', 'other', 'low']] : [])
   })
 }
 
 test('AC-3: a title links every number it names, but not its own, nor one that no item has', () => {
   const items = [item('a', { number: 7, title: '#7 #4, item 42 #42 and #99 #0' }), item('zero'), item('same', { number: 7 }), ...NAMED]
-  assert.deepEqual(pairsOf(items), [['a', 'other', 'low'], ['a', 'third', 'low']])
+  assert.deepEqual(checkedPairsOf(items), [['a', 'other', 'low'], ['a', 'third', 'low']])
 })
 
 test('AC-3: a title that names a number several bots have links each of them', () => {
   const items = [item('a', { number: 1, title: 'after #42' }), item('b', { number: 42, botId: 'x' }), item('c', { number: 42, botId: 'y' })]
-  assert.deepEqual(pairsOf(items), [['a', 'b', 'low'], ['a', 'c', 'low']])
+  assert.deepEqual(checkedPairsOf(items), [['a', 'b', 'low'], ['a', 'c', 'low']])
 })
 
 test('AC-3: several pieces of evidence for one pair give one link, as sure as the surest of them', () => {
@@ -147,10 +147,10 @@ test('AC-3: several pieces of evidence for one pair give one link, as sure as th
   const a = { number: 1, botId: 'x', title: 'with #2', createdAt: AT, lastActivityAt: AT }
   const b = { number: 2, botId: 'y', title: 'with #1', createdAt: AT, madeByBotId: 'x' }
   const named = mail([1, 2], bot('x'), bot('y'))
-  assert.deepEqual(pairsOf([item('a', { ...a, ...pr }), item('b', { ...b, ...pr })], [named, named]), [['a', 'b', 'high']])
-  assert.deepEqual(pairsOf([item('a', a), item('b', b)], [named]), [['a', 'b', 'medium']])
-  assert.deepEqual(pairsOf([item('a', a), item('b', b)]), [['a', 'b', 'medium']], 'made for the other bot, and named in the titles')
-  assert.deepEqual(pairsOf([item('a', a), item('b', { ...b, madeByBotId: null })]), [['a', 'b', 'low']])
+  assert.deepEqual(checkedPairsOf([item('a', { ...a, ...pr }), item('b', { ...b, ...pr })], [named, named]), [['a', 'b', 'high']])
+  assert.deepEqual(checkedPairsOf([item('a', a), item('b', b)], [named]), [['a', 'b', 'medium']])
+  assert.deepEqual(checkedPairsOf([item('a', a), item('b', b)]), [['a', 'b', 'medium']], 'made for the other bot, and named in the titles')
+  assert.deepEqual(checkedPairsOf([item('a', a), item('b', { ...b, madeByBotId: null })]), [['a', 'b', 'low']])
 })
 
 const LINKED = [
@@ -183,13 +183,13 @@ test('AC-4: which bots they are changes no link: any ids in place of the bot ids
     ...LINKED,
     item('made', { number: 20, botId: 'x', madeByBotId: 'w', createdAt: AT }), item('own', { number: 21, botId: 'w', createdAt: AT }),
   ]
-  const before = pairsOf(items, LINKING)
+  const before = checkedPairsOf(items, LINKING)
   const kinds = new Set(before.map(([, , confidence]) => confidence))
   assert.deepEqual([...kinds].sort(), ['high', 'low', 'medium'])
   for (const name of ['hub', 'lead', 'manager', 'coordinator', 'planner', 'worker', '봇', '7f3a', '__proto__']) {
     const renamed = (botId: string) => `${name} ${[...botId].reverse().join('')}`
     const party = (p: Flow['from']) => (p.kind === 'bot' ? bot(renamed(p.botId)) : p)
     const change = (i: Item) => ({ ...i, botId: renamed(i.botId), madeByBotId: i.madeByBotId && renamed(i.madeByBotId) })
-    assert.deepEqual(pairsOf(items.map(change), LINKING.map((f) => ({ ...f, from: party(f.from), to: party(f.to) }))), before, name)
+    assert.deepEqual(checkedPairsOf(items.map(change), LINKING.map((f) => ({ ...f, from: party(f.from), to: party(f.to) }))), before, name)
   }
 })
