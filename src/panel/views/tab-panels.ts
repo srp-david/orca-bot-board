@@ -30,6 +30,7 @@ export function createTabPanels(document: Document, actions: TabPanelActions, de
   const filter = element(document, 'div', { className: 'filter' }, [filterText, clear])
   const board = createBoard(document, actions)
   boardPanel.el.append(filter, board.el)
+  boardPanel.el.addEventListener('keydown', (event) => board.keydown(event))
   let reconciled: PanelState['snapshot'] = null
 
   return {

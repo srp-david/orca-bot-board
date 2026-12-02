@@ -121,6 +121,7 @@ export class FakeElement {
   }
   remove() {
     if (this.contains(this.ownerDocument.activeElement)) this.ownerDocument.activeElement = null
+    for (const el of this.all(() => true)) el.capturedPointers.clear()
     const siblings = this.parent?.children
     if (siblings) siblings.splice(siblings.indexOf(this), 1)
     this.parent = null

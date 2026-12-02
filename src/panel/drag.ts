@@ -121,6 +121,8 @@ export type PointerDrag<S> = {
   dragging(): boolean
   /** False when there was nothing to cancel. */
   cancel(): boolean
+  /** A handle taken out of the page, also to be put back, has lost the pointer, and only the document is told. */
+  cancelIfLost(): void
 }
 
 /** Points are those of the events: from the window's upper left corner. */
@@ -177,5 +179,8 @@ export function createPointerDrag<S>(on: PointerDragEvents<S>): PointerDrag<S> {
     },
     dragging: () => press?.dragging ?? false,
     cancel,
+    cancelIfLost() {
+      if (press?.handle.hasPointerCapture?.(press.pointerId) === false) cancel()
+    },
   }
 }

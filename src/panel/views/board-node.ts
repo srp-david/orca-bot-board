@@ -10,6 +10,8 @@ export type NodeState = {
   now: number
   itemsReadAt: number | null
   selected: boolean
+  /** While editing a press selects, and nothing on the line leaves the board (design 7.1). */
+  editing?: boolean
   cardId: string
   /** How it stands to other bots, in words, for who does not see the lines. */
   relation?: string
@@ -60,7 +62,7 @@ export function createBotNode(document: Document, botId: string, actions: NodeAc
 
   return {
     el,
-    update({ bot, state, blocked, failed, unusual }, { now, itemsReadAt, selected, cardId, ...words }) {
+    update({ bot, state, blocked, failed, unusual }, { now, itemsReadAt, selected, editing = false, cardId, ...words }) {
       const counts = { working: bot.working, needsYou: bot.counts.needsYou, blocked, failed, unusual }
       setText(avatar, bot.fallback)
       setText(name, bot.name)
@@ -80,6 +82,7 @@ export function createBotNode(document: Document, botId: string, actions: NodeAc
       setAttribute(main, 'aria-expanded', String(selected))
       setAttribute(main, 'aria-controls', selected ? cardId : null)
       setAttribute(el, 'data-selected', selected ? '' : null)
+      home.hidden = editing
       home.disabled = !bot.home
       setText(homeName, t(bot.home ? 'node.home' : 'node.noHome', { name: bot.name }))
     },
