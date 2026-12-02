@@ -79,8 +79,8 @@ function eventRow({ actor, kind, at, text, truncated }: HistoryEvent): Row {
 function messageOf(history: History): MessageKey | null {
   if (history.kind === 'reading') return 'history.reading'
   if (history.kind === 'failed') return 'history.failed'
-  if (history.answer.events.length === 0) return 'history.empty'
-  return history.answer.more ? 'history.more' : null
+  if (history.answer.more) return 'history.more'
+  return history.answer.events.length === 0 ? 'history.empty' : null
 }
 
 export type HistoryView = { el: HTMLElement; update(history: History | undefined, now: number): void }

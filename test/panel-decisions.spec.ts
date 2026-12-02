@@ -551,6 +551,15 @@ test('AC-4: a read that fails says so and can be tried again; opening again does
   assert.equal(view.card().buttons('다시 시도').length, 0)
 })
 
+test('AC-4: no events here but older ones elsewhere says there is more, not that there is nothing', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ events: [], more: true })
+  assert.match(pastOf(view.card()).visibleText(), /^이전 대화가 더 있습니다/)
+  assert.doesNotMatch(pastOf(view.card()).visibleText(), /지난 대화가 없습니다/)
+})
+
 test('AC-4: an item with no question has its history too', async () => {
   const view = decisions()
   view.show({ items: [item('a', { number: 7 })] })
