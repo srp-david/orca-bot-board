@@ -970,5 +970,10 @@ test('AC-6: the panel module and what it loads import no Node module', () => {
 test('AC-4: no mascot or uploaded picture is in the repository', () => {
   const files = repoFiles()
   assert.ok(files.includes('src/avatars.ts'))
-  assert.deepEqual(files.filter((f) => /\.(?:svg|png|webp|jpe?g|gif)$/i.test(f)), [])
+  // The README's screens of demo data (#21), by name: any other picture is still refused.
+  const demoScreens = [
+    'docs/screenshots/board-narrow-dark.png', 'docs/screenshots/board-wide-light.png',
+    'docs/screenshots/decisions-light.png', 'docs/screenshots/flows-dark.png',
+  ]
+  assert.deepEqual(files.filter((f) => /\.(?:svg|png|webp|jpe?g|gif)$/i.test(f) && !demoScreens.includes(f)), [])
 })
