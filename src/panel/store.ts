@@ -117,7 +117,8 @@ function sameUnlessChanged(ui: UiState, changes: Partial<UiState>): UiState {
 }
 
 function changedFromDefault(ui: UiState): Partial<UiState> {
-  return Object.fromEntries(Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState]))
+  const changed = Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState])
+  return Object.fromEntries(changed) as Partial<UiState>
 }
 
 export function busyProviders(score: Score): { provider: string; count: number }[] {
