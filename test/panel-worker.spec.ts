@@ -510,6 +510,24 @@ for (const [how, noticed] of [['the panel saw it go', true], ['the panel did not
   })
 }
 
+test('a worker that stops tells no more how its saves went, also when a panel asked for the layout just before', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const disk = breakDisk(worker.host)
+  const p = await openEditing(worker)
+  await p.makeGroup('검토')
+  await saveDue()
+  const told = worker.host.postsOf('layout.changed').length
+  const answer = worker.host.request('layout.get')
+  const stopping = deactivate()
+  disk.full = false
+  assert.equal(((await answer) as Layout).rev, 1)
+  await clock.advance(MINUTE)
+  await stopping
+  assert.deepEqual(worker.host.postsOf('layout.changed').slice(told), [])
+  assert.equal((worker.host.storage.get('layout.v1') as Layout).rev, 1)
+})
+
 test('a reset just before the worker starts again can still be restored', async () => {
   const worker = await startWorker({ demoData: true })
   const p = await openEditing(worker)

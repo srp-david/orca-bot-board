@@ -3,7 +3,7 @@
 import type { Disposable, OrcaWorkerApi, PluginEventName } from 'orca/worker'
 import { createAvatarsStore, type AvatarsStore } from './avatars.ts'
 import { parseLayoutApplyInput } from './board/layout.ts'
-import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
+import { createLayoutStore, type LayoutStore, type SaveState, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { parseBotItemShow, type RawBotItemShow } from './model/guards.ts'
 import { itemHistoryOf } from './model/history.ts'
@@ -129,10 +129,11 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
-  const tellSaveState = (rev: number, failed: boolean) => post('layout.changed', { rev, saveFailed: failed ? 1 : 0 })
-  const unsubscribeSaves = store.onSaveState(({ rev, failed }) => {
-    if (!current.stopping) tellSaveState(rev, failed)
-  })
+  const tellSaveState = ({ rev, failed }: SaveState): void => {
+    if (current.stopping) return
+    post('layout.changed', { rev, saveFailed: failed ? 1 : 0 })
+  }
+  const unsubscribeSaves = store.onSaveState(tellSaveState)
   own({ dispose: unsubscribeSaves })
 
   own(
@@ -140,7 +141,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       refuseWhileStopping()
       const layout = await handleLayoutGet(input, { load: () => store.load() })
       // A panel that opens now has not heard of a write that failed before.
-      if (store.saveFailed()) tellSaveState(layout.rev, true)
+      if (store.saveFailed()) tellSaveState({ rev: layout.rev, failed: true })
       return layout
     }),
   )
