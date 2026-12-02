@@ -274,7 +274,7 @@ test('the panels sum up what the snapshot has, or say there is nothing', async (
   const p = await open()
   assert.match(p.shownPanel().visibleText(), /4건/)
   p.worker.snapshot = {
-    ...hub, rev: 2, bots: [], flows: [], score: { ...hub.score, needsYou: 0 },
+    ...hub, rev: 2, bots: [], items: [], flows: [], score: { ...hub.score, needsYou: 0 },
   }
   await p.post('snapshot.changed', { rev: 2 })
   assert.match(p.shownPanel().visibleText(), /답이 필요한 항목이 없습니다/)
@@ -757,4 +757,156 @@ test('the board is placed again when the panel is resized, until the panel is cl
   p.document.width = 300
   p.document.resize()
   assert.equal(left(), wide)
+})
+
+const HISTORY = { events: [{ id: 'e1', at: hub.builtAt, kind: 'made', actor: 'hub', text: 'made it' }], more: false }
+const firstCard = (p: Awaited<ReturnType<typeof open>>) => p.root.byClass('decision-card')[0]!
+
+test('#9: the decisions tab shows the decisions, and the other tabs are as they were', async () => {
+  const p = await open()
+  assert.equal(p.shownPanel().byClass('decision-card').length, 4)
+  assert.doesNotMatch(p.shownPanel().visibleText(), /준비 중/)
+  p.root.byRole('tab')[1].click()
+  assert.equal(p.shownPanel().byClass('bot-node').filter((node) => node.shown()).length, hub.bots.length)
+  assert.equal(p.shownPanel().byClass('decision-card').length, 0)
+  p.root.byRole('tab')[2].click()
+  assert.match(p.shownPanel().visibleText(), /준비 중/)
+  assert.equal(p.shownPanel().byClass('decision-card').length, 0)
+})
+
+test('#9: how long a decision waits counts on while the panel is drawn', async () => {
+  const p = await open()
+  assert.match(firstCard(p).visibleText(), /45분째 기다림/)
+  await p.clock.advance(60 * SECOND)
+  assert.match(firstCard(p).visibleText(), /46분째 기다림/)
+})
+
+test('#9 AC-4: item.history is asked only by pressing, with the bot and the number, and its answer is drawn', async () => {
+  const p = await open({ answers: { 'item.history': () => HISTORY } })
+  await p.clock.advance(120 * SECOND)
+  firstCard(p).onlyButton('전문 보기').click()
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.deepEqual(p.named('item.history'), [])
+  const [item] = hub.items
+  firstCard(p).onlyButton('지난 대화 보기').click()
+  await p.clock.advance(0)
+  assert.deepEqual(p.named('item.history').map((r) => r.args), [[{ botId: item.botId, number: item.number }]])
+  assert.match(firstCard(p).visibleText(), /made it/)
+  for (let i = 0; i < 4; i++) firstCard(p).onlyButton('지난 대화 보기').click()
+  await p.clock.advance(60 * SECOND)
+  assert.equal(p.named('item.history').length, 1)
+})
+
+test('#9 AC-4: a read the worker could not do now is told on the card, not as a lost worker', async () => {
+  let failing = true
+  const p = await open({
+    answers: {
+      'item.history': () => {
+        if (failing) throw refused('unavailable')
+        return HISTORY
+      },
+    },
+  })
+  firstCard(p).onlyButton('지난 대화 보기').click()
+  await p.clock.advance(0)
+  assert.match(firstCard(p).visibleText(), /지난 대화를 읽지 못했습니다/)
+  assert.equal(p.notice(), '')
+  assert.equal(p.panel.state().connection, 'connected')
+  failing = false
+  firstCard(p).onlyButton('다시 시도').click()
+  await p.clock.advance(0)
+  assert.match(firstCard(p).visibleText(), /made it/)
+})
+
+test('#9: an answer that is no history is a failed read', async () => {
+  const p = await open({ answers: { 'item.history': () => ({ events: 'x' }) } })
+  firstCard(p).onlyButton('지난 대화 보기').click()
+  await p.clock.advance(0)
+  assert.match(firstCard(p).visibleText(), /지난 대화를 읽지 못했습니다/)
+})
+
+for (const code of ['unavailable', 'timeout']) {
+  test(`#9: a worker lost (${code}) while past messages or a move is asked shows waiting, and is connected to again`, async () => {
+    for (const name of ['지난 대화 보기', '봇으로 이동']) {
+      const p = await open()
+      p.worker.down = code
+      firstCard(p).onlyButton(name).click()
+      await p.clock.advance(0)
+      assert.equal(p.notice(), '연결을 기다리는 중', name)
+      p.worker.down = null
+      await p.clock.advance(5 * SECOND)
+      assert.equal(p.notice(), '', name)
+    }
+  })
+}
+
+test('#9 AC-6: going to a bot asks the worker for the bot by its id', async () => {
+  const p = await open({ answers: { navigate: () => ({ how: 'workspace' }) } })
+  firstCard(p).onlyButton('봇으로 이동').click()
+  await p.clock.advance(0)
+  assert.deepEqual(p.named('navigate').map((r) => r.args), [[{ target: { kind: 'bot', botId: hub.items[0].botId } }]])
+  assert.equal(p.notice(), '')
+  p.worker.answers.navigate = () => ({ how: 'none' })
+  firstCard(p).onlyButton('봇으로 이동').click()
+  await p.clock.advance(0)
+  assert.match(firstCard(p).visibleText(), /이동할 곳을 찾지 못했습니다/)
+})
+
+test('#9 AC-6: what a card said goes away as the panel is drawn on', async () => {
+  const p = await open()
+  firstCard(p).onlyButton('항목 번호 복사').click()
+  assert.deepEqual(p.document.copied, ['1'])
+  assert.match(firstCard(p).visibleText(), /복사됨/)
+  await p.clock.advance(4 * SECOND)
+  assert.doesNotMatch(firstCard(p).visibleText(), /복사됨/)
+})
+
+const PICTURE = 'data:image/png;base64,AAAA'
+const avatarOf = (p: Awaited<ReturnType<typeof open>>) => firstCard(p).byClass('avatar')[0]!
+const withAvatars = (rev: number, keys: (string | null)[]): Snapshot => ({
+  ...hub, rev, bots: hub.bots.map((b, i) => ({ ...b, avatarKey: keys[i] ?? null })),
+})
+
+test('#9 AC-6: the pictures of the bots with a decision are fetched once and drawn, and no other', async () => {
+  const asked: unknown[] = []
+  const p = await open({
+    snapshot: withAvatars(1, ['mascot:A1', 'mascot:A2', null, 'mascot:A4', 'mascot:A5', 'mascot:A6']),
+    answers: {
+      'avatar.get': (input) => {
+        const { keys } = input as { keys: string[] }
+        asked.push(keys)
+        return { avatars: Object.fromEntries(keys.map((key) => [key, key === 'mascot:A1' ? PICTURE : null])) }
+      },
+    },
+  })
+  assert.deepEqual(asked, [['mascot:A1', 'mascot:A2', 'mascot:A4']])
+  assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG')[0]!.src, PICTURE)
+  await p.clock.advance(60 * SECOND)
+  p.worker.snapshot = withAvatars(2, ['mascot:A1', 'mascot:A2', null, 'mascot:B4'])
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.deepEqual(asked, [['mascot:A1', 'mascot:A2', 'mascot:A4'], ['mascot:B4']])
+})
+
+test('#9 AC-6: pictures that could not be fetched are not asked for until the next snapshot', async () => {
+  const p = await open({ snapshot: withAvatars(1, ['mascot:A1']) })
+  await p.clock.advance(60 * SECOND)
+  assert.equal(p.named('avatar.get').length, 1)
+  assert.equal(avatarOf(p).visibleText(), 'H')
+  p.worker.answers['avatar.get'] = () => ({ avatars: { 'mascot:A1': PICTURE } })
+  p.worker.snapshot = withAvatars(2, ['mascot:A1'])
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG')[0]!.src, PICTURE)
+})
+
+test('#9: pictures that come back after the panel was closed draw nothing', async () => {
+  let answerPictures: (answer: unknown) => void = () => undefined
+  const p = await open({
+    snapshot: withAvatars(1, ['mascot:A1']),
+    answers: { 'avatar.get': () => new Promise((resolve) => (answerPictures = resolve)) },
+  })
+  p.panel.dispose()
+  answerPictures({ avatars: { 'mascot:A1': PICTURE } })
+  await p.clock.advance(0)
+  assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG').length, 0)
+  assert.equal(p.clock.pending(), 0)
 })

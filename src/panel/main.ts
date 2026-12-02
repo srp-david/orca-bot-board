@@ -2,13 +2,15 @@
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
 import type { Layout } from '../board/layout.ts'
-import type { NavigateTarget, Snapshot } from '../protocol.ts'
+import type { ItemHistoryAnswer, NavigateAnswer, NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
 import { setLanguage } from '../shared/i18n/index.ts'
+import { createPanelAvatarCache } from './avatars.ts'
 import {
   createUiStorage, initialState, parseSettings, reduce, screenLanguage, type PanelEvent,
   type PanelSettings, type PanelState,
 } from './store.ts'
+import { createDecisions } from './views/decisions.ts'
 import { createHeader } from './views/header.ts'
 import { createScoreboard } from './views/scoreboard.ts'
 import { createTabPanels } from './views/tab-panels.ts'
@@ -46,13 +48,23 @@ export function bootPanel(env: PanelEnv): Panel {
     selectTab: (tab) => dispatch({ type: 'tab.selected', tab }),
     refresh: () => void worker.refresh(),
   })
+  const avatars = createPanelAvatarCache({
+    fetchAvatars: async (keys) =>
+      (await orca.plugin.request('avatar.get', { keys: [...keys] })) as unknown as { avatars: Record<string, string | null> },
+  })
+  const decisions = createDecisions(document, {
+    now: () => env.now(),
+    requestHistory: (botId, number) => worker.itemHistory(botId, number),
+    navigate: (target) => worker.navigate(target),
+    avatars,
+  })
   const tabPanels = createTabPanels(document, {
     clearFilter: () => dispatch({ type: 'filter.cleared' }),
     selectView: (view) => dispatch({ type: 'boardView.selected', view }),
     toggleSecondaryEdges: () => dispatch({ type: 'secondaryEdges.toggled' }),
     selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
-    navigate: (target) => void worker.navigate(target),
-  })
+    navigate: (target) => void worker.navigate(target).catch(() => undefined),
+  }, decisions)
   document.body.append(scoreboard.el, header.el, ...tabPanels.els)
 
   function render() {
@@ -68,7 +80,15 @@ export function bootPanel(env: PanelEnv): Panel {
     const asStored = event.type === 'ui.restored' && state.ui === event.ui
     const chosen = state.ui !== before.ui || state.dirtyUiFields !== before.dirtyUiFields
     if (chosen && !asStored) keepUi()
+    if (event.type === 'snapshot.received') void loadAvatars(event.snapshot)
     render()
+  }
+
+  async function loadAvatars({ bots, items }: Snapshot) {
+    const asking = new Set(items.filter((i) => i.status === 'needs_you').map((i) => i.botId))
+    avatars.prune(new Set(bots.flatMap((b) => b.avatarKey ?? [])))
+    const changed = await avatars.ensure(bots.filter((b) => asking.has(b.id)).flatMap((b) => b.avatarKey ?? []))
+    if (changed && !disposed) render()
   }
 
   function keepUi() {
@@ -167,8 +187,9 @@ type WorkerLink = Disposable & {
   connect(): Promise<void>
   retryLater(): void
   refresh(): Promise<void>
-  navigate(target: NavigateTarget): Promise<void>
   reportWhenDue(): void
+  itemHistory(botId: string, number: number): Promise<ItemHistoryAnswer>
+  navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
 
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
@@ -255,13 +276,6 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
         if (isUnreachable(error)) lost()
       }
     },
-    async navigate(target) {
-      try {
-        await plugin.request('navigate', { target })
-      } catch (error) {
-        if (isUnreachable(error)) lost()
-      }
-    },
     reportWhenDue() {
       const now = env.now()
       if (now - reportedAt < REPORT_MS) return
@@ -269,6 +283,25 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
       plugin.request('presence.report', { panelId: env.panelId }).catch((error: unknown) => {
         if (isUnreachable(error)) lost()
       })
+    },
+    async itemHistory(botId, number) {
+      let answer: unknown
+      try {
+        answer = await plugin.request('item.history', { botId, number })
+      } catch (error) {
+        // The worker answers `unavailable` also when only the item could not be read: connecting tells which.
+        if (isUnreachable(error) && !disposed) void connect()
+        throw error
+      }
+      return historyIn(answer)
+    },
+    async navigate(target) {
+      try {
+        return (await plugin.request('navigate', { target })) as unknown as NavigateAnswer
+      } catch (error) {
+        if (isUnreachable(error)) lost()
+        throw error
+      }
     },
     dispose() {
       disposed = true
@@ -283,6 +316,12 @@ function snapshotIn(answer: unknown): Snapshot | null {
   if (unchanged === true) return null
   if (typeof snapshot !== 'object' || snapshot === null) throw new Error('snapshot.get answered without a snapshot')
   return snapshot
+}
+
+function historyIn(answer: unknown): ItemHistoryAnswer {
+  const history = answer as ItemHistoryAnswer | null
+  if (!Array.isArray(history?.events)) throw new Error('item.history answered without events')
+  return history
 }
 
 const UNREACHABLE_CODES = ['unavailable', 'timeout', 'unknown_method']

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { createEmptyLayout, resolveBoard, type BoardView } from '../src/board/layout.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
+import type { Decisions } from '../src/panel/views/decisions.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { expectedPath, loadRaw, type Scenario } from './snapshot-fixtures.ts'
 
@@ -202,3 +203,9 @@ export class FakeDocument {
 export const asDocument = (document: FakeDocument): Document => document as unknown as Document
 
 export const asFake = (element: HTMLElement): FakeElement => element as unknown as FakeElement
+
+/** The decisions tab, for tests that look at the other tabs. */
+export const noDecisions = (document: FakeDocument): Decisions => ({
+  el: document.createElement('div') as unknown as HTMLElement,
+  update() {},
+})

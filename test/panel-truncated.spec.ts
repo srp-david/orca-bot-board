@@ -7,7 +7,7 @@ import { createScoreboard } from '../src/panel/views/scoreboard.ts'
 import { createTabPanels } from '../src/panel/views/tab-panels.ts'
 import type { Bot, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
-import { FakeDocument, asDocument, asFake } from './panel-fakes.ts'
+import { FakeDocument, asDocument, asFake, noDecisions } from './panel-fakes.ts'
 import { loadRaw } from './snapshot-fixtures.ts'
 
 afterEach(() => setLanguage('ko'))
@@ -56,7 +56,7 @@ function open(snapshot: Snapshot, view: BoardView = 'list') {
     toggleSecondaryEdges: () => {},
     selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
     navigate: () => {},
-  })
+  }, noDecisions(document))
   const root = document.body
   root.append(asFake(scoreboard.el), ...panels.els.map(asFake))
   update()

@@ -80,6 +80,9 @@ export type Agent = {
 /** Where the panel asks to go (docs/design.md 10). */
 export type NavigateTarget = { kind: 'bot'; botId: string } | { kind: 'agent'; key: string }
 
+/** How the person got there; `none` is nowhere. */
+export type NavigateAnswer = { how: 'terminal' | 'workspace' | 'none' }
+
 export type Automation = {
   id: string
   name: string

@@ -1,19 +1,13 @@
 // What needs an answer, what waits, and what looks wrong (docs/design.md 3.2, 6.5).
-import type { Item, ItemHistoryAnswer, NavigateTarget, Signal, Snapshot } from '../../protocol.ts'
+import type { Item, Signal, Snapshot } from '../../protocol.ts'
 import { duration, t } from '../../shared/i18n/index.ts'
-import type { PanelAvatarCache } from '../avatars.ts'
 import { createToggle, element, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
-import { createCard, type Card } from './decisions-card.ts'
-import { createHistoryCache } from './decisions-history.ts'
+import { createCard, type Card, type CardDeps } from './decisions-card.ts'
+import { createHistoryCache, type HistoryRequest } from './decisions-history.ts'
 import { createRows, type Part, type Row } from './decisions-rows.ts'
 
-export type DecisionsDeps = {
-  now(): number
-  requestHistory(botId: string, number: number): Promise<ItemHistoryAnswer>
-  navigate(target: NavigateTarget): Promise<{ how: 'terminal' | 'workspace' | 'none' }>
-  avatars: Pick<PanelAvatarCache, 'get'>
-}
+export type DecisionsDeps = Omit<CardDeps, 'history'> & { requestHistory: HistoryRequest }
 
 export type Decisions = { el: HTMLElement; update(state: PanelState, now: number): void }
 

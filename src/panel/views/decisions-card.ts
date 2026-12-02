@@ -1,5 +1,5 @@
 // One item that needs an answer (docs/design.md 3.2).
-import type { Bot, Item, NavigateTarget } from '../../protocol.ts'
+import type { Bot, Item, NavigateAnswer, NavigateTarget } from '../../protocol.ts'
 import { duration, t, type MessageKey } from '../../shared/i18n/index.ts'
 import { avatarDisplayOf, type PanelAvatarCache } from '../avatars.ts'
 import { button, copyText, createFilled, createToggle, element, setAttribute, setText } from '../dom.ts'
@@ -9,7 +9,7 @@ import { createChoice, createMultiNote, createWholeQuestion, questionLine, quest
 export type CardDeps = {
   avatars: Pick<PanelAvatarCache, 'get'>
   history: HistoryCache
-  navigate(target: NavigateTarget): Promise<{ how: 'terminal' | 'workspace' | 'none' }>
+  navigate(target: NavigateTarget): Promise<NavigateAnswer>
   now(): number
 }
 
