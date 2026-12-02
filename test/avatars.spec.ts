@@ -1,10 +1,13 @@
 // Avatars (docs/design.md 12.3): which picture a bot has, and the pictures themselves.
 import assert from 'node:assert/strict'
-import { posix, win32 } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, posix, win32 } from 'node:path'
 import { test } from 'node:test'
-import { createAvatarsStore, type AvatarFs, type AvatarsStore } from '../src/avatars.ts'
+import { createAvatarsStore, isInsideDir, type AvatarFs, type AvatarsStore } from '../src/avatars.ts'
 import type { RawBotList, RawWorktreePs } from '../src/model/guards.ts'
 import type { RawInput } from '../src/model/snapshot.ts'
+import type { Env } from '../src/reader/child-env.ts'
 
 const BOT = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'
@@ -411,4 +414,176 @@ test('AC-5: what is kept is bounded: pictures not asked for lately are read agai
   for (const key of keys) assert.equal(await pngReads(key), true)
   assert.equal(await pngReads(keys.at(-1)!), false, 'the latest is kept')
   assert.equal(await pngReads(keys[0]!), true, 'the first made room')
+})
+
+test('AC-3: on Windows a file is inside its folder by path, whatever its case, separators or share', () => {
+  const inside: [string, string][] = [
+    ['D:\\demo\\hub', 'D:\\demo\\hub\\avatar.png'], ['D:\\demo\\hub', 'd:/DEMO/Hub/avatar.png'], ['d:/demo/hub/', 'D:\\demo\\hub\\a\\b.png'],
+    ['D:\\demo\\hub', 'D:\\demo\\hub\\..\\hub\\avatar.png'], ['D:\\demo\\hub', 'D:\\demo\\hub\\..avatar.png'], ['D:\\', 'D:\\avatar.png'],
+    ['\\\\server\\share\\hub', '\\\\SERVER\\Share\\hub\\avatar.png'], ['\\\\server\\share\\hub', '//server/share/hub/avatar.png'],
+  ]
+  for (const [dir, file] of inside) assert.equal(isInsideDir(dir, file, 'win32'), true, `${dir} ${file}`)
+  const outside: [string, string][] = [
+    ['D:\\demo\\hub', 'D:\\demo\\hub-2\\avatar.png'], ['D:\\demo\\hub', 'D:\\demo\\hubavatar.png'], ['D:\\demo\\hub', 'D:\\demo\\hub'],
+    ['D:\\demo\\hub', 'D:\\demo\\hub\\'], ['D:\\demo\\hub', 'D:\\demo'], ['D:\\demo\\hub', 'D:\\demo\\hub\\..\\avatar.png'],
+    ['D:\\demo\\hub', 'D:/demo/hub/../../avatar.png'], ['D:\\demo\\hub', 'E:\\demo\\hub\\avatar.png'],
+    ['D:\\demo\\hub', '\\\\server\\share\\hub\\avatar.png'], ['\\\\server\\share\\hub', '\\\\server\\other\\hub\\avatar.png'],
+    ['\\\\server\\share\\hub', '\\\\other\\share\\hub\\avatar.png'], ['\\\\server\\share\\hub', '\\\\server\\share\\avatar.png'],
+    ['D:\\demo\\hub', 'avatar.png'], ['D:\\demo\\hub', 'D:avatar.png'], ['demo', 'demo\\avatar.png'], ['', 'avatar.png'],
+    ['D:demo', 'D:demo\\avatar.png'], ['\\demo\\hub', '\\demo\\hub\\avatar.png'], ['\\\\server', '\\\\server\\avatar.png'],
+    ['\\\\?\\D:\\demo', '\\\\?\\D:\\demo\\avatar.png'], ['\\\\.\\pipe\\demo', '\\\\.\\pipe\\demo\\avatar.png'],
+  ]
+  for (const [dir, file] of outside) assert.equal(isInsideDir(dir, file, 'win32'), false, `${dir} ${file}`)
+})
+
+test('AC-3: elsewhere a file is inside its folder by path, and case and backslashes count', () => {
+  const inside: [string, string][] = [['/demo/hub', '/demo/hub/avatar.png'], ['/demo/hub/', '/demo//hub/./avatar.png'], ['/', '/a'], ['/demo/hub', '/demo/hub/..avatar.png']]
+  for (const [dir, file] of inside) assert.equal(isInsideDir(dir, file, 'linux'), true, `${dir} ${file}`)
+  const outside: [string, string][] = [
+    ['/demo/hub', '/demo/hub-2/avatar.png'], ['/demo/hub', '/demo/hub'], ['/demo/hub', '/demo/hub/../avatar.png'], ['/demo/hub', '/demo'],
+    ['/demo/hub', '/demo/HUB/avatar.png'], ['/demo/hub', '/demo/hub\\avatar.png'], ['demo', 'demo/avatar.png'], ['/demo/hub', 'avatar.png'],
+  ]
+  for (const [dir, file] of outside) for (const platform of ['linux', 'darwin'] as const) assert.equal(isInsideDir(dir, file, platform), false, `${dir} ${file}`)
+})
+
+const WIN_HOMES = ['D:\\demo\\hub', 'd:\\DEMO\\Hub\\', 'D:/demo/hub', 'd:\\demo/hub/', 'D:\\demo\\other\\..\\hub']
+
+test('AC-3: on Windows an uploaded picture is read whatever the spelling of the home path', async () => {
+  for (const home of WIN_HOMES) {
+    const { fs } = fakeFs('win32', { 'D:\\demo\\hub\\bot.json': botJson('upload:v1'), 'D:\\demo\\hub\\avatar.png': { text: png() } })
+    const store = storeOn('win32', fs)
+    await store.sync(rawWith({ [BOT]: [home] }))
+    assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: pngUri(png()) }, home)
+  }
+  const { fs } = fakeFs('win32', { '\\\\server\\share\\hub\\bot.json': botJson('upload:v1'), '\\\\server\\share\\hub\\avatar.png': { text: png() } })
+  const store = storeOn('win32', fs)
+  await store.sync(rawWith({ [BOT]: ['//SERVER/share/hub'] }))
+  assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: pngUri(png()) }, 'a share')
+})
+
+test('AC-3: on Windows one home path spelled two ways is one; a path not pinned to a drive or share is none', async () => {
+  const { fs, asked } = fakeFs('win32', { 'D:\\demo\\hub\\bot.json': botJson('mascot:A1') })
+  const store = storeOn('win32', fs)
+  await store.sync(rawWith({ [BOT]: WIN_HOMES }))
+  assert.deepEqual(store.current().get(BOT), { avatarKey: 'mascot:A1' })
+  asked.length = 0
+  for (const home of ['D:demo\\hub', '\\demo\\hub', 'demo\\hub', '\\\\server', '\\\\?\\D:\\demo\\hub', '..\\hub']) {
+    await store.sync(rawWith({ [BOT]: [home] }))
+    assert.deepEqual([store.current().get(BOT), asked], [NONE, []], home)
+  }
+})
+
+test('AC-2, AC-3: on Windows a file that is really outside the bot folder is not read', async () => {
+  for (const realpath of ['D:\\demo\\hub-2\\avatar.png', 'E:\\demo\\hub\\avatar.png', 'D:\\demo\\avatar.png', '\\\\server\\share\\avatar.png']) {
+    const { fs } = fakeFs('win32', { 'D:\\demo\\hub\\bot.json': botJson('upload:v1'), 'D:\\demo\\hub\\avatar.png': { text: png(), realpath } })
+    const store = storeOn('win32', fs)
+    await store.sync(rawWith({ [BOT]: ['D:\\demo\\hub'] }))
+    assert.deepEqual(await store.get([upload('v1')]), { [upload('v1')]: null }, realpath)
+  }
+})
+
+const ASSETS = ['app.asar.unpacked', 'out', 'renderer', 'assets']
+
+/** `mascot:A1` on a computer whose only mascot is in `dir`, with no folder given. */
+async function mascotInstalledAt(dir: string, where: { platform: NodeJS.Platform; env?: Env; home?: string; execPath: string }) {
+  const at = where.platform === 'win32' ? win32.join : posix.join
+  const { fs } = fakeFs(where.platform, { [at(dir, ...ASSETS, 'A1-01234567.svg')]: { text: '<svg/>' } })
+  return (await createAvatarsStore({ env: {}, home: '', ...where, fs }).get(['mascot:A1']))['mascot:A1']
+}
+
+test('AC-5: mascots are found beside the running app or in the default install of each system', async () => {
+  const svg = 'data:image/svg+xml;base64,PHN2Zy8+'
+  const win = { platform: 'win32', execPath: 'D:\\demo\\orca\\Orca.exe', home: 'D:\\demo\\home' } as const
+  assert.equal(await mascotInstalledAt('D:\\demo\\orca\\resources', win), svg)
+  assert.equal(await mascotInstalledAt('D:\\demo\\home\\AppData\\Local\\Programs\\orca\\resources', win), svg)
+  assert.equal(await mascotInstalledAt('E:\\local\\Programs\\orca\\resources', { ...win, env: { LocalAppData: 'E:\\local' } }), svg)
+  assert.equal(await mascotInstalledAt('/demo/orca/resources', { platform: 'linux', execPath: '/demo/orca/orca' }), svg)
+  const mac = { platform: 'darwin', execPath: '/demo/Orca.app/Contents/MacOS/Orca' } as const
+  assert.equal(await mascotInstalledAt('/demo/Orca.app/Contents/Resources', mac), svg)
+  assert.equal(await mascotInstalledAt('/Applications/Orca.app/Contents/Resources', mac), svg)
+})
+
+test('AC-5: with Orca nowhere to be found, or its place not pinned down, mascots are null', async () => {
+  assert.equal(await mascotInstalledAt('/demo/elsewhere', { platform: 'linux', execPath: '/demo/orca/orca' }), null)
+  assert.equal(await mascotInstalledAt('/Applications/Orca.app/Contents/Resources', { platform: 'linux', execPath: '/demo/orca/orca' }), null)
+  assert.equal(await mascotInstalledAt('/demo/elsewhere', { platform: 'darwin', execPath: '' }), null)
+  const { fs, asked } = fakeFs('win32', {})
+  for (const [execPath, home] of [['', ''], ['Orca.exe', 'home'], ['D:Orca.exe', 'D:home'], ['\\Orca.exe', '\\\\server']]) {
+    assert.deepEqual(await createAvatarsStore({ platform: 'win32', env: {}, home, execPath, fs }).get(['mascot:A1']), { 'mascot:A1': null })
+  }
+  assert.deepEqual(asked, [])
+})
+
+/** A temporary folder on the real file system, taken away after `run`. */
+async function withTempDir(run: (dir: string) => Promise<void>) {
+  const dir = mkdtempSync(join(tmpdir(), 'avatars-'))
+  try {
+    await run(dir)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+test('AC-2, AC-3: on the real file system bot.json, avatar.png and a mascot are read', async () => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, '봇 폴더')
+    const assets = join(dir, 'assets')
+    mkdirSync(home)
+    mkdirSync(assets)
+    writeFileSync(join(home, 'bot.json'), JSON.stringify({ id: BOT, avatar: 'upload:v1' }))
+    writeFileSync(join(home, 'avatar.png'), png())
+    writeFileSync(join(assets, 'A1-01234567.svg'), '<svg/>')
+    const spelled = process.platform === 'win32' ? home.toUpperCase().replaceAll('\\', '/') : home
+    const store = createAvatarsStore({ platform: process.platform, mascotDirs: [assets] })
+    await store.sync(rawWith({ [BOT]: [spelled] }))
+    assert.deepEqual(await store.get([upload('v1'), 'mascot:A1']), {
+      [upload('v1')]: pngUri(png()),
+      'mascot:A1': 'data:image/svg+xml;base64,PHN2Zy8+',
+    })
+    const missing = createAvatarsStore({ platform: process.platform, mascotDirs: [join(dir, 'no such folder')] })
+    await missing.sync(rawWith({ [BOT]: [join(dir, 'gone')] }))
+    assert.deepEqual([missing.current().get(BOT), await missing.get([upload('v1'), 'mascot:A1'])], [NONE, { [upload('v1')]: null, 'mascot:A1': null }])
+  })
+})
+
+test('AC-2: on the real file system a linked bot folder or mascot folder is not read', async () => {
+  await withTempDir(async (dir) => {
+    const real = join(dir, 'real')
+    const link = join(dir, 'link')
+    mkdirSync(real)
+    writeFileSync(join(real, 'bot.json'), JSON.stringify({ id: BOT, avatar: 'mascot:A1' }))
+    writeFileSync(join(real, 'A1-01234567.svg'), '<svg/>')
+    symlinkSync(real, link, 'junction')
+    for (const [folder, meta, svg] of [[real, { avatarKey: 'mascot:A1' }, 'data:image/svg+xml;base64,PHN2Zy8+'], [link, NONE, null], [`${link}/`, NONE, null]] as const) {
+      const store = createAvatarsStore({ platform: process.platform, mascotDirs: [folder] })
+      await store.sync(rawWith({ [BOT]: [folder] }))
+      assert.deepEqual([store.current().get(BOT), await store.get(['mascot:A1'])], [meta, { 'mascot:A1': svg }])
+    }
+  })
+})
+
+test('AC-2: on the real file system a linked avatar.png, bot.json or mascot is not read', async (t) => {
+  await withTempDir(async (dir) => {
+    const home = join(dir, 'home')
+    const outside = join(dir, 'outside')
+    mkdirSync(home)
+    mkdirSync(outside)
+    writeFileSync(join(outside, 'bot.json'), JSON.stringify({ id: BOT, avatar: 'upload:v1' }))
+    writeFileSync(join(outside, 'avatar.png'), png())
+    writeFileSync(join(outside, 'A1-01234567.svg'), '<svg/>')
+    const link = (name: string) => symlinkSync(join(outside, name), join(home, name), 'file')
+    try {
+      for (const name of ['bot.json', 'avatar.png', 'A1-01234567.svg']) link(name)
+    } catch {
+      t.skip('this account may not make file links; the made-up file systems above cover them')
+      return
+    }
+    const store = createAvatarsStore({ platform: process.platform, mascotDirs: [home] })
+    await store.sync(rawWith({ [BOT]: [home] }))
+    assert.deepEqual([store.current().get(BOT), await store.get(['mascot:A1'])], [NONE, { 'mascot:A1': null }])
+    rmSync(join(home, 'bot.json'))
+    writeFileSync(join(home, 'bot.json'), JSON.stringify({ id: BOT, avatar: 'upload:v1' }))
+    await store.sync(rawWith({ [BOT]: [home] }))
+    assert.deepEqual([store.current().get(BOT), await store.get([upload('v1')])], [{ avatarKey: upload('v1') }, { [upload('v1')]: null }])
+  })
 })

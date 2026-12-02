@@ -1,9 +1,12 @@
 // Avatars (docs/design.md 12.3): which picture each bot has, and the pictures, checked.
 // The panel names pictures by key; no path comes in with a request or goes out with an answer.
 import { lstat, readdir, readFile, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
 import { posix, win32 } from 'node:path'
 import { isValidBotId } from './board/layout.ts'
 import { homePaths, type RawInput } from './model/snapshot.ts'
+import { normalizePath } from './navigate.ts'
+import type { Env } from './reader/child-env.ts'
 
 export type BotAvatarMeta = { avatarKey: string | null; fallback?: string }
 
@@ -33,6 +36,11 @@ const realFs: AvatarFs = {
 export type AvatarsOptions = {
   platform: NodeJS.Platform
   fs?: AvatarFs
+  env?: Env
+  home?: string
+  /** `process.execPath` of the worker: the Orca app executable. */
+  execPath?: string
+  /** Left out, the assets folders of the places Orca is installed in. */
   mascotDirs?: readonly string[]
 }
 
@@ -43,12 +51,41 @@ const MAX_CACHED_CHARS = 16 * 1024 * 1024
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
-/** Whether `target` is under the folder `baseDir`, by path arithmetic; both must be absolute. */
+const pathOn = (platform: NodeJS.Platform) => (platform === 'win32' ? win32 : posix)
+
+/** A drive root or a whole UNC root, as in the search for the orca executable (design 12.2). */
+const WINDOWS_ROOT = /^(?:[A-Za-z]:\\|\\\\(?![?.]\\)[^\\]+\\[^\\]+\\)$/
+
+/** Whether `p` names one place: not relative, and on Windows not to a drive's or the current folder either. */
+function isPinned(p: string, platform: NodeJS.Platform): boolean {
+  if (platform !== 'win32') return posix.isAbsolute(p)
+  return WINDOWS_ROOT.test(win32.parse(win32.normalize(p)).root)
+}
+
+/** Whether `target` is under the folder `baseDir`, by path arithmetic. */
 export function isInsideDir(baseDir: string, target: string, platform: NodeJS.Platform): boolean {
-  const path = platform === 'win32' ? win32 : posix
-  if (!path.isAbsolute(baseDir) || !path.isAbsolute(target)) return false
+  if (!isPinned(baseDir, platform) || !isPinned(target, platform)) return false
+  const path = pathOn(platform)
   const relative = path.relative(baseDir, target)
   return relative !== '' && !path.isAbsolute(relative) && relative.split(path.sep)[0] !== '..'
+}
+
+/** The places `findOrcaExe` looks for Orca in (design 12.2), less PATH: their folders of mascots. */
+function installedMascotDirs(platform: NodeJS.Platform, env: Env, home: string, execPath: string): string[] {
+  const path = pathOn(platform)
+  const under = (folder: string, ...parts: string[]) => (isPinned(folder, platform) ? [path.join(folder, ...parts)] : [])
+  const appFolder = path.dirname(execPath)
+  const resources =
+    platform === 'darwin'
+      ? [...under(appFolder, '..', 'Resources'), '/Applications/Orca.app/Contents/Resources']
+      : under(appFolder, 'resources')
+  if (platform === 'win32') {
+    const name = Object.keys(env).find((key) => key.toUpperCase() === 'LOCALAPPDATA')
+    const set = name === undefined ? undefined : env[name]
+    const localAppData = set ? [set] : under(home, 'AppData', 'Local')
+    resources.push(...localAppData.flatMap((folder) => under(folder, 'Programs', 'orca', 'resources')))
+  }
+  return resources.map((folder) => path.join(folder, 'app.asar.unpacked', 'out', 'renderer', 'assets'))
 }
 
 const MASCOT = /^mascot:([A-Z][0-9])$/
@@ -142,8 +179,15 @@ function createPictureCache(maxChars: number) {
   }
 }
 
-export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: AvatarsOptions): AvatarsStore {
-  const path = platform === 'win32' ? win32 : posix
+export function createAvatarsStore({
+  platform,
+  fs = realFs,
+  env = process.env,
+  home = homedir(),
+  execPath = process.execPath,
+  mascotDirs = installedMascotDirs(platform, env, home, execPath),
+}: AvatarsOptions): AvatarsStore {
+  const path = pathOn(platform)
   let metas = new Map<string, BotAvatarMeta>()
   /** The upload keys bots have now, and the bot folder each was found in. */
   let uploads = new Map<string, string>()
@@ -186,7 +230,7 @@ export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: A
 
   async function mascot(id: string): Promise<string | null> {
     const fileName = new RegExp(`^${id}-[A-Za-z0-9_-]{8}\\.svg$`)
-    for (const dir of mascotDirs.filter((d) => path.isAbsolute(d)).map((d) => path.resolve(d))) {
+    for (const dir of mascotDirs.filter((d) => isPinned(d, platform)).map((d) => path.resolve(d))) {
       const found = await orNull(() => mascotIn(dir, fileName))
       if (found !== null) return found
     }
@@ -212,10 +256,10 @@ export function createAvatarsStore({ platform, fs = realFs, mascotDirs = [] }: A
   }
 
   function folderOf(paths: readonly string[]): string | null {
-    if (!paths.every((p) => path.isAbsolute(p))) return null
+    if (!paths.every((p) => isPinned(p, platform))) return null
     // Resolved, so that no trailing separator or `.` makes lstat follow a link.
-    const folders = [...new Set(paths.map((p) => path.resolve(p)))]
-    return folders.length === 1 ? folders[0] : null
+    const folders = new Map(paths.map((p) => path.resolve(p)).map((p) => [normalizePath(p, platform), p]))
+    return folders.size === 1 ? [...folders.values()][0] : null
   }
 
   return {
