@@ -206,6 +206,26 @@ test('AC-1: a safe mascot SVG is a base64 data URI of its own bytes', async () =
   }
 })
 
+test('AC-1: only the references of an SVG must stay inside it: an id, a title or a link to an id may say href', async () => {
+  const safe = [
+    '<svg><defs><path id="href" d="M0 0"/></defs><use href="#href"/></svg>',
+    '<svg><title>href</title><circle r="4"/></svg>',
+    '<svg xmlns:xlink="http://www.w3.org/1999/xlink"><g id="xlink:href"/><use xlink:href="#xlink:href"/></svg>',
+    '<svg><title>href = "https://example.com"</title><g class="href a>b" data-href="x"/></svg>',
+    "<svg><g id='href'\n/><use\thref\r\n=\n'#href' /></svg >",
+  ]
+  for (const svg of safe) assert.equal(await mascotOf(svg), `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, svg)
+  const bad = [
+    '<use href="https://example.com/x.svg#a"/>', '<use id="href" href="https://example.com/x.svg#a"/>', '<use href="#href" xlink:href="http://example.com/a"/>',
+    `<g id="a>b" ><use title='"' href="http://example.com"/></g>`, `<g title="<use href='#a'/>"/>`, '<use HREF="http://example.com"/>', '<use any:href="http://example.com"/>',
+    '<a href="javascript:alert(1)"/>', '<a &#x68;ref="http://example.com"/>', '<a href="&#x68;ttp://example.com"/>', '<use href="#a&quot; x"/>', '<use href="# "/>', '<use href="#"/>',
+    '<use href/>', '<use href = />', '<use href=http://example.com/>', '<use href="http://example.com/>', '<use/href="http://example.com"/>', '<use id="a"href="http://example.com"/>',
+    '<use \u00a0href="http://example.com"/>', '<use é:href="http://example.com"/>', '< use href="http://example.com"/>', '<title>1 < 2</title>', '</use href="#a">',
+    '<animate attributeName="href" to="#a"/>', '<set ATTRIBUTENAME=" x:HREF " to="a"/>',
+  ].map((content) => `<svg>${content}</svg>`)
+  for (const svg of bad) assert.equal(await mascotOf(svg), null, svg)
+})
+
 test('AC-1: an SVG with a script, handler, javascript:, foreignObject, outside href, @import or outside url() is null', async () => {
   const inside = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`
   const bad = [

@@ -135,13 +135,29 @@ const SVG_BANNED: readonly RegExp[] = [
   /<(?:[^\s<>/:]+:)?foreignObject/i,
   /\bon[a-z]+\s*=/i,
   /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i,
-  new RegExp(`href(?!\\s*=\\s*${INSIDE_REF})`, 'i'),
   /xml:base/i,
   /@\s*import/i,
   new RegExp(`url\\s*\\((?!\\s*(?:${INSIDE_ID}|${INSIDE_REF})\\s*\\))`, 'i'),
   /image-set\s*\(/i,
   /1999\/xhtml/i,
 ]
+
+const NAME = String.raw`[A-Za-z_][\w.:-]*`
+const ATTRIBUTE = String.raw`[ \t\r\n]+(${NAME})[ \t\r\n]*=[ \t\r\n]*("[^"<]*"|'[^'<]*')`
+const TAG = new RegExp(String.raw`<(?:/${NAME}|${NAME}(?:${ATTRIBUTE})*)[ \t\r\n]*/?>`, 'g')
+const ATTRIBUTES = new RegExp(ATTRIBUTE, 'g')
+const INSIDE_HREF = new RegExp(`^${INSIDE_REF}$`)
+
+/** No picture passes with a tag that is not plain XML, so a browser finds the same attributes in it. */
+function everyHrefStaysInside(svg: string): boolean {
+  if (svg.replace(TAG, '').includes('<')) return false
+  const attributes = [...svg.matchAll(TAG)].flatMap(([tag]) => [...tag.matchAll(ATTRIBUTES)])
+  return attributes.every(([, name, quoted]) => {
+    const localName = name.replace(/^.*:/, '').toLowerCase()
+    if (localName === 'href') return INSIDE_HREF.test(quoted)
+    return localName !== 'attributename' || !/href/i.test(quoted)
+  })
+}
 
 function isSafeSvg(bytes: Buffer): boolean {
   let text: string
@@ -150,7 +166,7 @@ function isSafeSvg(bytes: Buffer): boolean {
   } catch {
     return false
   }
-  return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text))
+  return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text)) && everyHrefStaysInside(text)
 }
 
 function createLruPictureCache(maxChars: number) {
