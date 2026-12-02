@@ -665,7 +665,6 @@ test('#17 AC-3: a failed worker and a failed automation in the card say they are
   assert.deepEqual(lines('다음 자동화'), [['auto-1 · 1시간 뒤', null]])
 })
 
-/** The hub demo where the hub's decision is linked to its own item in progress and to two items of other bots. */
 function linkedBoard() {
   const { snapshot, id } = demoBoard('hub')
   const firstOf = (bot: string, status: Item['status']) => snapshot.items.find((i) => i.botId === id(bot) && i.status === status)!

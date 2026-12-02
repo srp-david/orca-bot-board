@@ -245,7 +245,6 @@ test('a signal with no time of its own does not make the same reads new content'
   assert.equal(build(raw, null, baseTime + 1, first).rev, first.rev)
 })
 
-/** A demo whose items are linked by every kind of evidence that its size allows. */
 function linkedRaw(scenario: Scenario) {
   const { raw, baseTime } = loadRaw(scenario)
   const items = Object.values(raw.items!).flatMap((read) => read!.data!.items)
@@ -262,7 +261,6 @@ const withLinks = { correlateItems: true }
 
 const linksOf = (snap: Snapshot) => snap.items.filter((i) => i.related.length > 0 || i.relatedConfidence !== undefined)
 
-/** All of it but the links. */
 const withoutLinks = (snap: Snapshot): Snapshot => ({
   ...snap,
   items: snap.items.map(({ relatedConfidence: _, ...item }) => ({ ...item, related: [] })),

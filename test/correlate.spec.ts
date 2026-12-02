@@ -16,7 +16,6 @@ const link = (kind: Item['links'][number]['kind'], ref: string) => ({ links: [{ 
 
 type Pair = [string, string, CorrelationConfidence]
 
-/** Every pair once, smaller uid first. Fails when one side has the link and the other has not, or has another confidence. */
 function pairsOf(items: readonly Item[], flows: readonly Flow[] = []): Pair[] {
   const found = correlateItems(items, flows)
   const sides = [...found].flatMap(([uid, { related, confidence }]) => {

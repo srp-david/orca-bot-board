@@ -394,7 +394,6 @@ const withLinks = { correlateItems: true }
 
 type Pair = { a: string; b: string; confidence: string; at: number }
 
-/** Every link once, with the last activity of its older item. Fails when a link is broken or one-sided. */
 function linksOf(snap: Snapshot): Pair[] {
   const byUid = new Map(snap.items.map((i) => [i.uid, i]))
   return snap.items.flatMap((i) => {
@@ -456,7 +455,6 @@ test('over the limit, links go first and nothing else is cut when that is enough
   }
 })
 
-/** The links there are before any is cut. */
 function allLinks({ raw, baseTime }: ReturnType<typeof linkedLarge>): Pair[] {
   const { items, flows } = build(raw, null, baseTime, null)
   const found = correlateItems(items, flows)

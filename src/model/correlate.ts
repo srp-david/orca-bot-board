@@ -5,7 +5,6 @@ import type { CorrelationConfidence, Flow, Item } from '../protocol.ts'
 /** An item's links, the surest first; `confidence` has every uid in `related`. */
 export type Correlation = { related: string[]; confidence: Record<string, CorrelationConfidence> }
 
-/** How far apart an item made for another bot and the maker's own item may be. */
 const MADE_WITHIN_MS = 120_000
 
 const NAMED_IN_TITLE = /(?:^|[^\w])#(\d+)\b|\bitem\s+(\d+)\b/gi
@@ -14,7 +13,6 @@ const RANK: Record<CorrelationConfidence, number> = { high: 0, medium: 1, low: 2
 
 type Link = (a: Item, b: Item) => void
 
-/** The links of each item that has any, by uid. */
 export function correlateItems(items: readonly Item[], flows: readonly Flow[]): Map<string, Correlation> {
   const links = new Map<string, Map<string, CorrelationConfidence>>()
   // Evidence is read the surest first, so a pair keeps the first confidence it gets.

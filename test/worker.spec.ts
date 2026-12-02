@@ -1942,7 +1942,6 @@ test('#20: deactivate waits for a notification on its way and saves that it was 
   assert.equal(m.host.calls.length, calls)
 })
 
-/** The hub demo where item 2 says in its title that it comes after item 1. */
 function linkedFixture(): Fixture {
   const fixture = structuredClone(hubFixture)
   for (const [command, reply] of Object.entries(fixture.responses)) {
