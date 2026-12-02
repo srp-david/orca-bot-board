@@ -119,7 +119,7 @@ type InCell = OnBoard & {
   boardLine: number
   column: number
   reachesMargin: boolean
-  joined: readonly string[]
+  joinedNeighbourIds: readonly string[]
 }
 
 type Unit = readonly BoardNode[]
@@ -224,12 +224,12 @@ export function layoutWide(
       const [left, right] = [joinsLeft[column] ? across[column - 1] : null, joinsLeft[column + 1] ? across[column + 1] : null]
       const x = column * (cellWidth + COL_GAP) + (left === null ? 0 : PAIR_INSET)
       const width = Math.max(0, cellWidth - (left === null ? 0 : PAIR_INSET) - (right === null ? 0 : PAIR_INSET))
-      return { node, column, x, width, joined: [left, right].flatMap((other) => other?.botId ?? []) }
+      return { node, column, x, width, joinedNeighbourIds: [left, right].flatMap((other) => other?.botId ?? []) }
     })
     const height = nodeHeight(Math.min(...cells.map((cell) => cell.width))) + extraHeight
-    for (const { node: { botId, children }, column, x, width, joined } of cells) {
+    for (const { node: { botId, children }, column, x, width, joinedNeighbourIds } of cells) {
       const node = { botId, sectionId: section.id, depth, x, y, width, height, partner: partnerOf.get(botId) ?? null }
-      const one: InCell = { node, boardLine: lines, column, parent: parentOf.get(botId) ?? null, reachesMargin: column === cells.length - 1, joined }
+      const one: InCell = { node, boardLine: lines, column, parent: parentOf.get(botId) ?? null, reachesMargin: column === cells.length - 1, joinedNeighbourIds }
       placed.set(botId, one)
       section.nodes.push(node)
       if (children.length > 0) laneOf.set(botId, laneOf.size)
@@ -256,7 +256,7 @@ export function layoutWide(
     ),
   })
   const secondary = showSecondaryEdges
-    ? secondaryLines(board.edges, placed, rowsRight, selectedBotId, (from, to) => from.joined.includes(to.node.botId), overLineToMargin)
+    ? secondaryLines(board.edges, placed, rowsRight, selectedBotId, (from, to) => from.joinedNeighbourIds.includes(to.node.botId), overLineToMargin)
     : { secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
   const nodes = [...placed.values()].map(({ node }) => node)
   return { layout: 'wide', width, height, sections, nodes, card, primaryEdges, ...secondary }
