@@ -78,11 +78,9 @@ export type NarrowLayoutResult = {
   secondaryEdgesHiddenCount: number
 }
 
-/** The margin on the right that the secondary lines run in. */
 const RIGHT_GUTTER = 28
 const ROW_GAP = 8
 const SECTION_HEADER_HEIGHT = 28
-/** An unplaced bot's line with the parent it may have. */
 const SUGGESTION_HEIGHT = 18
 /** Between two bots on one row: room for an arrow each way. */
 const PAIR_GAP = 24
@@ -91,7 +89,6 @@ const INDENT = 14
 /** Past this depth a step in is smaller (design 6.4). */
 const FULL_INDENT_DEPTH = 6
 const DEEP_INDENT = 6
-/** A step in stops where a bot would have less room than this. */
 const MIN_ROW_WIDTH = 140
 /** Below this a bot's badges and its times take two lines each, so it is taller. */
 export const WIDE_NODE_WIDTH = 210
@@ -226,7 +223,6 @@ function mutualPartners(edges: readonly Edge[]): Partners {
   return partners
 }
 
-/** Rows of one or two: each bot in turn takes its first mutual partner that has no row yet. */
 function pairAnywhere(siblings: readonly BoardNode[], partners: Partners): BoardNode[][] {
   const waiting = new Map(siblings.map((node, i) => [node.botId, i]))
   const rows: BoardNode[][] = []
@@ -240,7 +236,6 @@ function pairAnywhere(siblings: readonly BoardNode[], partners: Partners): Board
   return rows
 }
 
-/** Rows of one or two that keep the order: only neighbours can share one. */
 function pairNeighbours(siblings: readonly BoardNode[], partners: Partners): BoardNode[][] {
   const rows: BoardNode[][] = []
   for (let i = 0; i < siblings.length; i += rows.at(-1)!.length) {
@@ -251,7 +246,6 @@ function pairNeighbours(siblings: readonly BoardNode[], partners: Partners): Boa
   return rows
 }
 
-/** From under the parent, down the free lane left of the child's row, and into its side; the right one of a pair from above. */
 function elbow(parent: Placed, child: Placed): PrimaryEdgePath {
   // The two bots of a pair have their children in one column, so each has a lane of its own.
   const step = child.rowX - parent.rowX
@@ -311,7 +305,6 @@ function arc(from: Placed, to: Placed, rowsRight: number, kind: Edge['kind'], in
   return { points: [...out, ...back], d: [polyline(out), curve, ...back.slice(1).map((p) => `L${p.x} ${p.y}`)].join(' ') }
 }
 
-/** From the bot to the margin; the left one of a pair goes over the right one, in the gap between the rows. */
 function toMargin({ node, slot }: Placed, rowsRight: number, kind: Edge['kind']): Point[] {
   if (slot !== 'left') return [{ x: rowsRight, y: node.y + node.height / 2 + kindOffset(kind) }]
   const x = node.x + node.width / 2 + kindOffset(kind)

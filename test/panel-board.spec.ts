@@ -17,7 +17,6 @@ afterEach(() => setLanguage('ko'))
 
 type Action = BoardView | 'secondary' | { select: string } | NavigateTarget
 
-/** A board whose panel is `width` wide, its buttons wired to the panel's state as main.ts does. */
 function openBoard(snapshot: Snapshot, { width = 300, layout = null as Layout | null, events = [] as PanelEvent[] } = {}) {
   const document = new FakeDocument()
   document.width = width
@@ -318,8 +317,6 @@ test('in English no Korean is left', () => {
   assert.doesNotMatch(p.el.visibleText(), /[가-힣]/)
   assert.ok(p.el.onlyButton('Relation graph'))
 })
-
-// --- The card of a bot ------------------------------------------------------------------------
 
 const card = (p: ReturnType<typeof openBoard>) => {
   const shown = p.el.byClass('bot-card').filter((c) => c.shown())

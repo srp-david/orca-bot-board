@@ -12,7 +12,6 @@ afterEach(() => setLanguage('ko'))
 
 const hub = demoBoard('hub')
 
-/** The tab panels on the board tab, in the list view. */
 function openList(snapshot: Snapshot, ...events: PanelEvent[]) {
   const document = new FakeDocument()
   const targets: NavigateTarget[] = []

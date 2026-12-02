@@ -139,7 +139,6 @@ function sectionTitle({ kind, title: name, collapsed, botCount: count }: LayoutS
   return kind === 'group' ? t(collapsed ? 'section.groupFolded' : 'section.group', { name, count }) : t(SECTION_TITLES[kind], { count })
 }
 
-/** The last result again, as long as the board, the bots and every option are the same. */
 function remembered(layout: typeof layoutNarrow): (view: BoardView, bots: readonly Bot[], options: NarrowLayoutOptions) => NarrowLayoutResult {
   let last: { view: BoardView; bots: readonly Bot[]; key: string; result: NarrowLayoutResult } | null = null
   return (view, bots, options) => {

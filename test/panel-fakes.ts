@@ -7,7 +7,6 @@ import { expectedPath, loadRaw, type Scenario } from './snapshot-fixtures.ts'
 /** The five structures of docs/design.md 6.1. */
 export const STRUCTURES = ['flat', 'hub', 'layered', 'mesh', 'isolated'] as const satisfies readonly Scenario[]
 
-/** A demo scenario's Snapshot with the relations the worker infers from it, as the automatic layout shows it. */
 export function demoBoard(scenario: Scenario): { snapshot: Snapshot; view: BoardView; id(name: string): string } {
   const { raw, baseTime } = loadRaw(scenario)
   const read = JSON.parse(readFileSync(expectedPath(scenario), 'utf8')) as Snapshot
@@ -82,7 +81,6 @@ export class FakeElement {
     node.parent = this
     this.children.splice(this.children.indexOf(before), 0, node)
   }
-  /** Everything shown fills the panel. */
   get clientWidth(): number {
     return this.shown() ? this.ownerDocument.width : 0
   }
@@ -157,7 +155,6 @@ export class FakeElement {
 
 export class FakeDocument {
   width = 300
-  /** How high a card comes out; a real one depends on its text. */
   cardHeight = 120
   activeElement: FakeElement | null = null
   readonly #resizeListeners = new Set<() => void>()

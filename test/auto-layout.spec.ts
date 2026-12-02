@@ -121,7 +121,6 @@ test('manual: siblings stay in the order that was saved', () => {
   assert.deepEqual(order(lay(view, {}, bots)), ['r', 'b', 'a'])
 })
 
-/** Every straight piece of a line keeps out of every box. */
 function assertCrossesNoBox(result: NarrowLayoutResult, points: readonly { x: number; y: number }[]) {
   for (const [i, p] of points.slice(1).entries()) {
     const q = points[i]
@@ -376,7 +375,6 @@ test('room is kept under a bot for its card: below its row, left of the margin, 
   assert.equal(plain.card, null)
 })
 
-/** A shape of 200 bots: what the demo's large scenario has, four times over. */
 function twoHundred(shape: 'tree' | 'star' | 'flat'): { view: BoardView; bots: Bot[] } {
   const ids = Array.from({ length: 200 }, (_, i) => `b${i}`)
   const bots = ids.map((id, i) => bot(id, { working: i % 3, counts: { needsYou: i % 7 === 0 ? 1 : 0, inProgress: 0, waiting: 0, planned: 0 } }))

@@ -58,7 +58,6 @@ const OPEN_STATUSES = [
   ['needs_you', 'needsYou'], ['in_progress', 'inProgress'], ['waiting', 'waiting'], ['planned', 'planned'],
 ] as const satisfies readonly (readonly [Item['status'], string])[]
 
-/** How many of each, then which; those in progress are listed as what the bot does now already. */
 function openItemTexts(counts: BotFacts['bot']['counts'], items: readonly Item[]): string[] {
   return OPEN_STATUSES.flatMap(([status, countKey]) => {
     const listed = status === 'in_progress' ? [] : items.filter((i) => i.status === status).map(itemText)
@@ -66,7 +65,6 @@ function openItemTexts(counts: BotFacts['bot']['counts'], items: readonly Item[]
   })
 }
 
-/** The one that runs next, then every other whose last run failed. */
 function automationTexts(automations: readonly Automation[], now: number): string[] {
   const runs = (a: Automation) => (a.enabled && a.nextRunAt !== null ? a.nextRunAt : Infinity)
   const next = automations.filter((a) => runs(a) < Infinity).sort((a, b) => runs(a) - runs(b))[0]

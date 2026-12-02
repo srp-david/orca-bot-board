@@ -19,7 +19,6 @@ export type BotFacts = {
   unusual: number
 }
 
-/** Counted as `blocked` or `failed`, from the agents, workers and automations themselves. */
 const COUNTED_SIGNALS: readonly Signal['kind'][] = ['blocked-agent', 'failed-worker', 'failed-automation']
 
 export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
@@ -85,7 +84,6 @@ export function boardViewOf({ bots, graph, builtAt }: Snapshot, layout: Layout |
   return resolveBoard({ bots: ids, parent, edges: graph.edges }, layout ?? createEmptyLayout(), builtAt)
 }
 
-/** Every bot's items are one source, so this holds for each bot (design 5.1). */
 export function itemsReadAt(snapshot: Snapshot): number | null {
   return snapshot.sources.find((s) => s.source === 'items')?.lastOkAt ?? null
 }
