@@ -1,5 +1,6 @@
 // Panel entry: joins the frame API, the state and the views (docs/design.md 8.5, 9, 11).
-import type { Disposable, OrcaFrameApi } from 'orca/frame'
+import type { OrcaFrameApi } from 'orca/frame'
+import type { Disposable } from 'orca/host'
 import type { Layout } from '../board/layout.ts'
 import type { Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
@@ -234,7 +235,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
       if (state().connection === 'unreachable') return await connect()
       try {
         const outcome = (await plugin.request('refresh.now')) as unknown as RefreshOutcome
-        if (outcome.retryAfterMs !== undefined) dispatch({ type: 'refresh.refused', at: env.now() })
+        if (!outcome.started && outcome.retryAfterMs !== undefined) dispatch({ type: 'refresh.refused', at: env.now() })
       } catch (error) {
         if (isUnreachable(error)) lost()
       }
