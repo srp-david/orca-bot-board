@@ -640,7 +640,8 @@ test('#9 AC-4: in demo mode item.history answers from the demo without reading, 
 })
 
 test('#20 AC-1: by default, and with demo data, no notification is shown though a decision is stale', async () => {
-  for (const settings of [{}, { notifyStaleDecisions: true, demoData: true }]) {
+  const quiet: Record<string, boolean>[] = [{}, { notifyStaleDecisions: true, demoData: true }]
+  for (const settings of quiet) {
     const { worker, host, snapshot } = await mountLive({}, undefined, settings)
     try {
       assert.ok(snapshot.signals.some((s) => s.kind === 'stale-needs-you'))
