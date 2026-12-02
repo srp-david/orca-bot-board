@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
+import { applyEdit, type Layout, type LayoutOp } from '../src/board/layout.ts'
 import { bootPanel, type PanelEnv } from '../src/panel/main.ts'
+import { editContextOf } from '../src/panel/views/board-model.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import { FakeDocument, asDocument } from './panel-fakes.ts'
@@ -1055,4 +1057,164 @@ test('#9: pictures that come back after the panel was closed draw nothing', asyn
   await p.clock.advance(0)
   assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG').length, 0)
   assert.equal(p.clock.pending(), 0)
+})
+
+const manual = (change: Partial<Layout> = {}): Layout => ({
+  schema: 1, rev: 3, updatedAt: 0, mode: 'manual', locked: false, groups: [{ id: 'g-1', name: '운영', collapsed: false }],
+  bots: Object.fromEntries(hub.bots.map((b, i) => [b.id, { parent: null, group: null, order: i, lastSeenAt: 0 }])),
+  ...change,
+})
+
+/** The board being edited over a worker that keeps one layout; `refuse` is how it refuses the next edit. */
+async function openEditing() {
+  let stored = manual()
+  const worker = { refuse: null as string | null, hold: null as Promise<unknown> | null }
+  const p = await openBoard({
+    answers: {
+      'layout.get': () => stored,
+      'layout.apply': async (input) => {
+        const { baseRev, op } = input as { baseRev: number; op: LayoutOp }
+        await worker.hold
+        if (worker.refuse !== null) {
+          const code = worker.refuse
+          worker.refuse = null
+          throw refused(code)
+        }
+        if (baseRev !== stored.rev) throw refused('conflict')
+        const res = applyEdit(stored, op, editContextOf(hub, 0))
+        if (!res.ok) throw refused('invalid_params')
+        stored = { ...res.layout, rev: stored.rev + 1 }
+        return { layout: stored }
+      },
+    },
+  })
+  p.root.onlyButton('편집 🔒').click()
+  const shown = (className: string) => p.root.byClass(className).filter((n) => n.shown())
+  return {
+    ...p, shown,
+    editWorker: worker,
+    setStored: (layout: Layout) => void (stored = layout),
+    stored: () => stored,
+    applied: () => p.named('layout.apply').map((r) => r.args),
+    headings: () => shown('section-title').map((h) => h.visibleText()),
+    makeGroup: async (name: string) => {
+      p.root.onlyButton('그룹 +').click()
+      shown('sheet-input')[0].value = name
+      shown('edit-sheet')[0].onlyButton('만들기').click()
+      await p.clock.advance(0)
+    },
+  }
+}
+
+test('a panel opens locked although the stored lock is open, and unlocking asks the worker nothing', async () => {
+  const p = await openBoard({ answers: { 'layout.get': () => manual() } })
+  assert.equal(p.panel.state().layout?.locked, false)
+  assert.equal(p.panel.state().editing, false)
+  p.root.onlyButton('편집 🔒').click()
+  assert.equal(p.panel.state().editing, true)
+  await p.clock.advance(0)
+  assert.deepEqual(p.named('layout.apply'), [])
+})
+
+test('a drag asks the worker for nothing on the way and once at the drop, and is shown before the answer', async () => {
+  const p = await openEditing()
+  const [first, second] = p.shown('bot-node')
+  const at = (node: typeof first) => ({
+    pointerId: 1, pointerType: 'mouse', button: 0, clientX: 60, clientY: Number(node.style.top.replace('px', '')) + 30,
+  })
+  let answer: (value: unknown) => void = () => undefined
+  p.editWorker.hold = new Promise((resolve) => (answer = resolve))
+  const handle = second.byClass('edit-handle')[0]
+  handle.fire('pointerdown', at(second))
+  for (let i = 0; i < 10; i++) handle.fire('pointermove', at(first))
+  await p.clock.advance(30 * SECOND)
+  assert.deepEqual(p.applied(), [])
+  handle.fire('pointerup', at(first))
+  const [parentId, botId] = [first, second].map((n) => n.getAttribute('data-bot-id')!)
+  assert.equal(p.panel.state().layout?.bots[botId].parent, parentId)
+  await p.clock.advance(0)
+  assert.deepEqual(p.applied(), [[{ baseRev: 3, op: { kind: 'setParent', botId, parentId } }]])
+  answer(null)
+  await p.clock.advance(0)
+  assert.deepEqual(p.panel.state().layout, p.stored())
+  assert.equal(p.panel.state().layout?.rev, 4)
+})
+
+test('an edit that conflicts is taken back, and the latest layout is got and shown', async () => {
+  const p = await openEditing()
+  p.setStored(manual({ rev: 9, groups: [{ id: 'g-1', name: '다른 이름', collapsed: false }] }))
+  const gets = p.named('layout.get').length
+  await p.makeGroup('새 그룹')
+  assert.equal(p.named('layout.get').length, gets + 1)
+  assert.ok(p.headings().includes('다른 이름 (0)'))
+  assert.ok(!p.headings().some((h) => h.includes('새 그룹')))
+  assert.equal(p.notice(), '')
+})
+
+test('an edit that could not be saved is taken back and told, until one is saved', async () => {
+  const p = await openEditing()
+  for (const code of ['invalid_params', 'action_failed']) {
+    p.editWorker.refuse = code
+    await p.makeGroup('새 그룹')
+    assert.equal(p.notice(), '배치를 저장하지 못했습니다', code)
+    assert.deepEqual(p.headings().filter((h) => h.includes('새 그룹')), [])
+    assert.equal(p.panel.state().connection, 'connected')
+  }
+  await p.makeGroup('새 그룹')
+  assert.equal(p.notice(), '')
+  assert.ok(p.headings().includes('새 그룹 (0)'))
+})
+
+for (const code of ['unavailable', 'timeout', 'unknown_method']) {
+  test(`an edit while the worker is gone (${code}) is taken back, and the panel waits for the worker`, async () => {
+    const p = await openEditing()
+    p.editWorker.refuse = code
+    await p.makeGroup('새 그룹')
+    assert.equal(p.notice(), '연결을 기다리는 중')
+    assert.deepEqual(p.headings().filter((h) => h.includes('새 그룹')), [])
+    await p.clock.advance(5 * SECOND)
+    assert.equal(p.panel.state().connection, 'connected')
+    assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'the edit is still not saved')
+  })
+}
+
+test('a conflict whose latest layout cannot be got says the worker is gone, and gets it later', async () => {
+  const p = await openEditing()
+  p.editWorker.refuse = 'conflict'
+  const get = p.worker.answers['layout.get']
+  p.worker.answers['layout.get'] = () => {
+    throw refused('unavailable')
+  }
+  await p.makeGroup('새 그룹')
+  assert.equal(p.notice(), '연결을 기다리는 중')
+  p.worker.answers['layout.get'] = get
+  await p.clock.advance(5 * SECOND)
+  assert.equal(p.notice(), '')
+})
+
+test('edits are undone by Ctrl+Z and by the button, and no more after another panel edited', async () => {
+  const p = await openEditing()
+  await p.makeGroup('하나')
+  await p.makeGroup('둘')
+  p.shownPanel().fire('keydown', { key: 'z', ctrlKey: true })
+  await p.clock.advance(0)
+  assert.deepEqual(p.applied().at(-1), [{ baseRev: 5, op: { kind: 'groupDelete', groupId: 'g-3' } }])
+  assert.ok(p.root.onlyButton('실행 취소'))
+  await p.post('layout.changed', { rev: p.stored().rev })
+  assert.ok(p.root.onlyButton('실행 취소'), 'its own edit is not another panel')
+  p.setStored({ ...p.stored(), rev: 20 })
+  await p.post('layout.changed', { rev: 20 })
+  assert.throws(() => p.root.onlyButton('실행 취소'))
+})
+
+test('a disposed panel shows nothing more of an edit that is answered later', async () => {
+  const p = await openEditing()
+  let answer: (value: unknown) => void = () => undefined
+  p.editWorker.hold = new Promise((resolve) => (answer = resolve))
+  await p.makeGroup('새 그룹')
+  p.panel.dispose()
+  const before = p.panel.state()
+  answer(null)
+  await p.clock.advance(60 * SECOND)
+  assert.equal(p.panel.state(), before)
 })

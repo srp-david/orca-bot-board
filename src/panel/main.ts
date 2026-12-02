@@ -1,15 +1,17 @@
 // Panel entry: joins the frame API, the state and the views (docs/design.md 8.5, 9, 11).
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
-import type { Layout } from '../board/layout.ts'
+import type { Layout, LayoutOp } from '../board/layout.ts'
 import type { ItemHistoryAnswer, NavigateAnswer, NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
 import { setLanguage } from '../shared/i18n/index.ts'
 import { createPanelAvatarCache } from './avatars.ts'
+import { createBoardEdit } from './board-edit.ts'
 import {
   createUiStorage, initialState, parseSettings, reduce, screenLanguage, type PanelEvent,
   type PanelSettings, type PanelState,
 } from './store.ts'
+import { editContextOf } from './views/board-model.ts'
 import { createDecisions } from './views/decisions.ts'
 import { createHeader } from './views/header.ts'
 import { createScoreboard } from './views/scoreboard.ts'
@@ -67,6 +69,13 @@ export function bootPanel(env: PanelEnv): Panel {
     toggleSecondaryEdges: () => dispatch({ type: 'secondaryEdges.toggled' }),
     selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
     navigate: (target) => void worker.navigate(target).catch(() => undefined),
+    editing: {
+      toggle: () => dispatch({ type: 'editing.toggled' }),
+      edit: (op) => worker.edit(op),
+      undo: () => worker.undo(),
+      openSheet: (sheet) => dispatch({ type: 'sheet.opened', sheet }),
+      closeSheet: () => dispatch({ type: 'sheet.closed' }),
+    },
   }, decisions)
   document.body.append(scoreboard.el, header.el, ...tabPanels.els)
 
@@ -192,6 +201,8 @@ type WorkerLink = Disposable & {
   connect(): Promise<void>
   retryLater(): void
   refresh(): Promise<void>
+  edit(op: LayoutOp): boolean
+  undo(): void
   reportWhenDue(): void
   itemHistory(botId: string, number: number): Promise<ItemHistoryAnswer>
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
@@ -214,10 +225,34 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     dispatch({ type: 'snapshot.received', snapshot, at: env.now() })
   })
 
-  const pullLayout = coalesced(async () => {
-    const layout = (await plugin.request('layout.get')) as unknown as Layout
-    dispatch({ type: 'layout.received', layout })
+  const edits = createBoardEdit({
+    get: async () => (await plugin.request('layout.get')) as unknown as Layout,
+    apply: async (baseRev, op) => layoutIn(await plugin.request('layout.apply', { baseRev, op })),
+    context() {
+      const { snapshot } = state()
+      return snapshot === null ? null : editContextOf(snapshot, env.now())
+    },
+    changed(layout, undoable) {
+      if (undoable !== state().undoable) dispatch({ type: 'undo.changed', undoable })
+      dispatch({ type: 'layout.received', layout })
+    },
+    saved: () => tellSaveFailed(false),
+    failed(error) {
+      tellSaveFailed(true)
+      if (isUnreachable(error)) lost()
+    },
+    readFailed: layoutUnread,
   })
+  const pullLayout = coalesced(edits.pull)
+
+  function tellSaveFailed(failed: boolean) {
+    if (failed !== state().saveFailed) dispatch({ type: 'save.changed', failed })
+  }
+
+  function layoutUnread(error: unknown) {
+    if (isUnreachable(error)) lost()
+    else retryLater()
+  }
 
   let connecting = false
   let retryAfterConnecting = false
@@ -259,9 +294,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
 
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
-  onPost('layout.changed', () =>
-    void pullOrReconnect(pullLayout, (error) => (isUnreachable(error) ? lost() : retryLater())),
-  )
+  onPost('layout.changed', () => void pullOrReconnect(pullLayout, layoutUnread))
   onPost('refresh.progress', (payload) => {
     const { done, total } = (payload ?? {}) as Record<string, unknown>
     if (typeof done === 'number' && typeof total === 'number') dispatch({ type: 'progress', done, total })
@@ -281,6 +314,8 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
         if (isUnreachable(error)) lost()
       }
     },
+    edit: edits.edit,
+    undo: edits.undo,
     reportWhenDue() {
       const now = env.now()
       if (now - reportedAt < REPORT_MS) return
@@ -327,6 +362,12 @@ function historyIn(answer: unknown): ItemHistoryAnswer {
   const history = answer as ItemHistoryAnswer | null
   if (!Array.isArray(history?.events)) throw new Error('item.history answered without events')
   return history
+}
+
+function layoutIn(answer: unknown): Layout {
+  const { layout } = (answer ?? {}) as { layout?: Layout }
+  if (typeof layout !== 'object' || layout === null) throw new Error('layout.apply answered without a layout')
+  return layout
 }
 
 const UNREACHABLE_CODES = ['unavailable', 'timeout', 'unknown_method']
