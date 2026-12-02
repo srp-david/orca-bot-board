@@ -122,6 +122,52 @@ test('from 420px on the board is in layers, and it says so; the bot whose card i
   }
 })
 
+test('in the panel, whose body is padded, it is in layers from a frame of 420px on, and fits the graph in it, with a scrollbar too', () => {
+  assert.match(readRepoFile('src/panel/panel.css'), /\nbody \{[^}]*padding: 8px 12px 12px;/)
+  for (const scenario of STRUCTURES) {
+    const { snapshot, view } = demoBoard(scenario)
+    const p = openBoard(snapshot, { width: 419 })
+    p.document.padding = 12
+    p.resize(419)
+    const [graph] = p.el.byClass('graph')
+    const chosen = snapshot.bots.at(-1)!.id
+    p.press(chosen)
+    for (const [frame, scrollbar, width, layout] of [
+      [419, 0, 395, 'narrow'], [420, 0, 396, 'wide'], [419, 0, 395, 'narrow'], [420, 15, 381, 'wide'], [419, 15, 380, 'narrow'],
+      [443, 0, 419, 'wide'], [480, 0, 456, 'wide'], [800, 0, 776, 'wide'], [419, 0, 395, 'narrow'],
+    ] as const) {
+      p.document.scrollbar = scrollbar
+      p.resize(frame)
+      assert.deepEqual([graph.clientWidth, graph.getAttribute('data-layout')], [width, layout], `${frame}px`)
+      const expected = layoutBoard(view, snapshot.bots, { width, panelWidth: frame, card: { botId: chosen, height: p.document.cardHeight } })
+      const boxes = p.nodes().map((n) => ({ x: px(n, 'left'), y: px(n, 'top'), width: px(n, 'width'), height: px(n, 'height') }))
+      assert.deepEqual(boxes, expected.sections.flatMap((s) => s.nodes).map(({ x, y, width, height }) => ({ x, y, width, height })))
+      const [card] = p.el.byClass('bot-card').filter((c) => c.shown())
+      const all = [...boxes, { x: px(card, 'left'), y: px(card, 'top'), width: px(card, 'width'), height: p.document.cardHeight }]
+      for (const [i, a] of all.entries()) {
+        assert.ok(a.x >= 0 && a.x + a.width <= width, `${frame}px`)
+        for (const b of all.slice(i + 1)) {
+          assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y, `${frame}px`)
+        }
+      }
+      assert.equal(p.state().selectedBotId, chosen)
+    }
+  }
+})
+
+test('when something in the frame makes the graph narrower the bots are placed again, in the same layout', () => {
+  const { snapshot } = demoBoard('flat')
+  const p = openBoard(snapshot, { width: 420 })
+  const [graph] = p.el.byClass('graph')
+  const [svg] = p.el.byClass('edges')
+  const rightmost = () => Math.max(...p.nodes().map((n) => px(n, 'left') + px(n, 'width')))
+  const before = rightmost()
+  p.document.scrollbar = 15
+  p.document.elementsResized()
+  assert.ok(rightmost() < before)
+  assert.deepEqual([svg.getAttribute('width'), graph.getAttribute('data-layout')], ['405', 'wide'])
+})
+
 test('a two-way relation has an arrow at both ends, a one-way relation at the end it goes to', () => {
   const mesh = demoBoard('mesh')
   const lines = openBoard(mesh.snapshot).edges('secondary')

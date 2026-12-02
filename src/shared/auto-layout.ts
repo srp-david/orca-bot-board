@@ -61,7 +61,10 @@ export type SecondaryEdgePath = {
 }
 
 export type NarrowLayoutOptions = {
+  /** Of the room the bots are placed in. */
   width: number
+  /** Of the panel around that room, which decides between the two arrangements; without it, `width` does. */
+  panelWidth?: number
   selectedBotId?: string | null
   showSecondaryEdges?: boolean
   /** The bot whose card is open, and how high the card is. */
@@ -84,7 +87,7 @@ export type NarrowLayoutResult = {
 
 export type BoardLayoutResult = NarrowLayoutResult
 
-/** From this width on the board is laid out in layers (design 6.4). */
+/** From this width of the panel on the board is laid out in layers (design 6.4). */
 export const WIDE_THRESHOLD = 420
 const RIGHT_GUTTER = 28
 const ROW_GAP = 8
@@ -102,7 +105,7 @@ const MIN_ROW_WIDTH = 140
 export const WIDE_NODE_WIDTH = 210
 const WIDE_NODE_HEIGHT = 62
 const TALL_NODE_HEIGHT = 102
-/** Two fit across at 420px, beside the margin. */
+/** Where not even two of these fit across, two narrower ones stand there. */
 const MIN_WIDE_NODE_WIDTH = 188
 export const COL_GAP = 16
 /** Between two lines across, in the wide layout: room for the hierarchy lines to turn. */
@@ -127,7 +130,7 @@ type BotOrPair = readonly BoardNode[]
 type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
 
 export function layoutBoard(board: BoardView, bots: Bots, options: NarrowLayoutOptions): BoardLayoutResult {
-  return options.width >= WIDE_THRESHOLD ? layoutWide(board, bots, options) : layoutNarrow(board, bots, options)
+  return (options.panelWidth ?? options.width) >= WIDE_THRESHOLD ? layoutWide(board, bots, options) : layoutNarrow(board, bots, options)
 }
 
 export function layoutNarrow(

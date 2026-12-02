@@ -468,6 +468,35 @@ test('the layout is narrow under 420px and wide from there on, and says which it
   assert.equal(layoutWide(view, snapshot.bots, { width: 300 }).layout, 'wide')
 })
 
+test('the width of the panel decides which layout it is; the bots fit the width of the graph in it', () => {
+  for (const scenario of STRUCTURES) {
+    const { snapshot, view } = demoBoard(scenario)
+    const lay = (width: number, panelWidth?: number) => layoutBoard(view, snapshot.bots, { width, panelWidth })
+    assert.deepEqual(lay(395, 419), layoutNarrow(view, snapshot.bots, { width: 395 }))
+    for (const [width, panelWidth] of [[396, 420], [381, 420], [456, 480], [776, 800]]) {
+      assert.deepEqual(lay(width, panelWidth), layoutWide(view, snapshot.bots, { width }), `${width}px in ${panelWidth}px`)
+    }
+    assert.deepEqual([lay(419).layout, lay(420).layout, lay(420, 419).layout], ['narrow', 'wide', 'narrow'])
+  }
+})
+
+for (const width of [396, 381]) {
+  test(`a graph of ${width}px in a panel of 420px has two bots across, over nothing and inside it, whichever card is open`, () => {
+    const flat = board({ ungrouped: ['a', 'b', 'c'].map((id) => node(id)) })
+    const { nodes: [a, b, c] } = layoutBoard(flat, botsOf(flat), { width, panelWidth: 420 })
+    assert.ok(a.y === b.y && a.y < c.y && b.x + b.width <= width)
+    const boards = [...STRUCTURES.map((scenario) => {
+      const { snapshot, view } = demoBoard(scenario)
+      return { view, bots: snapshot.bots }
+    }), { view: manySections(), bots: botsOf(manySections()) }]
+    for (const { view, bots } of boards) {
+      for (const open of [null, ...bots]) {
+        assertApart(layoutBoard(view, bots, { width, panelWidth: 420, card: open === null ? null : { botId: open.id, height: 120 } }), width)
+      }
+    }
+  })
+}
+
 test('wide: roots are above, each step down the hierarchy is a layer under them', () => {
   const { view, snapshot } = demoBoard('layered')
   const result = layoutWide(view, snapshot.bots, { width: 800 })

@@ -29,9 +29,9 @@ function manual(): Layout {
   }
 }
 
-function open({ layout = manual() as Layout | null, editing = true, events = [] as PanelEvent[], editable = true, width = 300 } = {}) {
+function open({ layout = manual() as Layout | null, editing = true, events = [] as PanelEvent[], editable = true, width = 300, padding = 0 } = {}) {
   const document = new FakeDocument()
-  Object.assign(document, { graphLeft: 10, graphTop: 100, width })
+  Object.assign(document, { graphLeft: 10, graphTop: 100, width, padding })
   const ops: LayoutOp[] = []
   const selected: string[] = []
   const visits: unknown[] = []
@@ -78,7 +78,7 @@ function open({ layout = manual() as Layout | null, editing = true, events = [] 
   if (editing) toggle().click()
   const shown = (className: string) => root.byClass(className).filter((n) => n.shown())
   const node = (name: string) => shown('bot-node').find((n) => n.getAttribute('data-bot-id') === id(name))!
-  const result = () => layoutBoard(boardViewOf(snapshot, state.layout), snapshot.bots, { width: document.width })
+  const result = () => layoutBoard(boardViewOf(snapshot, state.layout), snapshot.bots, { width: document.width - 2 * padding, panelWidth: document.width })
   return {
     document, root, ops, selected, visits, toggle, shown, node, dispatch, result,
     state: () => state,
@@ -643,33 +643,35 @@ test('every text of editing is in the language chosen', () => {
   }
 })
 
-test('a panel made wider or narrower stays in editing, with the same bot open, the same menu, and what is written in it', () => {
-  const p = open({ width: 419 })
-  const layoutShown = () => p.root.byClass('graph')[0].getAttribute('data-layout')
-  const resize = (width: number) => {
-    p.document.width = width
-    p.dispatch({ type: 'snapshot.received', snapshot: { ...snapshot, rev: width }, at: 0 })
-  }
-  p.node('bot-a').byClass('bot-main')[0].click()
-  p.menu('bot-b').focus()
-  p.menu('bot-b').click()
-  const shown = () => ({
-    selected: p.state().selectedBotId, editing: p.state().editing, toggle: p.toggle().accessibleName(), sheet: p.state().sheet,
-    items: p.items(), handles: p.shown('edit-handle').length, card: p.shown('bot-card').length, focus: p.document.activeElement?.accessibleName(),
+for (const padding of [0, 12]) {
+  test(`a panel with ${padding}px beside the graph made wider or narrower stays in editing, with the same bot open, the same menu, and what is written in it`, () => {
+    const p = open({ width: 419, padding })
+    const layoutShown = () => p.root.byClass('graph')[0].getAttribute('data-layout')
+    const resize = (width: number) => {
+      p.document.width = width
+      p.dispatch({ type: 'snapshot.received', snapshot: { ...snapshot, rev: width }, at: 0 })
+    }
+    p.node('bot-a').byClass('bot-main')[0].click()
+    p.menu('bot-b').focus()
+    p.menu('bot-b').click()
+    const shown = () => ({
+      selected: p.state().selectedBotId, editing: p.state().editing, toggle: p.toggle().accessibleName(), sheet: p.state().sheet,
+      items: p.items(), handles: p.shown('edit-handle').length, card: p.shown('bot-card').length, focus: p.document.activeElement?.accessibleName(),
+    })
+    const before = shown()
+    assert.deepEqual([before.selected, before.editing, before.sheet, before.card, layoutShown()], [id('bot-a'), true, { kind: 'bot', botId: id('bot-b') }, 1, 'narrow'])
+    for (const [width, layout] of [[420, 'wide'], [419, 'narrow'], [420, 'wide'], [800, 'wide'], [419, 'narrow'], [480, 'wide'], [300, 'narrow']] as const) {
+      resize(width)
+      assert.deepEqual([layoutShown(), p.root.byClass('graph')[0].clientWidth], [layout, width - 2 * padding])
+      assert.deepEqual(shown(), before, `${width}px`)
+    }
+    p.root.onlyButton('그룹 +').click()
+    p.input().value = '쓰는 중'
+    resize(800)
+    assert.deepEqual([p.input().value, p.document.activeElement === p.input(), layoutShown()], ['쓰는 중', true, 'wide'])
+    assert.deepEqual(p.ops, [])
   })
-  const before = shown()
-  assert.deepEqual([before.selected, before.editing, before.sheet, before.card, layoutShown()], [id('bot-a'), true, { kind: 'bot', botId: id('bot-b') }, 1, 'narrow'])
-  for (const [width, layout] of [[420, 'wide'], [800, 'wide'], [419, 'narrow'], [480, 'wide'], [300, 'narrow']] as const) {
-    resize(width)
-    assert.equal(layoutShown(), layout)
-    assert.deepEqual(shown(), before, `${width}px`)
-  }
-  p.root.onlyButton('그룹 +').click()
-  p.input().value = '쓰는 중'
-  resize(800)
-  assert.deepEqual([p.input().value, p.document.activeElement === p.input(), layoutShown()], ['쓰는 중', true, 'wide'])
-  assert.deepEqual(p.ops, [])
-})
+}
 
 test('focus stays on a bot that the change of layout moves', () => {
   const p = open({ width: 300 })

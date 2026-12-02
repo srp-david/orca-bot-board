@@ -50,12 +50,13 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
   const card = createBotCard(document, CARD_ID, actions)
   let cardHeight = 0
   const layout = rememberLast(
-    (view: BoardView, bots: readonly Bot[], width: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
+    (view: BoardView, bots: readonly Bot[], width: number, panelWidth: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
       layoutBoard(view, bots, {
-        width, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
+        width, panelWidth, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
       }),
   )
   let drawn: BoardLayoutResult | null = null
+  let lastInput: GraphInput | null = null
   let scene: DropScene | null = null
   let editing = false
   let openSheet: EditSheet | null = null
@@ -229,37 +230,49 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     setAttribute(canvas, 'data-editing', editing ? '' : null)
   }
 
-  return {
-    el,
-    update(input) {
-      const { state, now, view, bots, facts } = input
-      editing = input.editing
-      openSheet = state.sheet
-      if (!editing) drag.cancel()
-      const width = canvas.clientWidth
-      if (width === 0) return null
-      const { selectedBotId } = state
-      const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
-      if (selected !== undefined) card.update(selected, now)
-      const placeWithCard = () => {
-        const result = layout(view, bots, width, selectedBotId, state.ui.showSecondaryEdges, cardHeight)
-        place(result)
-        return result
-      }
-      let result = placeWithCard()
-      // Only a card that stands in the page at its width has a height, so it is placed first and measured then.
-      if (result.card !== null && card.el.offsetHeight !== cardHeight) {
-        cardHeight = card.el.offsetHeight
-        result = placeWithCard()
-      }
-      drag.cancelIfLost()
-      scene = { result, view, layout: input.layout }
-      describe(result, input)
-      drawDrag()
+  function update(input: GraphInput): BoardLayoutResult | null {
+    lastInput = input
+    const { state, now, view, bots, facts } = input
+    editing = input.editing
+    openSheet = state.sheet
+    if (!editing) drag.cancel()
+    const width = canvas.clientWidth
+    if (width === 0) return null
+    const { selectedBotId } = state
+    const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
+    if (selected !== undefined) card.update(selected, now)
+    const placeWithCard = () => {
+      const result = layout(view, bots, width, panelWidthOf(document) || width, selectedBotId, state.ui.showSecondaryEdges, cardHeight)
+      place(result)
       return result
-    },
-    cancelPress: () => drag.cancel(),
+    }
+    let result = placeWithCard()
+    // Only a card that stands in the page at its width has a height, so it is placed first and measured then.
+    if (result.card !== null && card.el.offsetHeight !== cardHeight) {
+      cardHeight = card.el.offsetHeight
+      result = placeWithCard()
+    }
+    drag.cancelIfLost()
+    scene = { result, view, layout: input.layout }
+    describe(result, input)
+    drawDrag()
+    return result
   }
+
+  // The window tells of a frame that gets wider or narrower, but not of a scrollbar that comes or goes in it.
+  const view = document.defaultView
+  if (view !== null) {
+    new view.ResizeObserver(() => view.requestAnimationFrame(() => {
+      if (lastInput !== null && canvas.clientWidth !== drawn?.width) update(lastInput)
+    })).observe(canvas)
+  }
+
+  return { el, update, cancelPress: () => drag.cancel() }
+}
+
+/** With its scrollbar, which comes and goes with the arrangement this decides. */
+function panelWidthOf(document: Document): number {
+  return document.defaultView?.innerWidth || document.documentElement.clientWidth
 }
 
 const SECTION_TITLES = {
