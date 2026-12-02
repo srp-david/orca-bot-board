@@ -110,7 +110,7 @@ async function ready(first?: Layout) {
   return p
 }
 
-const look = ({ mode, groups, bots }: Layout) => ({
+const visiblePartOf = ({ mode, groups, bots }: Layout) => ({
   mode, groups,
   bots: Object.fromEntries(Object.entries(bots).map(([id, { parent, group, order }]) => [id, { parent, group, order }])),
 })
@@ -196,7 +196,7 @@ for (const code of ['invalid_params', 'unavailable', 'action_failed']) {
     p.edits.edit({ kind: 'groupCreate', name: 'x' })
     p.edits.edit({ kind: 'setGroup', botId: A, groupId: 'g-3' })
     await p.release()
-    assert.deepEqual(look(p.shown()), look(manual()))
+    assert.deepEqual(visiblePartOf(p.shown()), visiblePartOf(manual()))
     assert.deepEqual(p.seen.failed.map((e) => (e as { code: string }).code), [code])
     assert.equal(p.applied().length, 1, 'what was to follow it is not sent')
     await p.do({ kind: 'groupCreate', name: 'y' })
@@ -237,15 +237,15 @@ test('undo takes the last edits back, the newest first, to where each bot and gr
     { kind: 'groupCollapse', groupId: 'g-2', collapsed: false },
     { kind: 'groupCreate', name: 'three' },
   ]
-  const looks = [look(p.shown())]
+  const looks = [visiblePartOf(p.shown())]
   for (const op of steps) {
     await p.do(op)
-    looks.push(look(p.shown()))
+    looks.push(visiblePartOf(p.shown()))
   }
   assert.equal(p.seen.undoable, 'edit')
   for (const before of looks.slice(0, -1).reverse()) {
     await p.undo()
-    assert.deepEqual(look(p.shown()), before)
+    assert.deepEqual(visiblePartOf(p.shown()), before)
     assert.deepEqual(p.shown(), p.stored())
   }
   assert.equal(p.seen.undoable, null)
@@ -260,7 +260,7 @@ test('undo of the first edit of an automatic layout goes back to automatic', asy
   assert.equal(p.shown().mode, 'manual')
   await p.undo()
   assert.deepEqual(p.applied().at(-1), { kind: 'reset' })
-  assert.deepEqual(look(p.shown()), { mode: 'auto', groups: [], bots: {} })
+  assert.deepEqual(visiblePartOf(p.shown()), { mode: 'auto', groups: [], bots: {} })
   assert.equal(p.seen.undoable, null, 'this reset is an undo, not one to restore')
 })
 
@@ -293,7 +293,7 @@ test('undo of a deleted group makes it again: name, order, fold and its root bot
   assert.deepEqual([p.shown().bots[A].group, p.shown().bots[C].group], [null, null])
   await p.undo()
   assert.deepEqual(p.shown().groups, [{ id: 'g-3', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: false }])
-  assert.deepEqual(look(p.shown()).bots, {
+  assert.deepEqual(visiblePartOf(p.shown()).bots, {
     [A]: { parent: null, group: 'g-3', order: 0 }, [B]: { parent: A, group: null, order: 0 },
     [C]: { parent: null, group: 'g-3', order: 1 }, [D]: { parent: null, group: null, order: 0 },
   })
@@ -339,15 +339,15 @@ test('an undo asked for while an edit is being sent undoes that edit', async () 
 test('a reset can be restored once; it leaves nothing older to undo', async () => {
   const p = await ready()
   await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'x' })
-  const before = look(p.shown())
+  const before = visiblePartOf(p.shown())
   await p.do({ kind: 'reset' })
   assert.deepEqual([p.shown().mode, p.seen.undoable], ['auto', 'reset'])
   p.hold()
   p.edits.undo()
-  assert.deepEqual(look(p.shown()), before, 'shown before the worker answers')
+  assert.deepEqual(visiblePartOf(p.shown()), before, 'shown before the worker answers')
   await p.release()
   assert.deepEqual(p.applied().at(-1), { kind: 'restoreBackup' })
-  assert.deepEqual(look(p.shown()), before)
+  assert.deepEqual(visiblePartOf(p.shown()), before)
   assert.equal(p.seen.undoable, null)
 })
 
