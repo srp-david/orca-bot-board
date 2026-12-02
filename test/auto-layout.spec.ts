@@ -271,3 +271,138 @@ test('eight secondary lines are all drawn; over eight only those of the selected
 test('a line to a bot that is not on the board is not drawn', () => {
   assert.deepEqual(lay(board({ mode: 'manual', ungrouped: roots('a'), edges: [edge('a', 'gone')] })).secondaryEdges, [])
 })
+
+const kinds = (result: NarrowLayoutResult) => result.sections.map((s) => [s.kind, s.nodes.map((n) => n.botId)])
+
+test('manual: groups in their order, then the bots of no group, then the unplaced ones with the parent they may have', () => {
+  const view = board({
+    mode: 'manual',
+    groups: [
+      { id: 'g-2', name: '운영', collapsed: false, roots: [node('a', node('b'))] },
+      { id: 'g-1', name: '개발', collapsed: false, roots: [] },
+    ],
+    ungrouped: [node('c')],
+    unplaced: [{ botId: 'd', suggestedParent: 'a' }, { botId: 'e', suggestedParent: null }],
+  })
+  const result = lay(view)
+  assert.deepEqual(kinds(result), [['group', ['a', 'b']], ['group', []], ['ungrouped', ['c']], ['unplaced', ['d', 'e']]])
+  assert.deepEqual(result.sections.map((s) => [s.id, s.title]), [['g-2', '운영'], ['g-1', '개발'], ['ungrouped', ''], ['unplaced', '']])
+  assert.deepEqual(result.sections.at(-1)!.unplaced, view.unplaced)
+  assert.deepEqual(result.nodes.map((n) => [n.botId, n.sectionId]), [['a', 'g-2'], ['b', 'g-2'], ['c', 'ungrouped'], ['d', 'unplaced'], ['e', 'unplaced']])
+  assertFits(result, 300)
+})
+
+test('sections follow one another, and hold their own bots under a heading', () => {
+  const view = board({
+    mode: 'manual',
+    groups: [{ id: 'g-1', name: 'x', collapsed: false, roots: [node('a')] }],
+    ungrouped: [node('b')],
+    unplaced: [{ botId: 'c', suggestedParent: null }],
+  })
+  const result = lay(view)
+  let y = 0
+  for (const s of result.sections) {
+    assert.ok(s.y >= y)
+    assert.ok(s.headerHeight > 0)
+    for (const n of s.nodes) assert.ok(n.y >= s.y + s.headerHeight && n.y + n.height <= s.y + s.height)
+    y = s.y + s.height
+  }
+  assert.equal(result.height, y)
+})
+
+test('a folded group is its heading only: its bots and their lines are not drawn', () => {
+  const view = board({
+    mode: 'manual',
+    groups: [{ id: 'g-1', name: 'x', collapsed: true, roots: [node('a', node('b'))] }],
+    ungrouped: [node('c')],
+    edges: [edge('c', 'b')],
+  })
+  const result = lay(view)
+  const [folded] = result.sections
+  assert.deepEqual([folded.collapsed, folded.nodes, folded.botCount, folded.height], [true, [], 2, folded.headerHeight])
+  assert.deepEqual(order(result), ['c'])
+  assert.deepEqual([result.primaryEdges, result.secondaryEdges], [[], []])
+})
+
+test('auto: bots with no relation and no child are in a section of their own at the end, sorted too', () => {
+  const { view, snapshot, id } = demoBoard('isolated')
+  const result = layoutNarrow(view, snapshot.bots, { width: 300 })
+  assert.deepEqual(kinds(result), [
+    ['ungrouped', ['bot-c', 'bot-d', 'hub', 'bot-a', 'bot-b'].map(id)],
+    ['isolated', ['bot-e', 'bot-f', 'bot-g'].map(id)],
+  ])
+  assert.equal(result.sections[0].headerHeight, 0, 'the body of an automatic board has no heading')
+  assert.ok(result.sections[1].headerHeight > 0)
+})
+
+test('auto: with no relation at all every bot is in the isolated section', () => {
+  const { view, snapshot } = demoBoard('flat')
+  const result = layoutNarrow(view, snapshot.bots, { width: 300 })
+  assert.deepEqual(result.sections.map((s) => [s.kind, s.nodes.length]), [['isolated', snapshot.bots.length]])
+})
+
+test('auto: a root with a child is not isolated, whatever relations there are', () => {
+  assert.deepEqual(kinds(lay(board({ ungrouped: [node('a', node('b')), node('c')] }))), [['ungrouped', ['a', 'b']], ['isolated', ['c']]])
+})
+
+test('manual: a bot without a relation stays where it was put', () => {
+  assert.deepEqual(kinds(lay(board({ mode: 'manual', ungrouped: roots('b', 'a') }))), [['ungrouped', ['b', 'a']]])
+})
+
+test('no bots: no sections, no height', () => {
+  const result = lay(board({}))
+  assert.deepEqual([result.sections, result.nodes, result.height], [[], [], 0])
+})
+
+test('room is kept under a bot for its card: below its row, left of the margin, over no bot', () => {
+  const view = board({ ungrouped: [node('a', node('a1')), node('b')], edges: [mutual('a', 'b')] })
+  const plain = lay(view)
+  const open = lay(view, { card: { botId: 'b', height: 100 } })
+  const row = at(open, 'b')
+  const { card } = open
+  assert.ok(card !== null && card.botId === 'b' && card.height === 100)
+  assert.ok(card.y >= row.y + row.height && card.x === at(open, 'a').x && card.x + card.width <= 300)
+  for (const n of open.nodes) assert.ok(!overlaps(card, n), n.botId)
+  assert.ok(open.height > plain.height)
+  assertFits(open, 300)
+  assert.equal(lay(view, { card: { botId: 'gone', height: 100 } }).card, null)
+  assert.equal(plain.card, null)
+})
+
+/** A shape of 200 bots: what the demo's large scenario has, four times over. */
+function twoHundred(shape: 'tree' | 'star' | 'flat'): { view: BoardView; bots: Bot[] } {
+  const ids = Array.from({ length: 200 }, (_, i) => `b${i}`)
+  const bots = ids.map((id, i) => bot(id, { working: i % 3, counts: { needsYou: i % 7 === 0 ? 1 : 0, inProgress: 0, waiting: 0, planned: 0 } }))
+  const children = new Map<string, BoardNode[]>()
+  const nodes = ids.map((id) => ({ botId: id, children: children.set(id, []).get(id)! }))
+  const ungrouped: BoardNode[] = []
+  for (const [i, n] of nodes.entries()) {
+    const parent = shape === 'tree' ? Math.floor((i - 1) / 5) : 0
+    if (i === 0 || shape === 'flat') ungrouped.push(n)
+    else children.get(ids[parent])!.push(n)
+  }
+  // 500 relations, as many as are kept (design 5.2), among them many mutual ones.
+  const edges = Array.from({ length: 500 }, (_, i) =>
+    edge(ids[(i * 7) % 200], ids[(i * 13 + 1) % 200], { mutual: i % 2 === 0, kind: i % 3 === 0 ? 'asks' : 'delegates' }))
+  return { view: board({ ungrouped, edges }), bots }
+}
+
+for (const shape of ['tree', 'star', 'flat'] as const) {
+  for (const width of WIDTHS) {
+    test(`200 bots (${shape}) at ${width}px are laid out within 16ms, over nothing and inside the panel`, (t) => {
+      const { view, bots } = twoHundred(shape)
+      const options = { width, selectedBotId: 'b0' }
+      for (let i = 0; i < 50; i++) layoutNarrow(view, bots, options)
+      const times = Array.from({ length: 21 }, () => {
+        const start = performance.now()
+        layoutNarrow(view, bots, options)
+        return performance.now() - start
+      }).sort((a, b) => a - b)
+      t.diagnostic(`median ${times[10].toFixed(3)}ms, worst ${times[20].toFixed(3)}ms`)
+      assert.ok(times[10] < 16, `median ${times[10]}ms`)
+      const result = layoutNarrow(view, bots, options)
+      assert.equal(result.nodes.length, 200)
+      assertFits(result, width)
+    })
+  }
+}
