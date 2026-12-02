@@ -172,16 +172,16 @@ export function createFakeAvatars(metas: Record<string, BotAvatarMeta> = {}, pic
     metas,
     synced,
     asked,
-    hold: null as Promise<unknown> | null,
+    waitsFor: null as Promise<unknown> | null,
     async sync(raw: RawInput) {
       synced.push(raw)
-      await fake.hold
+      await fake.waitsFor
       current = new Map(Object.entries(fake.metas))
     },
     current: () => current,
     async get(keys: readonly string[]) {
       asked.push(keys)
-      await fake.hold
+      await fake.waitsFor
       return Object.fromEntries(keys.map((key) => [key, pictures[key] ?? null]))
     },
   }

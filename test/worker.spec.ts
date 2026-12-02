@@ -1477,12 +1477,12 @@ test('#16: syncs run one after another, and a failed one is logged and leaves th
   const avatars = hubAvatars()
   const first = Promise.withResolvers<void>()
   letGo = () => first.resolve()
-  avatars.hold = first.promise
+  avatars.waitsFor = first.promise
   const m = await mount({ avatars })
   await visibleFor(m, MINUTE)
   assert.equal(avatars.synced.length, 1)
   assert.deepEqual(avatarsOf(await snapshotOf(m))[0], [null, 'H'])
-  avatars.hold = null
+  avatars.waitsFor = null
   first.reject(new Error('/demo/hub is broken'))
   await m.clock.advance(0)
   assert.ok(avatars.synced.length > 1)
@@ -1514,11 +1514,11 @@ test('#16 AC-5: turning demo data on drops pictures on their way; turning it off
   const m = await mount({ avatars })
   const held = Promise.withResolvers<void>()
   letGo = () => held.resolve()
-  avatars.hold = held.promise
+  avatars.waitsFor = held.promise
   const asking = m.host.request('avatar.get', { keys: ['mascot:A1'] })
   m.host.changeSettings({ demoData: true })
   await m.clock.advance(0)
-  avatars.hold = null
+  avatars.waitsFor = null
   held.resolve()
   assert.deepEqual(await asking, { avatars: { 'mascot:A1': null } })
   const [syncs, asks] = [avatars.synced.length, avatars.asked.length]
@@ -1546,9 +1546,9 @@ for (const what of ['sync', 'get'] as const) {
     const avatars = hubAvatars()
     const held = Promise.withResolvers<void>()
     letGo = () => held.resolve()
-    if (what === 'sync') avatars.hold = held.promise
+    if (what === 'sync') avatars.waitsFor = held.promise
     const m = await mount({ avatars })
-    avatars.hold = held.promise
+    avatars.waitsFor = held.promise
     const asking = what === 'get' ? m.host.request('avatar.get', { keys: ['mascot:A1'] }) : null
     const posts = m.host.posts.length
     let stopped = false
