@@ -1,6 +1,7 @@
 // Smaller rules of the Snapshot model that the demo data does not exercise on its own.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { BotAvatarMeta } from '../src/avatars.ts'
 import { agentKey, build } from '../src/model/snapshot.ts'
 import type { Edge } from '../src/protocol.ts'
 import { loadRaw } from './snapshot-fixtures.ts'
@@ -117,4 +118,29 @@ test('Bot.home is whether homeBotIds holds the bot; left out, whether it has a h
   assert.deepEqual(homes(new Set([all[2]!])), [all[2]])
   const withoutWorktrees = build({ ...raw, worktrees: null }, null, baseTime, null)
   assert.ok(withoutWorktrees.bots.every((b) => !b.home))
+})
+
+test('Bot.avatarKey and Bot.fallback come from the avatars given; left out, no key and the first letter', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const [first, second, third, fourth] = raw.bots!.data!.bots.map((b) => b.id)
+  raw.bots!.data!.bots[1]!.name = 'éclair'
+  const shown = (avatars?: ReadonlyMap<string, BotAvatarMeta>) =>
+    build(raw, null, baseTime, null, undefined, avatars).bots.slice(0, 4).map((b) => [b.id, b.avatarKey, b.fallback])
+  const plain = [[first, null, 'H'], [second, null, 'é'], [third, null, 'B'], [fourth, null, 'B']]
+  assert.deepEqual(shown(), plain)
+  assert.deepEqual(shown(new Map()), plain)
+  const avatars = new Map<string, BotAvatarMeta>([
+    [first!, { avatarKey: 'mascot:A1' }], [second!, { avatarKey: `upload:${second}:v1` }], [third!, { avatarKey: null, fallback: '🦊' }], [fourth!, { avatarKey: null }],
+  ])
+  assert.deepEqual(shown(avatars), [[first, 'mascot:A1', 'H'], [second, `upload:${second}:v1`, 'é'], [third, null, '🦊'], [fourth, null, 'B']])
+})
+
+test('a new avatar is new content: the rev moves once', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const id = raw.bots!.data!.bots[0]!.id
+  const before = build(raw, null, baseTime, null)
+  const avatars = new Map([[id, { avatarKey: 'mascot:A1' }]])
+  const after = build(raw, null, baseTime, before, undefined, avatars)
+  assert.equal(after.rev, before.rev + 1)
+  assert.equal(build(raw, null, baseTime + 1, after, undefined, avatars).rev, after.rev)
 })
