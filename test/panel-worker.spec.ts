@@ -548,17 +548,77 @@ test('a worker that stops tells no more how its saves went, also when a panel as
   await p.makeGroup('검토')
   await saveDue()
   const told = worker.host.postsOf('layout.changed').length
-  const answer = worker.host.request('layout.get')
+  const answer = assert.rejects(worker.host.request('layout.get'), { code: 'unavailable' })
   const stopping = deactivate()
   disk.full = false
-  assert.equal(((await answer) as Layout).rev, 1)
+  await answer
   await clock.advance(MINUTE)
   await stopping
   assert.deepEqual(worker.host.postsOf('layout.changed').slice(told), [])
   assert.equal((worker.host.storage.get('layout.v1') as Layout).rev, 1)
 })
 
-test('a layout that a stopping worker answers with does not end the warning: that worker tells no more', async (t) => {
+/** A panel whose rev 2 is not written: connecting again, its `layout.get` gets to the worker just before that worker stops. */
+async function stoppedWhileConnecting(t: TestContext, { full }: { full: boolean }) {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const p = await openEditing(worker)
+  await p.makeGroup('저장됨')
+  await saveDue()
+  const disk = breakDisk(worker.host)
+  await p.makeGroup('저장 안 됨')
+  await saveDue()
+  assert.deepEqual([p.panel.state().layout!.rev, p.panel.state().saveFailed], [2, true])
+  disk.full = full
+  const told = worker.host.postsOf('layout.changed').length
+  const { request } = worker.host
+  let stopping: Promise<unknown> | null = null
+  worker.host.request = async (name, input) => {
+    if (name === 'item.history') throw Object.assign(new Error('unavailable: the item could not be read now'), { code: 'unavailable' })
+    const answer = request(name, input)
+    if (name === 'layout.get') stopping ??= deactivate().catch((error: unknown) => error)
+    return await answer
+  }
+  p.root.byRole('tab')[0].click()
+  p.root.byClass('decision-card')[0].onlyButton('지난 대화 보기').click()
+  await clock.advance(0)
+  return {
+    ...p,
+    stopped: () => stopping,
+    toldSince: () => worker.host.postsOf('layout.changed').slice(told),
+    written: () => (worker.host.storage.get('layout.v1') as Layout).rev,
+    seen: () => [p.panel.state().layout!.rev, p.panel.state().connection, p.panel.state().saveFailed],
+    startAgain: async () => {
+      await activate(worker.host.orca as never)
+      await clock.advance(MINUTE)
+    },
+  }
+}
+
+test('a worker that stops while a panel connects does not end the warning of a layout that stays unwritten; the one after it does', async (t) => {
+  const p = await stoppedWhileConnecting(t, { full: true })
+  assert.match(String(await p.stopped()), /disk full/)
+  await clock.advance(MINUTE)
+  assert.deepEqual([p.seen(), p.written(), p.toldSince()], [[2, 'unreachable', true], 1, []])
+  await p.startAgain()
+  assert.deepEqual([p.seen(), status(p.root)], [[1, 'connected', false], ''], 'what is shown is what is on the disk')
+  p.root.byRole('tab')[1].click()
+  await p.makeGroup('다음')
+  t.mock.timers.tick(SAVE_DEBOUNCE_MS)
+  await clock.advance(0)
+  assert.deepEqual([p.seen(), status(p.root), p.written()], [[2, 'connected', true], NOT_SAVED, 1], 'and its own failure is told')
+})
+
+test('a worker that stops while a panel connects does not end the warning at once when it can write after all; the one after it does', async (t) => {
+  const p = await stoppedWhileConnecting(t, { full: false })
+  assert.equal(await p.stopped(), undefined)
+  await clock.advance(MINUTE)
+  assert.deepEqual([p.seen(), p.written(), p.toldSince()], [[2, 'unreachable', true], 2, []])
+  await p.startAgain()
+  assert.deepEqual([p.seen(), status(p.root)], [[2, 'connected', false], ''])
+})
+
+test('a worker that stops answers no layout read of a connected panel either, and the warning stays', async (t) => {
   const saveDue = layoutTimers(t)
   const worker = await startWorker({ demoData: true })
   breakDisk(worker.host)
@@ -575,7 +635,7 @@ test('a layout that a stopping worker answers with does not end the warning: tha
   for (const listener of worker.listeners) listener('layout.changed', { rev: 1 })
   const stopping = deactivate().catch(() => undefined)
   await clock.advance(0)
-  assert.deepEqual([answered.length, p.panel.state().connection, p.panel.state().saveFailed, status(p.root)], [1, 'connected', true, NOT_SAVED])
+  assert.deepEqual([answered.length, p.panel.state().connection, p.panel.state().saveFailed], [0, 'unreachable', true])
   await clock.advance(MINUTE)
   await stopping
 })

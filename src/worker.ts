@@ -140,6 +140,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     orca.panels.handle('layout.get', async (input) => {
       refuseWhileStopping()
       const layout = await handleLayoutGet(input, { load: () => store.load() })
+      // A worker that stops tells no panel how its last write went, so it must not answer as if all went well.
+      refuseWhileStopping()
       // A panel that opens now has not heard of a write that failed before.
       if (store.saveFailed()) tellSaveState({ rev: layout.rev, failed: true })
       return layout

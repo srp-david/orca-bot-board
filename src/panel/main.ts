@@ -276,7 +276,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   /**
    * A worker tells of a failed write again before it answers. One that started again goes on from the
    * rev it wrote last, so a rev below the last write told is of such a worker: only what it told counts.
-   * Silence says that nothing is unwritten only while connecting: a worker that stops is silent too.
+   * Silence says that nothing is unwritten only while connecting: else the panel heard of the last write itself.
    */
   async function readLayout(): Promise<Layout> {
     for (;;) {
