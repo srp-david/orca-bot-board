@@ -1,7 +1,7 @@
 // The six signals' limits, on both sides (docs/design.md 6.5).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { detectSignals, type SignalInput } from '../src/model/signals.ts'
+import { detectSignals, hasFailureAttention, type SignalInput } from '../src/model/signals.ts'
 import type { Agent, Automation, Item, Signal } from '../src/protocol.ts'
 
 const NOW = 1_790_000_000_000
@@ -76,4 +76,37 @@ test('failed-automation: one of no bot, with no time of its run, is of now', () 
   assert.deepEqual(detect({ automations: [automation({ botId: null, lastRunAt: null })] }), [
     { kind: 'failed-automation', botId: null, automationId: 'auto-1', since: NOW },
   ])
+})
+
+const worker = (change: Partial<Agent> = {}) => agent({ key: 'wk-1', kind: 'worker', state: 'failed', since: NOW - MINUTE, ...change })
+
+test('failed-worker: exactly 24 hours ago is recent, one millisecond more is not, and an unknown time is', () => {
+  assert.deepEqual(detect({ agents: [worker({ since: NOW - 86_400_000 })] }), [
+    { kind: 'failed-worker', botId: 'bot-1', agentKey: 'wk-1', since: NOW - 86_400_000 },
+  ])
+  assert.deepEqual(detect({ agents: [worker({ since: NOW - 86_400_001 })] }), [])
+  assert.deepEqual(detect({ agents: [worker({ botId: null, since: null })] }), [
+    { kind: 'failed-worker', botId: null, agentKey: 'wk-1', since: NOW },
+  ])
+})
+
+test('failed-worker: attention to a failure counts whatever the state, within the same 24 hours', () => {
+  const workerAttentionFailedKeys = new Set(['wk-1'])
+  const kinds = (agents: Agent[]) => detect({ agents, workerAttentionFailedKeys }).map((s) => s.kind)
+  for (const state of ['working', 'done', 'unknown', 'failed'] as const) assert.deepEqual(kinds([worker({ state })]), ['failed-worker'], state)
+  assert.deepEqual(kinds([worker({ state: 'done', since: NOW - 86_400_000 })]), ['failed-worker'])
+  assert.deepEqual(kinds([worker({ state: 'done', since: NOW - 86_400_001 })]), [])
+  assert.deepEqual(kinds([worker({ key: 'wk-2', state: 'done' })]), [])
+})
+
+test('failed-worker: a worker that has not failed, and a workspace agent that has, are not', () => {
+  for (const state of ['working', 'blocked', 'waiting', 'done', 'unknown'] as const) assert.deepEqual(detect({ agents: [worker({ state })] }), [], state)
+  assert.deepEqual(detect({ agents: [agent({ key: 'wk-1', state: 'failed' })], workerAttentionFailedKeys: new Set(['wk-1']) }), [])
+})
+
+test('attention tells a failure in any of the six words, in any letter case, anywhere in an entry', () => {
+  for (const word of ['worker_failed', 'ERROR', 'aborted', 'cancelled', 'Interrupted', 'turn-timeout']) {
+    assert.equal(hasFailureAttention(['needs_review', word]), true, word)
+  }
+  for (const entries of [[], ['needs_review'], ['awaiting approval', '']]) assert.equal(hasFailureAttention(entries), false)
 })

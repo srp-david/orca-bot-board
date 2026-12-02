@@ -16,6 +16,7 @@ export type SignalInput = {
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 
 /** Over the limit, not at it. */
 const isOlder = (now: number, at: number, limit: number) => now - at > limit
@@ -43,6 +44,19 @@ function failedAutomations({ automations, now }: SignalInput): Signal[] {
     .map((a) => ({ kind: 'failed-automation', botId: a.botId, automationId: a.id, since: a.lastRunAt ?? now }))
 }
 
+const FAILURE = /fail|error|abort|cancel|interrupt|timeout/i
+
+export const hasFailureAttention = (entries: readonly string[]): boolean => entries.some((entry) => FAILURE.test(entry))
+
+const NO_KEYS: ReadonlySet<string> = new Set()
+
+function failedWorkers({ agents, now, workerAttentionFailedKeys = NO_KEYS }: SignalInput): Signal[] {
+  return agents
+    .filter((a) => a.kind === 'worker' && (a.state === 'failed' || workerAttentionFailedKeys.has(a.key)))
+    .filter((a) => a.since === null || !isOlder(now, a.since, DAY))
+    .map((a) => ({ kind: 'failed-worker', botId: a.botId, agentKey: a.key, since: a.since ?? now }))
+}
+
 export function detectSignals(input: SignalInput): Signal[] {
-  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input)]
+  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input), ...failedWorkers(input)]
 }
