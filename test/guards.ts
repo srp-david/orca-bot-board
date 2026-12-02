@@ -247,7 +247,7 @@ const STYLE_ELEMENT = new RegExp(
 )
 const STYLE_ATTRIBUTE = /(\sstyle\s*=\s*["'])([^"']*)/gi
 
-function styleSheets(file: string, content: string): string[] {
+function stylesAtTheirOffsets(file: string, content: string): string[] {
   if (!file.endsWith('.html')) return [content]
   return [STYLE_ELEMENT, STYLE_ATTRIBUTE].flatMap((pattern) =>
     Array.from(content.matchAll(pattern), (m) => blankKeepingOffsets(content.slice(0, m.index + m[1].length)) + m[2]),
@@ -255,7 +255,7 @@ function styleSheets(file: string, content: string): string[] {
 }
 
 const checkEachStyle = (file: string, content: string, check: (css: string) => Violation[]) =>
-  styleSheets(file, content).flatMap(check).sort((a, b) => a.line - b.line)
+  stylesAtTheirOffsets(file, content).flatMap(check).sort((a, b) => a.line - b.line)
 
 export function checkCssColors(file: string, content: string): Violation[] {
   return checkEachStyle(file, content, (css) => findViolations(file, onlyValues(css), CSS_COLOR_RULES))
