@@ -3,7 +3,7 @@ import type { Bot, Flow, NavigateTarget, Party, Snapshot } from '../../protocol.
 import { t, timeAgo } from '../../shared/i18n/index.ts'
 import { button, createToggle, element, keyed, setAttribute, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
-import { commonKind, groupFlows, type FlowRun } from './flows-model.ts'
+import { commonKind, flowsSummary, groupFlows, type FlowRun } from './flows-model.ts'
 
 export type Flows = { el: HTMLElement; update(state: PanelState, now: number): void }
 
@@ -11,13 +11,19 @@ type Navigate = (target: NavigateTarget) => void
 type Bots = ReadonlyMap<string, Bot>
 
 export function createFlows(document: Document, navigate: Navigate): Flows {
+  const summary = element(document, 'p', { className: 'flow-summary' })
   const list = element(document, 'ul', { className: 'rows flow-list', attributes: { role: 'list' } })
-  const el = element(document, 'div', { className: 'flows' }, [list])
+  const basis = element(document, 'p', { className: 'note flow-basis' })
+  const omitted = element(document, 'p', { className: 'note flow-omitted' })
+  const el = element(document, 'div', { className: 'flows' }, [summary, list, basis, omitted])
   const drawMails = createMails(document, navigate)
   let runsMade = 0
   const runOf = keyed(() => createRun(document, `flow-run-${runsMade++}`, navigate))
 
   function draw({ bots, flows }: Snapshot, now: number) {
+    setText(summary, flowsSummary(flows, now))
+    setText(basis, flows.length === 0 ? t('flows.empty') : t('flows.basis', { count: flows.length }))
+    setText(omitted, t('flows.omitted'))
     const byId: Bots = new Map(bots.map((b) => [b.id, b]))
     const entries = groupFlows(flows)
     const runs = entries.filter((e) => e.kind === 'run')
@@ -29,7 +35,10 @@ export function createFlows(document: Document, navigate: Navigate): Flows {
   return {
     el,
     update({ snapshot }, now) {
-      if (snapshot !== null) draw(snapshot, now)
+      basis.hidden = snapshot === null
+      omitted.hidden = snapshot?.truncated.flows !== true
+      if (snapshot === null) setText(summary, t('score.loading'))
+      else draw(snapshot, now)
     },
   }
 }

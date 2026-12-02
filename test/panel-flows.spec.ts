@@ -217,3 +217,75 @@ test('AC-3: the name stays the same element while time goes by and other mail co
   assert.equal(partyButtons(p)[0], from)
   assert.equal(p.document.activeElement, from)
 })
+
+const many = (kind: Flow['kind'], count: number, at: number) =>
+  Array.from({ length: count }, (_, i) => mail(`${kind}-${at}-${i}`, WORKER, RUN, { kind, at }))
+const summary = (p: ReturnType<typeof open>) => p.text('flow-summary').join('|')
+
+test('AC-4: the line above counts the mail of the last hour by kind, with a zero for what there was none of', () => {
+  const flows = [...many('handoff', 5, AT), ...many('question', 2, AT - MINUTE), ...many('status', 14, AT - 30 * MINUTE)]
+  const p = open(stateWith(flows))
+  assert.equal(summary(p), '지난 1시간: 위임 5 · 질의 2 · 보고 14 · 완료 0')
+  setLanguage('en')
+  p.update(stateWith(flows))
+  assert.equal(summary(p), 'Last hour: 5 handoffs · 2 questions · 14 reports · 0 done')
+})
+
+test('AC-4: other mail is counted after them, only when there was some', () => {
+  const p = open(stateWith([...many('worker_done', 3, AT), ...many('other', 2, AT)]))
+  assert.equal(summary(p), '지난 1시간: 위임 0 · 질의 0 · 보고 0 · 완료 3 · 기타 2')
+  p.update(stateWith(many('other', 1, AT)))
+  assert.equal(summary(p), '지난 1시간: 위임 0 · 질의 0 · 보고 0 · 완료 0 · 기타 1')
+  setLanguage('en')
+  p.update(stateWith(many('other', 1, AT)))
+  assert.equal(summary(p), 'Last hour: 0 handoffs · 0 questions · 0 reports · 0 done · 1 other')
+})
+
+test('AC-4: mail leaves the count as it gets older than an hour, and a clock a little behind keeps mail in it', () => {
+  const state = stateWith([...many('status', 1, AT), ...many('handoff', 1, AT - 10 * MINUTE)])
+  const p = open(state, AT - 5 * SECOND)
+  assert.equal(summary(p), '지난 1시간: 위임 1 · 질의 0 · 보고 1 · 완료 0')
+  p.update(state, AT + 50 * MINUTE)
+  assert.equal(summary(p), '지난 1시간: 위임 1 · 질의 0 · 보고 1 · 완료 0')
+  p.update(state, AT + 50 * MINUTE + 1)
+  assert.equal(summary(p), '지난 1시간: 위임 0 · 질의 0 · 보고 1 · 완료 0')
+  p.update(state, AT + HOUR + 1)
+  assert.equal(summary(p), '지난 1시간: 오간 메일 없음')
+  assert.equal(p.lines().length, 2, 'older mail stays in the list')
+  setLanguage('en')
+  p.update(state, AT + HOUR + 1)
+  assert.equal(summary(p), 'Last hour: no messages')
+})
+
+test('AC-4: the line below says how much mail this is about, folded or not', () => {
+  const flows = [...many('status', 3, AT), mail('2', A, HUB), mail('1', A, HUB)]
+  const p = open(stateWith(flows))
+  assert.deepEqual(p.text('flow-basis'), ['최근 5건 기준'])
+  setLanguage('en')
+  p.update(stateWith(flows))
+  assert.deepEqual(p.text('flow-basis'), ['Based on the last 5 messages'])
+})
+
+test('AC-4: without any mail it says so, and has no line about how much', () => {
+  const p = open(stateWith([]))
+  assert.equal(p.el.visibleText(), '지난 1시간: 오간 메일 없음 최근에 오간 메일이 없습니다')
+  p.update(stateWith([mail('1', A, HUB)]))
+  assert.doesNotMatch(p.el.visibleText(), /오간 메일이 없습니다/)
+})
+
+test('AC-4: mail left out of the snapshot for its size is told, only then', () => {
+  const cut = { truncated: { ...demo.truncated, flows: true } }
+  const flows = [mail('1', A, HUB)]
+  const p = open(stateWith(flows, cut))
+  assert.equal(p.text('flow-basis').join(' '), '최근 1건 기준')
+  assert.deepEqual(p.text('flow-omitted'), ['스냅숏 크기 제한으로 메일 일부가 생략되었습니다'])
+  p.update(stateWith([], cut))
+  assert.deepEqual(p.text('flow-omitted'), ['스냅숏 크기 제한으로 메일 일부가 생략되었습니다'])
+  p.update(stateWith(flows))
+  assert.deepEqual(p.text('flow-omitted'), [])
+})
+
+test('AC-4: nothing is made up before the first snapshot', () => {
+  const p = open(initialState())
+  assert.equal(p.el.visibleText(), '아직 읽은 것이 없습니다')
+})
