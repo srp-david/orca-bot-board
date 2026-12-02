@@ -15,10 +15,28 @@ export type SignalInput = {
 }
 
 const MINUTE = 60_000
+const HOUR = 60 * MINUTE
 
-export function detectSignals({ items, now, staleNeedsYouMinutes }: SignalInput): Signal[] {
-  const olderThan = (at: number, ms: number) => now - at > ms
+/** Over the limit, not at it. */
+const isOlder = (now: number, at: number, limit: number) => now - at > limit
+
+function staleNeedsYou({ items, now, staleNeedsYouMinutes }: SignalInput): Signal[] {
   return items
-    .filter((i) => i.status === 'needs_you' && olderThan(i.lastActivityAt, staleNeedsYouMinutes * MINUTE))
-    .map((i): Signal => ({ kind: 'stale-needs-you', botId: i.botId, itemUid: i.uid, since: i.lastActivityAt, thresholdMinutes: staleNeedsYouMinutes }))
+    .filter((i) => i.status === 'needs_you' && isOlder(now, i.lastActivityAt, staleNeedsYouMinutes * MINUTE))
+    .map((i) => ({ kind: 'stale-needs-you', botId: i.botId, itemUid: i.uid, since: i.lastActivityAt, thresholdMinutes: staleNeedsYouMinutes }))
+}
+
+function orphanInProgress({ items, agents, now, workerKey = (id) => id }: SignalInput): Signal[] {
+  const working = agents.filter((a) => a.state === 'working')
+  const workingBots = new Set(working.map((a) => a.botId))
+  const workingWorkers = new Set(working.filter((a) => a.kind === 'worker').map((a) => a.key))
+  const isWorkedOn = (i: Item) =>
+    workingBots.has(i.botId) || i.links.some((link) => link.kind === 'dispatch' && workingWorkers.has(workerKey(link.ref)))
+  return items
+    .filter((i) => i.status === 'in_progress' && isOlder(now, i.lastActivityAt, HOUR) && !isWorkedOn(i))
+    .map((i) => ({ kind: 'orphan-in-progress', botId: i.botId, itemUid: i.uid, since: i.lastActivityAt }))
+}
+
+export function detectSignals(input: SignalInput): Signal[] {
+  return [...staleNeedsYou(input), ...orphanInProgress(input)]
 }

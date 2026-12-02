@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { detectSignals, type SignalInput } from '../src/model/signals.ts'
-import type { Item, Signal } from '../src/protocol.ts'
+import type { Agent, Item, Signal } from '../src/protocol.ts'
 
 const NOW = 1_790_000_000_000
 const MINUTE = 60_000
@@ -29,4 +29,34 @@ test('stale-needs-you: only an item that needs an answer', () => {
   for (const status of ['in_progress', 'waiting', 'planned'] as const) {
     assert.deepEqual(detect({ items: [item({ status, lastActivityAt: NOW - 31 * MINUTE })] }), [], status)
   }
+})
+
+const agent = (change: Partial<Agent>): Agent => ({
+  key: 'ag-1', botId: 'bot-1', kind: 'agent', provider: 'claude', state: 'working', title: '', workspace: '', since: NOW - MINUTE, canFocus: false, ...change,
+})
+const inProgress = (change: Partial<Item> = {}) => item({ status: 'in_progress', lastActivityAt: NOW - 3_600_001, ...change })
+
+test('orphan-in-progress: no one works on it for exactly 60 minutes, then one millisecond more', () => {
+  assert.deepEqual(detect({ items: [inProgress({ lastActivityAt: NOW - 3_600_000 })] }), [])
+  assert.deepEqual(detect({ items: [inProgress()] }), [
+    { kind: 'orphan-in-progress', botId: 'bot-1', itemUid: 'item-1', since: NOW - 3_600_001 },
+  ])
+})
+
+test('orphan-in-progress: a working worker of a linked dispatch takes it back, one that ended does not', () => {
+  const links: Item['links'] = [{ kind: 'pr', ref: 'other' }, { kind: 'dispatch', ref: 'ended' }, { kind: 'dispatch', ref: 'live' }]
+  const worker = (dispatchId: string, state: Agent['state']) => agent({ key: `wk:${dispatchId}`, botId: 'bot-2', kind: 'worker', state })
+  const kinds = (agents: Agent[]) => detect({ items: [inProgress({ links })], agents, workerKey: (id) => `wk:${id}` }).map((s) => s.kind)
+  assert.deepEqual(kinds([worker('ended', 'done'), worker('live', 'working')]), [])
+  assert.deepEqual(kinds([worker('ended', 'done'), worker('live', 'unknown')]), ['orphan-in-progress'])
+  assert.deepEqual(kinds([worker('other', 'working')]), ['orphan-in-progress'], 'a pull request is not a dispatch')
+})
+
+test('orphan-in-progress: a working agent or worker of the same bot takes it back, one of another bot or none does not', () => {
+  const kinds = (change: Partial<Agent>) => detect({ items: [inProgress()], agents: [agent(change)] }).map((s) => s.kind)
+  assert.deepEqual(kinds({}), [])
+  assert.deepEqual(kinds({ kind: 'worker' }), [])
+  assert.deepEqual(kinds({ state: 'waiting' }), ['orphan-in-progress'])
+  assert.deepEqual(kinds({ botId: 'bot-2' }), ['orphan-in-progress'])
+  assert.deepEqual(kinds({ botId: null }), ['orphan-in-progress'])
 })
