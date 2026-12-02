@@ -219,7 +219,6 @@ export function parseUi(raw: unknown): { ui: UiState; newer: boolean } {
 
 const NOT_KEPT_KEYS = new Set([...Object.keys(DEFAULT_UI), '__proto__', 'constructor', 'prototype'])
 
-/** What a stored `ui.v1` of this schema has besides the panel's own keys. */
 function unknownKeys(raw: unknown): Record<string, unknown> {
   if (typeof raw !== 'object' || raw === null || (raw as { schema?: unknown }).schema !== UI_SCHEMA) return {}
   return Object.fromEntries(Object.entries(raw).filter(([key]) => !NOT_KEPT_KEYS.has(key)))

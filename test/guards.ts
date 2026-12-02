@@ -247,7 +247,6 @@ const STYLE_ELEMENT = new RegExp(
 )
 const STYLE_ATTRIBUTE = /(\sstyle\s*=\s*["'])([^"']*)/gi
 
-/** Each style of the file on its own, blanks before it so that it keeps its place in the file. */
 function styleSheets(file: string, content: string): string[] {
   if (!file.endsWith('.html')) return [content]
   return [STYLE_ELEMENT, STYLE_ATTRIBUTE].flatMap((pattern) =>
