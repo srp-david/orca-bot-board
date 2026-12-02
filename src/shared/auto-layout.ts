@@ -69,6 +69,8 @@ export type NarrowLayoutOptions = {
 }
 
 export type NarrowLayoutResult = {
+  /** Which of the two arrangements it is: what a drop beside a bot means depends on it (design 7.2). */
+  layout: 'narrow' | 'wide'
   width: number
   height: number
   sections: LayoutSection[]
@@ -80,6 +82,10 @@ export type NarrowLayoutResult = {
   secondaryEdgesHiddenCount: number
 }
 
+export type BoardLayoutResult = NarrowLayoutResult
+
+/** From this width on the board is laid out in layers (design 6.4). */
+export const WIDE_THRESHOLD = 420
 const RIGHT_GUTTER = 28
 const ROW_GAP = 8
 const SECTION_HEADER_HEIGHT = 28
@@ -96,6 +102,11 @@ const MIN_ROW_WIDTH = 140
 export const WIDE_NODE_WIDTH = 210
 const WIDE_NODE_HEIGHT = 62
 const TALL_NODE_HEIGHT = 102
+/** Two fit across at 420px, beside the margin. */
+const MIN_WIDE_NODE_WIDTH = 188
+export const COL_GAP = 16
+/** Between two lines across, in the wide layout: room for the hierarchy lines to turn. */
+const WIDE_ROW_GAP = 24
 
 const nodeHeight = (width: number) => (width >= WIDE_NODE_WIDTH ? WIDE_NODE_HEIGHT : TALL_NODE_HEIGHT)
 
@@ -106,16 +117,22 @@ type Placed = {
   parent: string | null
 }
 
+type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
+
+/** The layout for the width: a tree stepped in, or layers. */
+export function layoutBoard(board: BoardView, bots: Bots, options: NarrowLayoutOptions): BoardLayoutResult {
+  return options.width >= WIDE_THRESHOLD ? layoutWide(board, bots, options) : layoutNarrow(board, bots, options)
+}
+
 export function layoutNarrow(
   board: BoardView,
-  bots: ReadonlyMap<string, Bot> | readonly Bot[],
+  bots: Bots,
   { width, selectedBotId = null, showSecondaryEdges = true, card: open = null }: NarrowLayoutOptions,
 ): NarrowLayoutResult {
-  const byId = Array.isArray(bots) ? new Map((bots as readonly Bot[]).map((b) => [b.id, b])) : (bots as ReadonlyMap<string, Bot>)
+  const byId = botsById(bots)
   const partners = mutualPartners(board.edges)
   const rowsRight = Math.max(0, width - RIGHT_GUTTER)
   const maxIndent = Math.max(0, rowsRight - MIN_ROW_WIDTH)
-  const sections: LayoutSection[] = []
   const placed = new Map<string, Placed>()
   const primaryEdges: PrimaryEdgePath[] = []
   let card: LayoutCard | null = null
@@ -153,40 +170,105 @@ export function layoutNarrow(
     }
   }
 
-  type SectionHead = Pick<LayoutSection, 'kind'> & Partial<Pick<LayoutSection, 'id' | 'title' | 'collapsed' | 'headerHeight' | 'unplaced'>>
-
-  function addSection(head: SectionHead, botCount: number, fill: (section: LayoutSection) => void) {
-    const section: LayoutSection = {
-      id: head.kind, title: '', collapsed: false, headerHeight: SECTION_HEADER_HEIGHT, unplaced: [], ...head, botCount, y, height: 0, nodes: [],
-    }
-    sections.push(section)
-    y += section.headerHeight === 0 ? ROW_GAP : section.headerHeight
-    if (!section.collapsed) fill(section)
-    section.height = y - section.y
-  }
-
-  for (const { id, name, collapsed, roots } of board.groups) {
-    addSection({ kind: 'group', id, title: name, collapsed }, countBots(roots), (section) => placeAll(section, roots))
-  }
-  const { body, isolated } = board.mode === 'auto' ? autoParts(board) : { body: board.ungrouped, isolated: [] }
-  if (body.length > 0) {
-    const headerHeight = board.mode === 'auto' ? 0 : SECTION_HEADER_HEIGHT
-    addSection({ kind: 'ungrouped', headerHeight }, countBots(body), (section) => placeAll(section, body))
-  }
-  if (isolated.length > 0) addSection({ kind: 'isolated' }, isolated.length, (section) => placeAll(section, isolated))
-  const { unplaced } = board
-  if (unplaced.length > 0) {
-    addSection({ kind: 'unplaced', unplaced }, unplaced.length, (section) => {
-      for (const { botId, suggestedParent } of unplaced) {
-        placeRow(section, [{ botId, children: [] }], 0, null, suggestedParent === null ? 0 : SUGGESTION_HEIGHT)
-      }
-    })
-  }
+  const { sections, height } = stackSections(board, {
+    tree(section, roots, top) {
+      y = top
+      placeAll(section, roots)
+      return y
+    },
+    unplaced(section, top) {
+      y = top
+      for (const bot of section.unplaced) placeRow(section, [unplacedNode(bot)], 0, null, suggestionHeight(bot))
+      return y
+    },
+  })
 
   const secondary = showSecondaryEdges
     ? secondaryLines(board.edges, placed, rowsRight, selectedBotId)
     : { secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
-  return { width, height: y, sections, nodes: [...placed.values()].map(({ node }) => node), card, primaryEdges, ...secondary }
+  return { layout: 'narrow', width, height, sections, nodes: [...placed.values()].map(({ node }) => node), card, primaryEdges, ...secondary }
+}
+
+/** Each section's bots in layers, roots above; a layer wider than the panel goes on in the next line. */
+export function layoutWide(board: BoardView, bots: Bots, { width }: NarrowLayoutOptions): BoardLayoutResult {
+  const byId = botsById(bots)
+  const rowsRight = Math.max(0, width - RIGHT_GUTTER)
+  const columns = Math.max(2, Math.floor((rowsRight + COL_GAP) / (MIN_WIDE_NODE_WIDTH + COL_GAP)))
+  const cellWidth = Math.max(0, Math.floor((rowsRight - (columns - 1) * COL_GAP) / columns))
+  const nodes: LayoutNode[] = []
+
+  function placeLine(section: LayoutSection, line: readonly BoardNode[], depth: number, y: number, extraHeight = 0): number {
+    const height = nodeHeight(cellWidth) + extraHeight
+    for (const [column, { botId }] of line.entries()) {
+      const node = { botId, sectionId: section.id, depth, x: column * (cellWidth + COL_GAP), y, width: cellWidth, height, partner: null }
+      nodes.push(node)
+      section.nodes.push(node)
+    }
+    return y + height + WIDE_ROW_GAP
+  }
+
+  const { sections, height } = stackSections(board, {
+    tree: (section, roots, top) => layersOf(roots).reduce((y, layer, depth) => {
+      const inOrder = board.mode === 'auto' ? inAutoOrder(layer, byId) : layer
+      return inLines(inOrder, columns).reduce((lineY, line) => placeLine(section, line, depth, lineY), y)
+    }, top),
+    unplaced: (section, top) => inLines(section.unplaced, columns).reduce(
+      (y, line) => placeLine(section, line.map(unplacedNode), 0, y, Math.max(...line.map(suggestionHeight))), top,
+    ),
+  })
+  return { layout: 'wide', width, height, sections, nodes, card: null, primaryEdges: [], secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
+}
+
+function layersOf(roots: readonly BoardNode[]): BoardNode[][] {
+  const layers: BoardNode[][] = []
+  for (let layer = [...roots]; layer.length > 0; layer = layer.flatMap((node) => node.children)) layers.push(layer)
+  return layers
+}
+
+function inLines<T>(those: readonly T[], perLine: number): T[][] {
+  return Array.from({ length: Math.ceil(those.length / perLine) }, (_, i) => those.slice(i * perLine, (i + 1) * perLine))
+}
+
+const botsById = (bots: Bots): ReadonlyMap<string, Bot> =>
+  Array.isArray(bots) ? new Map((bots as readonly Bot[]).map((b) => [b.id, b])) : (bots as ReadonlyMap<string, Bot>)
+
+const unplacedNode = ({ botId }: UnplacedBot): BoardNode => ({ botId, children: [] })
+
+const suggestionHeight = ({ suggestedParent }: UnplacedBot) => (suggestedParent === null ? 0 : SUGGESTION_HEIGHT)
+
+/** Places a section's bots from `top` down, and answers where the section ends. */
+type SectionFill = {
+  tree(section: LayoutSection, roots: readonly BoardNode[], top: number): number
+  unplaced(section: LayoutSection, top: number): number
+}
+
+type SectionHead = Pick<LayoutSection, 'kind'> & Partial<Pick<LayoutSection, 'id' | 'title' | 'collapsed' | 'headerHeight' | 'unplaced'>>
+
+/** Design 6.4: the groups one under the other, then the bots of no group, the isolated and the unplaced ones. */
+function stackSections(board: BoardView, fill: SectionFill): { sections: LayoutSection[]; height: number } {
+  const sections: LayoutSection[] = []
+  let y = 0
+
+  function addSection(head: SectionHead, botCount: number, place: (section: LayoutSection, top: number) => number) {
+    const section: LayoutSection = {
+      id: head.kind, title: '', collapsed: false, headerHeight: SECTION_HEADER_HEIGHT, unplaced: [], ...head, botCount, y, height: 0, nodes: [],
+    }
+    sections.push(section)
+    const top = y + (section.headerHeight === 0 ? ROW_GAP : section.headerHeight)
+    y = section.collapsed ? top : place(section, top)
+    section.height = y - section.y
+  }
+
+  const addTree = (head: SectionHead, roots: readonly BoardNode[]) =>
+    addSection(head, countBots(roots), (section, top) => fill.tree(section, roots, top))
+
+  for (const { id, name, collapsed, roots } of board.groups) addTree({ kind: 'group', id, title: name, collapsed }, roots)
+  const { body, isolated } = board.mode === 'auto' ? autoParts(board) : { body: board.ungrouped, isolated: [] }
+  if (body.length > 0) addTree({ kind: 'ungrouped', headerHeight: board.mode === 'auto' ? 0 : SECTION_HEADER_HEIGHT }, body)
+  if (isolated.length > 0) addTree({ kind: 'isolated' }, isolated)
+  const { unplaced } = board
+  if (unplaced.length > 0) addSection({ kind: 'unplaced', unplaced }, unplaced.length, fill.unplaced)
+  return { sections, height: y }
 }
 
 const countBots = (nodes: readonly BoardNode[]): number => nodes.reduce((sum, node) => sum + 1 + countBots(node.children), 0)

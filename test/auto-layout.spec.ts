@@ -1,9 +1,11 @@
-// The narrow board layout: where each bot and line goes, without a DOM (docs/design.md 6.4).
+// The board layouts, narrow and wide: where each bot and line goes, without a DOM (docs/design.md 6.4).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BoardNode, BoardView, Edge } from '../src/board/layout.ts'
 import type { Bot } from '../src/protocol.ts'
-import { inferredGraphOf, layoutNarrow, type NarrowLayoutOptions, type NarrowLayoutResult } from '../src/shared/auto-layout.ts'
+import {
+  inferredGraphOf, layoutBoard, layoutNarrow, layoutWide, type BoardLayoutResult, type NarrowLayoutOptions, type NarrowLayoutResult,
+} from '../src/shared/auto-layout.ts'
 import { STRUCTURES, demoBoard } from './panel-fakes.ts'
 
 const WIDTHS = [300, 420]
@@ -423,4 +425,107 @@ for (const shape of ['tree', 'star', 'flat'] as const) {
       assertFits(result, width)
     })
   }
+}
+
+const WIDE_WIDTHS = [420, 480, 800]
+
+const layWide = (view: BoardView, options: Partial<NarrowLayoutOptions> = {}, bots = botsOf(view)) =>
+  layoutWide(view, bots, { width: 480, ...options })
+
+/** The bots of each line across, from the top, each from the left. */
+function rowsOf(result: BoardLayoutResult): string[][] {
+  const tops = [...new Set(result.nodes.map((n) => n.y))].sort((a, b) => a - b)
+  return tops.map((top) => result.nodes.filter((n) => n.y === top).sort((a, b) => a.x - b.x).map((n) => n.botId))
+}
+
+/** What AC-1 of issue 18 asks: nothing over anything else, and all of a section under its own heading. */
+function assertApart(result: BoardLayoutResult, width: number) {
+  assertFits(result, width)
+  let below = 0
+  for (const s of result.sections) {
+    assert.ok(s.y >= below, `${s.id} starts under the section before it`)
+    below = s.y + s.height
+    const card = result.card !== null && s.nodes.some((n) => n.botId === result.card!.botId) ? [{ ...result.card, sectionId: s.id }] : []
+    for (const box of [...result.nodes.filter((n) => n.sectionId === s.id), ...card]) {
+      assert.ok(box.y >= s.y + s.headerHeight && box.y + box.height <= below, `${box.botId} is in ${s.id}, under its heading`)
+    }
+  }
+  assert.ok(below <= result.height)
+  const { card } = result
+  if (card === null) return
+  assert.ok(card.width > 0 && card.x >= 0 && card.x + card.width <= width, 'the card is inside the panel')
+  for (const n of result.nodes) assert.ok(!overlaps(card, n), `the card is not over ${n.botId}`)
+}
+
+test('the layout is narrow under 420px and wide from there on, and says which it is', () => {
+  const { view, snapshot } = demoBoard('hub')
+  for (const [width, layout] of [[300, 'narrow'], [419, 'narrow'], [420, 'wide'], [800, 'wide']] as const) {
+    const options = { width, selectedBotId: snapshot.bots[0].id, card: { botId: snapshot.bots[0].id, height: 90 } }
+    const result = layoutBoard(view, snapshot.bots, options)
+    assert.equal(result.layout, layout, `${width}px`)
+    assert.deepEqual(result, (layout === 'wide' ? layoutWide : layoutNarrow)(view, snapshot.bots, options))
+  }
+  assert.equal(layoutNarrow(view, snapshot.bots, { width: 800 }).layout, 'narrow')
+  assert.equal(layoutWide(view, snapshot.bots, { width: 300 }).layout, 'wide')
+})
+
+test('wide: roots are above, each step down the hierarchy is a layer under them', () => {
+  const { view, snapshot } = demoBoard('layered')
+  const result = layoutWide(view, snapshot.bots, { width: 800 })
+  const names = rowsOf(result).map((row) => row.map((botId) => snapshot.bots.find((b) => b.id === botId)!.name))
+  assert.deepEqual(names, [['hub'], ['lead-1', 'lead-2'], ['worker-1', 'worker-2', 'worker-3'], ['worker-4']])
+  assert.deepEqual(rowsOf(result).map((row) => row.map((botId) => at(result, botId).depth)), [[0], [1, 1], [2, 2, 2], [2]])
+})
+
+test('wide: two bots fit across at 420px and 480px, three or four at 800px, and the rest go to the next line', () => {
+  const view = board({ ungrouped: [node('r', ...['a', 'b', 'c', 'd', 'e'].map((id) => node(id)))] })
+  for (const [width, across] of [[420, [2]], [480, [2]], [800, [3, 4]]] as const) {
+    const [, ...rows] = rowsOf(layWide(view, { width }))
+    assert.ok((across as readonly number[]).includes(rows[0].length), `${rows[0].length} at ${width}px`)
+    assert.deepEqual(rows.flat(), ['a', 'b', 'c', 'd', 'e'])
+  }
+})
+
+const manySections = (): BoardView => board({
+  mode: 'manual',
+  groups: [
+    { id: 'g-1', name: 'x', collapsed: false, roots: [node('a', node('a1'), node('a2'), node('a3')), node('b', node('b1', node('b2')))] },
+    { id: 'g-2', name: 'y', collapsed: true, roots: [node('c', node('c1'))] },
+    { id: 'g-3', name: 'z', collapsed: false, roots: [] },
+  ],
+  ungrouped: [node('d', node('d1')), node('e')],
+  unplaced: [{ botId: 'u', suggestedParent: 'a' }, { botId: 'v', suggestedParent: null }, { botId: 'w', suggestedParent: 'd' }],
+  edges: [edge('a', 'd', { mutual: true }), edge('a1', 'a2', { mutual: true }), edge('b2', 'a'), edge('d1', 'a3', { kind: 'asks' })],
+})
+
+test('wide: the sections and their headings are those of the narrow layout, a folded group is its heading only', () => {
+  const view = manySections()
+  const named = ({ sections }: BoardLayoutResult) => sections.map(({ kind, id, title, collapsed, botCount, headerHeight, unplaced, nodes }) =>
+    ({ kind, id, title, collapsed, botCount, headerHeight, unplaced, bots: nodes.map((n) => n.botId).sort() }))
+  assert.deepEqual(named(layWide(view)), named(lay(view)))
+  const [, folded] = layWide(view).sections
+  assert.deepEqual([folded.nodes, folded.height], [[], folded.headerHeight])
+  for (const scenario of STRUCTURES) {
+    const { view, snapshot } = demoBoard(scenario)
+    assert.deepEqual(named(layoutWide(view, snapshot.bots, { width: 800 })), named(layoutNarrow(view, snapshot.bots, { width: 300 })))
+  }
+})
+
+test('wide: manual siblings, and the unplaced bots, stay in their order', () => {
+  const result = layWide(manySections())
+  const [group] = result.sections
+  assert.deepEqual(group.nodes.map((n) => n.botId), ['a', 'b', 'a1', 'a2', 'a3', 'b1', 'b2'])
+  assert.deepEqual(result.sections.at(-1)!.nodes.map((n) => n.botId), ['u', 'v', 'w'])
+})
+
+for (const width of [419, ...WIDE_WIDTHS]) {
+  test(`at ${width}px nothing is over anything else, and every bot is in its section and in the panel`, () => {
+    for (const scenario of STRUCTURES) {
+      const { view, snapshot } = demoBoard(scenario)
+      const result = layoutBoard(view, snapshot.bots, { width })
+      assert.deepEqual(order(result).sort(), snapshot.bots.map((b) => b.id).sort())
+      assertApart(result, width)
+    }
+    assertApart(layoutBoard(manySections(), botsOf(manySections()), { width }), width)
+  })
 }
