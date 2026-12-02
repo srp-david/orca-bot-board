@@ -464,13 +464,17 @@ async function readEverything(worker: Awaited<ReturnType<typeof mountWorker>>, c
   }
 }
 
-async function mountLive(results: Record<string, unknown>, avatars: main.WorkerDeps['avatars'] = () => createFakeAvatars()) {
+async function mountLive(
+  results: Record<string, unknown>,
+  avatars: main.WorkerDeps['avatars'] = () => createFakeAvatars(),
+  settings: Record<string, string | number | boolean> = {},
+) {
   const fixture = hub as DemoFixture
   const worktrees = worktreesOf(fixture)
   const clock = createFakeClock(fixture.baseTime)
   const reader = createFixtureReader(clock, fixture)
   main.setWorkerDeps({ clock, reader: () => reader, platform: 'linux', relationsSource: null, avatars })
-  const host = mockHost({ results: { 'workspace.list': workspaceList(worktrees.map((w) => w.path)), ...results } })
+  const host = mockHost({ results: { 'workspace.list': workspaceList(worktrees.map((w) => w.path)), ...results }, settings })
   const worker = await mountWorker(main, { host })
   await readEverything(worker, clock)
   const { snapshot } = (await worker.request('snapshot.get')) as { snapshot: Snapshot }
@@ -630,6 +634,32 @@ test('#9 AC-4: in demo mode item.history answers from the demo without reading, 
     }
     assert.deepEqual(dataReads(), [])
     assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#20 AC-1: by default, and with demo data, no notification is shown though a decision is stale', async () => {
+  for (const settings of [{}, { notifyStaleDecisions: true, demoData: true }]) {
+    const { worker, host, snapshot } = await mountLive({}, undefined, settings)
+    try {
+      assert.ok(snapshot.signals.some((s) => s.kind === 'stale-needs-you'))
+      assert.deepEqual(host.callsOf('notifications.show'), [])
+      assert.ok(!('notify.v1' in host.data().storage))
+    } finally {
+      await worker.deactivate()
+    }
+  }
+})
+
+test('#20 AC-2, AC-3: turned on, one notification is shown through the allowed host call, and its key is kept', async () => {
+  const { worker, host, snapshot } = await mountLive({}, undefined, { notifyStaleDecisions: true })
+  try {
+    assert.deepEqual(host.callsOf('notifications.show'), [{ title: '봇 보드', body: 'hub의 결정이 30분 넘게 기다리고 있습니다' }])
+    const item = snapshot.items.find((i) => i.status === 'needs_you')!
+    const { schema, sent } = host.data().storage['notify.v1'] as { schema: number; sent: Record<string, number> }
+    assert.deepEqual([schema, Object.keys(sent)], [1, [`${item.uid}:${item.question!.eventId}`]])
+    assert.deepEqual([worker.refusals, host.refusals], [[], []])
   } finally {
     await worker.deactivate()
   }

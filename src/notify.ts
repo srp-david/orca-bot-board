@@ -120,14 +120,12 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
   }
 
   async function show(decisions: readonly StaleDecision[]): Promise<boolean> {
-    try {
-      const { delivered } = await host.call('notifications.show', notificationOf(decisions))
-      if (delivered !== false) return true
-    } catch {
-      // Logged below, as one that is not delivered.
-    }
-    log('a notification could not be shown; a later check tries again')
-    return false
+    const delivered = await host.call('notifications.show', notificationOf(decisions)).then(
+      (result) => result.delivered !== false,
+      () => false,
+    )
+    if (!delivered) log('a notification could not be shown; a later check tries again')
+    return delivered
   }
 
   function untold(): StaleDecision[] {
