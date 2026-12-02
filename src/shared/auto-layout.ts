@@ -116,7 +116,7 @@ type OnBoard = { node: LayoutNode; parent: string | null }
 type Placed = OnBoard & { slot: 'whole' | 'left' | 'right'; rowX: number }
 
 type InCell = OnBoard & {
-  line: number
+  boardLine: number
   column: number
   isLast: boolean
   joined: readonly string[]
@@ -229,7 +229,7 @@ export function layoutWide(
     const height = nodeHeight(Math.min(...cells.map((cell) => cell.width))) + extraHeight
     for (const { node: { botId, children }, column, x, width, joined } of cells) {
       const node = { botId, sectionId: section.id, depth, x, y, width, height, partner: partnerOf.get(botId) ?? null }
-      const one: InCell = { node, line: lines, column, parent: parentOf.get(botId) ?? null, isLast: column === cells.length - 1, joined }
+      const one: InCell = { node, boardLine: lines, column, parent: parentOf.get(botId) ?? null, isLast: column === cells.length - 1, joined }
       placed.set(botId, one)
       section.nodes.push(node)
       if (children.length > 0) laneOf.set(botId, laneOf.size)
@@ -274,7 +274,7 @@ function stepDown(parent: InCell, child: InCell, lane: number, cellWidth: number
   const end = { x: child.node.x + child.node.width / 2, y: child.node.y }
   const turnY = end.y - laneIn(TURNS_OVER, lane)
   let points = [start, { x: start.x, y: turnY }, { x: end.x, y: turnY }, end]
-  if (child.line > parent.line + 1) {
+  if (child.boardLine > parent.boardLine + 1) {
     const gap = child.column < parent.column ? parent.column : parent.column + 1
     const gapX = gap * (cellWidth + COL_GAP) - COL_GAP / 2 + laneIn(GAP_LANES, lane)
     const outY = start.y + laneIn(TURNS_UNDER, lane)
