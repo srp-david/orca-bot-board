@@ -276,12 +276,13 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   /**
    * A worker tells of a failed write again before it answers. One that started again goes on from the
    * rev it wrote last, so a rev below the last write told is of such a worker: only what it told counts.
+   * Silence says that nothing is unwritten only while connecting: a worker that stops is silent too.
    */
   async function readLayout(): Promise<Layout> {
     for (;;) {
       const told: Write[] = (toldSinceAsked = [])
       const layout = (await plugin.request('layout.get')) as unknown as Layout
-      // Which worker told of a newer rev than the answer has, only a new answer says.
+      // Told of a newer rev than the answer has: by this worker since, or by one before it. Asking again tells which.
       if (told.some(({ rev }) => rev > layout.rev)) continue
       if (layout.rev < lastWrite.rev) lastWrite = NOT_TOLD
       else if (connecting) lastWrite = { ...lastWrite, failed: false }

@@ -528,6 +528,28 @@ test('a worker that stops tells no more how its saves went, also when a panel as
   assert.equal((worker.host.storage.get('layout.v1') as Layout).rev, 1)
 })
 
+test('a layout that a stopping worker answers with does not end the warning: that worker tells no more', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  breakDisk(worker.host)
+  const p = await openEditing(worker)
+  await p.makeGroup('검토')
+  await saveDue()
+  const answered: unknown[] = []
+  const { request } = worker.host
+  worker.host.request = async (name, input) => {
+    const answer = await request(name, input)
+    if (name === 'layout.get') answered.push(answer)
+    return answer
+  }
+  for (const listener of worker.listeners) listener('layout.changed', { rev: 1 })
+  const stopping = deactivate().catch(() => undefined)
+  await clock.advance(0)
+  assert.deepEqual([answered.length, p.panel.state().connection, p.panel.state().saveFailed, status(p.root)], [1, 'connected', true, NOT_SAVED])
+  await clock.advance(MINUTE)
+  await stopping
+})
+
 test('a reset just before the worker starts again can still be restored', async () => {
   const worker = await startWorker({ demoData: true })
   const p = await openEditing(worker)
