@@ -39,7 +39,7 @@ export function bootPanel(env: PanelEnv): Panel {
   let disposed = false
   let state = initialState()
 
-  const uiStorage = createUiStorage(orca.storage)
+  const uiStorage = createUiStorage(orca.storage, (ui) => dispatch({ type: 'ui.restored', ui }))
   const scoreboard = createScoreboard(document, (target) => dispatch({ type: 'score.picked', target }))
   const header = createHeader(document, {
     selectTab: (tab) => dispatch({ type: 'tab.selected', tab }),
@@ -56,10 +56,11 @@ export function bootPanel(env: PanelEnv): Panel {
 
   function dispatch(event: PanelEvent) {
     if (disposed) return
-    const before = state.ui
+    const before = state
     state = reduce(state, event)
-    const restored = event.type === 'ui.restored' && state.ui === event.ui
-    if (state.ui !== before && !restored) void uiStorage.save(state.ui)
+    const asStored = event.type === 'ui.restored' && state.ui === event.ui
+    const chosen = state.ui !== before.ui || state.dirtyUiFields !== before.dirtyUiFields
+    if (chosen && !asStored) void uiStorage.save(state.ui)
     render()
   }
 
@@ -75,7 +76,7 @@ export function bootPanel(env: PanelEnv): Panel {
   const worker = linkWorker(env, { state: () => state, dispatch, ensureSettings: settings.ensureApplied })
 
   applySettings(state.settings)
-  void uiStorage.load().then((ui) => dispatch({ type: 'ui.restored', ui }))
+  void uiStorage.load()
   void worker.connect()
   const ticking = tickWhileDrawn(env, () => {
     worker.reportWhenDue()

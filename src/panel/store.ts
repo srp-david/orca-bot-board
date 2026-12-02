@@ -10,6 +10,7 @@ const BOARD_VIEWS: readonly BoardView[] = ['graph', 'list']
 
 /** `ui.v1` (design 5.4): what the panel remembers between openings. */
 export type UiState = { schema: 1; tab: Tab; boardView: BoardView; collapsed: string[]; showSecondaryEdges: boolean }
+type UiField = Exclude<keyof UiState, 'schema'>
 
 export const UI_KEY = 'ui.v1'
 const UI_SCHEMA = 1
@@ -37,6 +38,8 @@ export type PanelState = {
   layout: Layout | null
   settings: PanelSettings
   ui: UiState
+  /** What the person set in this panel: it wins over a `ui.v1` read later. */
+  dirtyUiFields: ReadonlySet<UiField>
   boardFilter: BoardFilter
   progress: { done: number; total: number } | null
   refreshRefusedAt: number | null
@@ -66,6 +69,7 @@ export function initialState(): PanelState {
     layout: null,
     settings: DEFAULT_SETTINGS,
     ui: DEFAULT_UI,
+    dirtyUiFields: new Set(),
     boardFilter: null,
     progress: null,
     refreshRefusedAt: null,
@@ -99,13 +103,13 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
     case 'save.changed':
       return { ...state, saveFailed: event.failed }
     case 'ui.restored':
-      return { ...state, ui: sameUnlessChanged(event.ui, changedFromDefault(state.ui)) }
+      return { ...state, ui: sameUnlessChanged(event.ui, dirtyValues(state)) }
     case 'tab.selected':
-      return { ...state, ui: sameUnlessChanged(state.ui, { tab: event.tab }) }
+      return chooseUi(state, { tab: event.tab })
     case 'score.picked':
       return event.target.kind === 'needsYou'
-        ? { ...state, ui: sameUnlessChanged(state.ui, { tab: 'decisions' }), boardFilter: null }
-        : { ...state, ui: sameUnlessChanged(state.ui, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
+        ? { ...chooseUi(state, { tab: 'decisions' }), boardFilter: null }
+        : { ...chooseUi(state, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
     case 'filter.cleared':
       return { ...state, boardFilter: null }
   }
@@ -116,9 +120,18 @@ function sameUnlessChanged(ui: UiState, changes: Partial<UiState>): UiState {
   return same ? ui : { ...ui, ...changes }
 }
 
-function changedFromDefault(ui: UiState): Partial<UiState> {
-  const changed = Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState])
-  return Object.fromEntries(changed) as Partial<UiState>
+function chooseUi(state: PanelState, choice: Partial<Pick<UiState, UiField>>): PanelState {
+  const fields = Object.keys(choice) as UiField[]
+  const known = fields.every((field) => state.dirtyUiFields.has(field))
+  return {
+    ...state,
+    ui: sameUnlessChanged(state.ui, choice),
+    dirtyUiFields: known ? state.dirtyUiFields : new Set([...state.dirtyUiFields, ...fields]),
+  }
+}
+
+function dirtyValues({ ui, dirtyUiFields }: PanelState): Partial<UiState> {
+  return Object.fromEntries([...dirtyUiFields].map((field) => [field, ui[field]]))
 }
 
 export function busyProviders(score: Score): { provider: string; count: number }[] {
@@ -206,33 +219,47 @@ export function parseUi(raw: unknown): { ui: UiState; newer: boolean } {
 }
 
 export type UiStorage = {
-  load(): Promise<UiState>
+  load(): Promise<void>
   save(ui: UiState): Promise<void>
 }
 
 type Storage = { get(key: string): Promise<unknown>; set(key: string, value: UiState): Promise<unknown> }
 
-/** Never rejects: when `ui.v1` cannot be read or written, the panel goes on with what it has. */
-export function createUiStorage(storage: Storage): UiStorage {
+/**
+ * Never rejects: when `ui.v1` cannot be read or written, the panel goes on with what it has.
+ * A save before `ui.v1` was read only reads it: `onRead` gets the stored value once, to merge and save again.
+ */
+export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void): UiStorage {
   let access: 'unread' | 'ours' | 'newer' = 'unread'
+  let reading = false
+  let readAsked = false
   let wanted: UiState | null = null
   let saving = false
 
-  async function read(): Promise<UiState> {
-    const { ui, newer } = parseUi(await storage.get(UI_KEY))
-    access = newer ? 'newer' : 'ours'
-    return ui
+  async function load() {
+    readAsked = true
+    if (reading) return
+    reading = true
+    while (readAsked && access === 'unread') {
+      readAsked = false
+      let raw: unknown
+      try {
+        raw = await storage.get(UI_KEY)
+      } catch {
+        continue
+      }
+      const { ui, newer } = parseUi(raw)
+      access = newer ? 'newer' : 'ours'
+      onRead(ui)
+    }
+    reading = false
   }
 
   return {
-    async load() {
-      try {
-        return await read()
-      } catch {
-        return DEFAULT_UI
-      }
-    },
+    load,
     async save(ui) {
+      if (access === 'unread') return await load()
+      if (access === 'newer') return
       wanted = ui
       if (saving) return
       saving = true
@@ -240,8 +267,7 @@ export function createUiStorage(storage: Storage): UiStorage {
         const next = wanted
         wanted = null
         try {
-          if (access === 'unread') await read()
-          if (access === 'ours') await storage.set(UI_KEY, next)
+          await storage.set(UI_KEY, next)
         } catch {
         }
       }

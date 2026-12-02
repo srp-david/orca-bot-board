@@ -48,31 +48,41 @@ function fakeStorage(value: unknown) {
   }
 }
 
+function openUiStorage(storage: ReturnType<typeof fakeStorage>) {
+  const read: UiState[] = []
+  return { read, ...createUiStorage(storage, (ui) => read.push(ui)) }
+}
+
 test('ui.v1 storage: loads what was saved and saves what changed', async () => {
   const storage = fakeStorage(stored)
-  const ui = createUiStorage(storage)
-  assert.deepEqual(await ui.load(), stored)
+  const ui = openUiStorage(storage)
+  await ui.load()
+  assert.deepEqual(ui.read, [stored])
   await ui.save({ ...stored, tab: 'board' })
   assert.deepEqual(storage.sets, [{ ...stored, tab: 'board' }])
 })
 
 test('ui.v1 storage: a newer schema is never overwritten, even by a save before the load', async () => {
   const storage = fakeStorage({ schema: 9, tab: 'x' })
-  const ui = createUiStorage(storage)
+  const ui = openUiStorage(storage)
   await ui.save(stored)
-  assert.deepEqual(await ui.load(), DEFAULT_UI)
+  await ui.load()
+  assert.deepEqual(ui.read, [DEFAULT_UI])
   await ui.save(stored)
   assert.deepEqual(storage.sets, [])
 })
 
 test('ui.v1 storage: a failed read or write is silent, and the next save tries again', async () => {
   const storage = fakeStorage(stored)
-  const ui = createUiStorage(storage)
+  const ui = openUiStorage(storage)
   storage.failGet = true
-  assert.deepEqual(await ui.load(), DEFAULT_UI)
+  await ui.load()
   await ui.save({ ...stored, tab: 'board' })
+  assert.deepEqual(ui.read, [])
   assert.deepEqual(storage.sets, [], 'a value it could not read is not overwritten')
   storage.failGet = false
+  await ui.save({ ...stored, tab: 'board' })
+  assert.deepEqual(ui.read, [stored], 'what was read comes back to be merged')
   storage.failSet = true
   await ui.save({ ...stored, tab: 'board' })
   storage.failSet = false
@@ -80,9 +90,22 @@ test('ui.v1 storage: a failed read or write is silent, and the next save tries a
   assert.deepEqual(storage.sets, [{ ...stored, tab: 'flows' }])
 })
 
+test('ui.v1 storage: a save asked for while a read is failing reads once more, and reads end there', async () => {
+  const storage = fakeStorage(stored)
+  let reads = 0
+  storage.get = async () => {
+    reads++
+    throw new Error('get failed')
+  }
+  const ui = openUiStorage(storage)
+  await Promise.all([ui.load(), ui.save(stored), ui.save(stored)])
+  assert.equal(reads, 2)
+})
+
 test('ui.v1 storage: saves made while one is going on end in the last value', async () => {
   const storage = fakeStorage(null)
-  const ui = createUiStorage(storage)
+  const ui = openUiStorage(storage)
+  await ui.load()
   await Promise.all([
     ui.save({ ...stored, tab: 'board' }),
     ui.save({ ...stored, tab: 'flows' }),

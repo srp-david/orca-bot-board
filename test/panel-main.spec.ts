@@ -25,6 +25,7 @@ type Options = {
   locale?: string
   answers?: Record<string, Answer>
   settingsFailures?: number
+  storageGet?: () => Promise<unknown>
 }
 
 const opened: { dispose(): void }[] = []
@@ -63,7 +64,7 @@ async function open(options: Options = {}) {
 
   const storage = {
     async get() {
-      return options.ui ?? null
+      return options.storageGet ? await options.storageGet() : (options.ui ?? null)
     },
     async set(_key: string, value: unknown) {
       storageSets.push(value)
@@ -200,6 +201,73 @@ test('a ui.v1 that cannot be saved leaves the header quiet and the tab chosen', 
   await p.clock.advance(60 * SECOND)
   assert.equal(p.shownPanel().id, 'panel-flows')
   assert.equal(p.notice(), '')
+})
+
+test('a ui.v1 read again after a failed read keeps what the person did not choose', async () => {
+  const saved = { schema: 1, tab: 'decisions', boardView: 'list', collapsed: ['g'], showSecondaryEdges: false }
+  let reads = 0
+  const p = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return saved
+    },
+  })
+  p.root.byRole('tab')[1].click()
+  await p.clock.advance(0)
+  const merged = { schema: 1, tab: 'board', boardView: 'list', collapsed: ['g'], showSecondaryEdges: false }
+  assert.deepEqual(p.storageSets.at(-1), merged)
+  assert.deepEqual(p.panel.state().ui, merged)
+  assert.equal(p.shownPanel().id, 'panel-board')
+})
+
+test('the last tab chosen while ui.v1 is being read wins, also when it is the default one', async () => {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ storageGet: () => new Promise((resolve) => (answer = resolve)) })
+  const [decisions, board] = p.root.byRole('tab')
+  board.click()
+  decisions.click()
+  await p.clock.advance(0)
+  answer({ ...UI, tab: 'flows', collapsed: ['g'] })
+  await p.clock.advance(0)
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+  assert.deepEqual(p.storageSets.at(-1), { ...UI, collapsed: ['g'] })
+})
+
+test('choosing the tab already shown counts as a choice, while ui.v1 is being read and after that failed', async () => {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ storageGet: () => new Promise((resolve) => (answer = resolve)) })
+  p.root.byRole('tab')[0].click()
+  answer({ ...UI, tab: 'flows' })
+  await p.clock.advance(0)
+  assert.equal(p.shownPanel().id, 'panel-decisions')
+
+  let reads = 0
+  const q = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return { ...UI, tab: 'flows' }
+    },
+  })
+  q.root.byRole('tab')[0].click()
+  await q.clock.advance(0)
+  assert.equal(q.shownPanel().id, 'panel-decisions')
+  assert.deepEqual(q.storageSets, [UI])
+})
+
+test('a ui.v1 of a newer schema found on the second read is not overwritten either', async () => {
+  let reads = 0
+  const p = await open({
+    storageGet: async () => {
+      if (++reads === 1) throw refused('unavailable')
+      return { ...UI, schema: 2, tab: 'flows' }
+    },
+  })
+  for (const tab of [1, 2]) {
+    p.root.byRole('tab')[tab].click()
+    await p.clock.advance(0)
+  }
+  assert.equal(p.shownPanel().id, 'panel-flows')
+  assert.deepEqual(p.storageSets, [])
 })
 
 test('the panels sum up what the snapshot has, or say there is nothing', async () => {
