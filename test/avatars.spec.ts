@@ -975,5 +975,16 @@ test('AC-4: no mascot or uploaded picture is in the repository', () => {
     'docs/screenshots/board-narrow-dark.png', 'docs/screenshots/board-wide-light.png',
     'docs/screenshots/decisions-light.png', 'docs/screenshots/flows-dark.png',
   ]
-  assert.deepEqual(files.filter((f) => /\.(?:svg|png|webp|jpe?g|gif)$/i.test(f) && !demoScreens.includes(f)), [])
+  const refused = (paths: string[]) => paths.filter((f) => /\.(?:svg|png|webp|jpe?g|gif|bmp|avif|ico|tiff?|heic|heif|jfif)$/i.test(f) && !demoScreens.includes(f))
+  assert.deepEqual(refused(files), [])
+
+  const pictures = [
+    ...['svg', 'png', 'webp', 'jpg', 'jpeg', 'gif', 'bmp', 'avif', 'ico', 'tif', 'tiff', 'heic', 'heif', 'jfif'].flatMap((type) =>
+      [`docs/portrait.${type}`, `src/panel/A1.${type.toUpperCase()}`, `docs/screenshots/extra.${type}`],
+    ),
+    'docs/icon.avif', 'docs/flows-dark.png', 'docs/screenshots/sub/flows-dark.png', 'docs/screenshots/Flows-dark.png',
+    'docs/screenshots/flows-dark.png.bmp',
+  ]
+  assert.deepEqual(refused([...files, ...demoScreens, ...pictures]), pictures)
+  assert.deepEqual(refused(['src/icons.ts', 'docs/ico.md', 'docs/bmp', 'demo/fixtures/hub.json']), [])
 })
