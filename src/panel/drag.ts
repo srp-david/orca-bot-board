@@ -38,15 +38,22 @@ export function hasStrip({ sections }: NarrowLayoutResult): boolean {
 }
 
 export function dropAt(source: DragSource, point: Point, scene: DropScene): Drop | null {
-  if (point.x < 0 || point.x > scene.result.width || point.y < 0) return null
-  return source.kind === 'bot' ? botDropAt(source, point, scene) : groupDropAt(source.groupId, point, scene)
+  if (!isIn({ x: 0, y: 0, width: scene.result.width, height: Infinity }, point)) return null
+  const refused = botsRefusingDrop(source, scene.view)
+  if (scene.result.nodes.some((n) => refused.has(n.botId) && isIn(n, point))) return null
+  return source.kind === 'bot' ? botDropAt(source, point, scene, refused) : groupDropAt(source.groupId, point, scene)
 }
 
-function botDropAt(source: DragSource & { kind: 'bot' }, point: Point, { result, view, layout }: DropScene): Drop | null {
+function isIn(box: Box, { x, y }: Point): boolean {
+  return x >= box.x && x <= box.x + box.width && y >= box.y && y < box.y + box.height
+}
+
+function botDropAt(
+  source: DragSource & { kind: 'bot' }, point: Point, { result, view, layout }: DropScene, refused: ReadonlySet<string>,
+): Drop | null {
   const { botId } = source
   const outline = outlineOf(result)
   if (!outline.has(botId) && !isUnplaced(view, botId)) return null
-  const refused = botsRefusingDrop(source, view)
 
   function drop(slot: Slot, mark: DropMark): Drop | null {
     if (slot.parentId !== null && refused.has(slot.parentId)) return null
@@ -58,18 +65,15 @@ function botDropAt(source: DragSource & { kind: 'bot' }, point: Point, { result,
     return { op: slotOp(botId, slot, view, layout), mark }
   }
 
-  if (point.y >= result.height) {
-    const onStrip = hasStrip(result) && point.y < result.height + STRIP_HEIGHT
-    return onStrip ? drop({ parentId: null, groupId: null }, { kind: 'strip' }) : null
-  }
-  const section = result.sections.find((s) => point.y >= s.y && point.y < s.y + s.height)
-  if (section === undefined || section.kind === 'unplaced') return null
-  const groupId = section.kind === 'group' ? section.id : null
-  const node = nodeNear(section, point)
-  if (node === null || point.y < section.y + section.headerHeight - HALF_GAP) {
-    return drop({ parentId: null, groupId }, { kind: 'box', x: 0, y: section.y, width: result.width, height: Math.max(section.headerHeight, LINE_HEIGHT) })
-  }
+  const strip = { x: 0, y: result.height, width: result.width, height: STRIP_HEIGHT }
+  if (hasStrip(result) && isIn(strip, point)) return drop({ parentId: null, groupId: null }, { kind: 'strip' })
 
+  const node = result.nodes.find((n) => isIn(withGaps(n), point))
+  if (node === undefined) {
+    const section = result.sections.find((s) => s.kind !== 'unplaced' && isIn(headOf(s, result), point))
+    if (section === undefined) return null
+    return drop({ parentId: null, groupId: section.kind === 'group' ? section.id : null }, { kind: 'box', ...headOf(section, result) })
+  }
   const place = outline.get(node.botId)
   if (place === undefined) return null
   const { x, y, width, height } = node
@@ -77,29 +81,41 @@ function botDropAt(source: DragSource & { kind: 'bot' }, point: Point, { result,
   const line = (lineY: number, of: Box): DropMark => ({ kind: 'line', x: of.x, y: lineY - LINE_HEIGHT / 2, width: of.width, height: LINE_HEIGHT })
   if (part < EDGE_PART) return drop({ ...place, before: node.botId }, line(y - HALF_GAP, node))
   if (part <= 1 - EDGE_PART) return drop({ parentId: node.botId, groupId: null }, { kind: 'box', x, y, width, height })
-  const firstChild = section.nodes.find((n) => outline.get(n.botId)?.parentId === node.botId)
+  const firstChild = result.nodes.find((n) => outline.get(n.botId)?.parentId === node.botId)
   if (firstChild !== undefined) return drop({ parentId: node.botId, groupId: null, before: firstChild.botId }, line(firstChild.y - HALF_GAP, firstChild))
   return drop({ ...place, before: place.siblings[place.siblings.indexOf(node.botId) + 1] ?? null }, line(y + height + HALF_GAP, node))
 }
 
-function nodeNear({ nodes }: LayoutSection, point: Point): LayoutNode | null {
-  const row = nodes.filter((n) => n.y - HALF_GAP <= point.y)
-  const y = row.length === 0 ? nodes[0]?.y : Math.max(...row.map((n) => n.y))
-  const [left, right] = nodes.filter((n) => n.y === y)
-  if (right === undefined) return left ?? null
-  return point.x < (left.x + left.width + right.x) / 2 ? left : right
+/** The box of a bot and its half of the gaps above and below. */
+function withGaps({ x, y, width, height }: LayoutNode): Box {
+  return { x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP }
+}
+
+/** A section's heading; without one, the room above its first bot. */
+function headOf({ y, headerHeight, nodes: [first] }: LayoutSection, { width }: NarrowLayoutResult): Box {
+  return headerHeight > 0 || first === undefined ? { x: 0, y, width, height: headerHeight } : { x: first.x, y, width: first.width, height: first.y - y }
 }
 
 function groupDropAt(groupId: string, point: Point, { result }: DropScene): Drop | null {
   const groups = result.sections.filter((s) => s.kind === 'group')
   const own = groups.findIndex((s) => s.id === groupId)
   const last = groups.at(-1)
-  if (own === -1 || last === undefined || point.y > last.y + last.height + OUTSIDE_GROUPS) return null
-  const others = groups.filter((s) => s.id !== groupId)
-  const index = others.filter((s) => s.y + s.height / 2 < point.y).length
+  if (own === -1 || last === undefined) return null
+  const across = (y: number, height: number): Box => ({ x: 0, y, width: result.width, height })
+  const gaps = groups.flatMap((s, i) => {
+    const half = s.headerHeight / 2
+    const below = 2 * HALF_GAP
+    return [
+      { before: i, boxes: [across(s.y, half)] },
+      { before: i + 1, boxes: [across(s.y + half, half), across(s.y + s.height - below, s === last ? below + OUTSIDE_GROUPS : below)] },
+    ]
+  })
+  const gap = gaps.find(({ boxes }) => boxes.some((box) => isIn(box, point)))
+  if (gap === undefined) return null
+  const { before } = gap
+  const index = before > own ? before - 1 : before
   if (index === own) return null
-  const next = others[index]
-  const y = next === undefined ? last.y + last.height : next.y
+  const y = groups[before]?.y ?? last.y + last.height
   return { op: { kind: 'groupMove', groupId, index }, mark: { kind: 'line', x: 0, y: y - LINE_HEIGHT / 2, width: result.width, height: LINE_HEIGHT } }
 }
 

@@ -266,6 +266,43 @@ test('pointercancel, Escape, locking and a drop on nothing end a drag without an
   }
 })
 
+test('a drop beside a bot, on an open card, or of a group on a dim bot asks for nothing', () => {
+  const unfolded = manual()
+  unfolded.groups[1].collapsed = false
+  const px = (value: string | undefined) => Number((value ?? '0px').replace('px', ''))
+  const boxOf = ({ style }: FakeElement) => ({ x: px(style.left), y: px(style.top), width: px(style.width), height: px(style.height) })
+  function dropped(handle: (p: Opened) => FakeElement, at: (p: Opened) => { x: number; y: number }) {
+    const p = open({ layout: unfolded, events: [{ type: 'bot.selected', botId: id('bot-d') }] })
+    p.document.width = 350
+    p.dispatch({ type: 'sheet.closed' })
+    const { x, y } = at(p)
+    const point = { clientX: 10 + x, clientY: 100 + y }
+    const drag = dragFrom(handle(p))
+    drag.to(point)
+    const marked = p.mark() !== null
+    const dim = refusedNames(p)
+    drag.up(point)
+    return { marked, dim, ops: p.ops }
+  }
+  const beside = dropped((p) => p.handle('bot-a'), (p) => {
+    const { x, y, width, height } = boxOf(p.node('bot-d'))
+    assert.equal(x + width, 322)
+    return { x: 349, y: y + height / 2 }
+  })
+  assert.deepEqual(beside, { marked: false, dim: ['bot-a', 'bot-e'], ops: [] })
+  const onCard = dropped((p) => p.handle('bot-a'), (p) => {
+    const { x, y, width } = boxOf(p.shown('bot-card')[0])
+    return { x: x + width / 2, y: y + p.document.cardHeight / 2 }
+  })
+  assert.deepEqual(onCard, { marked: false, dim: ['bot-a', 'bot-e'], ops: [] })
+  const onDim = dropped((p) => p.groupTools('운영').byClass('edit-handle')[0], (p) => {
+    const { x, y, width, height } = boxOf(p.node('bot-c'))
+    return { x: x + width / 2, y: y + height / 2 }
+  })
+  assert.ok(onDim.dim.includes('bot-c'))
+  assert.deepEqual([onDim.marked, onDim.ops], [false, []])
+})
+
 test('pressing a handle without moving selects the bot', () => {
   const p = open()
   const drag = dragFrom(p.handle('bot-a'))

@@ -24,13 +24,13 @@ function manual(change: Record<string, LayoutBot> = {}): Layout {
   }
 }
 
-function scene(layout: Layout, width = 300): DropScene {
+function scene(layout: Layout, width = 300, card: { botId: string; height: number } | null = null): DropScene {
   const { bots, graph, builtAt } = hub.snapshot
   const ids = bots.map((b) => b.id)
   const parent: Record<string, string | null> = Object.fromEntries(ids.map((botId) => [botId, null]))
   for (const e of graph.edges) if (e.primary) parent[e.to] = e.from
   const view = resolveBoard({ bots: ids, parent, edges: graph.edges }, layout, builtAt)
-  return { result: layoutNarrow(view, bots, { width }), view, layout }
+  return { result: layoutNarrow(view, bots, { width, card }), view, layout }
 }
 
 const bot = (name: string): DragSource => ({ kind: 'bot', botId: id(name) })
@@ -127,6 +127,78 @@ test('nothing goes to itself, under itself, onto an unplaced bot, outside, or wh
   assert.equal(opAt(s, bot('bot-a'), inNode(s, 'bot-b', 0.05)), null)
   assert.equal(opAt(s, bot('bot-b'), inNode(s, 'bot-a', 0.95)), null)
   assert.equal(opAt(s, { kind: 'bot', botId: '00000000-0000-4000-8000-0000000000ff' }, inNode(s, 'bot-a', 0.5)), null, 'a bot that went away')
+})
+
+test('beside a bot, left or right, is no place to drop: lines are there', () => {
+  const s = scene(manual(), 350)
+  for (const name of ['hub', 'bot-a', 'bot-b', 'bot-d']) {
+    const n = nodeIn(s, name)
+    for (const down of [0.05, 0.5, 0.95]) {
+      const y = n.y + n.height * down
+      const other = bot(name === 'bot-d' ? 'bot-a' : 'bot-d')
+      for (const x of [n.x - 1, n.x + n.width + 1, 349]) assert.equal(opAt(s, other, { x, y }), null, `${name} at ${x}`)
+      for (const x of [n.x, n.x + n.width]) assert.notEqual(opAt(s, other, { x, y }), null, `${name} at ${x}`)
+    }
+  }
+})
+
+test('the open card of a bot is no place to drop', () => {
+  for (const name of ['hub', 'bot-a', 'bot-d']) {
+    const s = scene(manual(), 350, { botId: id(name), height: 120 })
+    const card = s.result.card!
+    const other = bot(name === 'bot-d' ? 'bot-b' : 'bot-d')
+    for (const x of [card.x + 1, card.x + card.width / 2, card.x + card.width - 1]) {
+      for (const y of [card.y, card.y + 60, card.y + card.height]) assert.equal(opAt(s, other, { x, y }), null, name)
+    }
+  }
+})
+
+test('every bot of a row is a place of its own, three or more of them too, and not what is between them', () => {
+  const s = scene(manual())
+  const { result } = s
+  const left: Record<string, number> = { 'bot-a': 14, 'bot-b': 114, hub: 214 }
+  const nodes = result.nodes.map((n) => (nameOf(n.botId) in left ? { ...n, x: left[nameOf(n.botId)], y: 28, width: 80, height: 62 } : n))
+  const row: DropScene = {
+    ...s,
+    result: { ...result, nodes, sections: result.sections.map((g) => ({ ...g, nodes: nodes.filter((n) => n.sectionId === g.id) })) },
+  }
+  for (const [name, x] of Object.entries(left)) {
+    assert.deepEqual(opAt(row, bot('bot-d'), { x: x + 40, y: 59 }), under('bot-d', name))
+    assert.equal(opAt(row, bot('bot-d'), { x: x + 82, y: 59 }), null)
+  }
+})
+
+test('a group goes before or after another by its head, not by a bot, a card or a margin of it', () => {
+  const layout: Layout = { ...manual(), groups: ['g-1', 'g-2'].map((gid) => ({ id: gid, name: gid, collapsed: false })) }
+  const s = scene(layout, 350, { botId: id('hub'), height: 120 })
+  const group = (groupId: string): DragSource => ({ kind: 'group', groupId })
+  const [one, two] = s.result.sections
+  for (const [source, name] of [['g-1', 'bot-c'], ['g-2', 'hub'], ['g-2', 'bot-a'], ['g-2', 'bot-b']] as const) {
+    for (const down of [0, 0.3, 0.5, 0.7, 0.99]) assert.equal(opAt(s, group(source), inNode(s, name, down)), null, `${source} on ${name}`)
+    const n = nodeIn(s, name)
+    assert.equal(opAt(s, group(source), { x: n.x + n.width + 5, y: n.y + n.height / 2 }), null, `${source} beside ${name}`)
+  }
+  const card = s.result.card!
+  assert.equal(opAt(s, group('g-2'), { x: card.x + card.width / 2, y: card.y + card.height / 2 }), null)
+  assert.deepEqual(opAt(s, group('g-2'), { x: 40, y: one.y + 5 }), { kind: 'groupMove', groupId: 'g-2', index: 0 })
+  assert.deepEqual(opAt(s, group('g-1'), { x: 40, y: two.y + 20 }), { kind: 'groupMove', groupId: 'g-1', index: 1 })
+  assert.deepEqual(opAt(s, group('g-1'), { x: 40, y: two.y + two.height - 1 }), { kind: 'groupMove', groupId: 'g-1', index: 1 }, 'the gap after it')
+  assert.equal(opAt(s, group('g-1'), { x: 40, y: two.y + 5 }), null, 'where it is already')
+})
+
+test('a dim bot never takes a drop, of a bot or of a group', () => {
+  const layout: Layout = { ...manual(), groups: ['g-1', 'g-2'].map((gid) => ({ id: gid, name: gid, collapsed: false })) }
+  const s = scene(layout, 350, { botId: id('bot-a'), height: 120 })
+  const sources: DragSource[] = [...hub.snapshot.bots.map((b) => bot(b.name)), { kind: 'group', groupId: 'g-1' }, { kind: 'group', groupId: 'g-2' }]
+  for (const source of sources) {
+    const dim = s.result.nodes.filter((n) => botsRefusingDrop(source, s.view).has(n.botId))
+    assert.ok(dim.length > 0)
+    for (const n of dim) {
+      for (let x = n.x; x <= n.x + n.width; x += 7) {
+        for (let y = n.y; y < n.y + n.height; y += 3) assert.equal(opAt(s, source, { x, y }), null, `${JSON.stringify(source)} on ${nameOf(n.botId)}`)
+      }
+    }
+  }
 })
 
 test('a bot cannot be dropped on itself, on what is under it, or on an unplaced bot; a group on no bot', () => {
