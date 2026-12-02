@@ -19,6 +19,7 @@ import type {
   RawWorktreePs,
 } from './guards.ts'
 import { truncate } from '../shared/text.ts'
+import { correlateItems } from './correlate.ts'
 import { detectSignals, hasFailureAttention } from './signals.ts'
 
 // --- Input ----------------------------------------------------------------------------------
@@ -314,6 +315,14 @@ function buildItems(raw: RawInput, index: Index): Item[] {
     }
   }
   return items.sort(compareItems)
+}
+
+function withRelated(items: Item[], flows: Flow[]): Item[] {
+  const correlations = correlateItems(items, flows)
+  return items.map((item) => {
+    const found = correlations.get(item.uid)
+    return found === undefined ? item : { ...item, related: found.related, relatedConfidence: found.confidence }
+  })
 }
 
 // --- Agents and workers ---------------------------------------------------------------------
@@ -835,7 +844,7 @@ const SWEEP = new RegExp(String.raw`(https?://[^\s"'${'`'})\]<>\\]*)|${FILE_URL}
 const sweepText = (text: string): string => text.replace(SWEEP, (match, url: string | undefined) => url ?? hidePath(match))
 
 /**
- * Every string in the built Snapshot once more (design 11, 12.4). Each text was already cleaned on
+ * Every string in the built Snapshot, keys too, once more (design 11, 12.4). Each text was already cleaned on
  * its way in, so this finds nothing unless that cleaning missed a path; then the path still does
  * not reach the panel. Hiding only shortens text, so the size limit still holds.
  */
@@ -843,7 +852,7 @@ function sweep<T>(value: T): T {
   if (typeof value === 'string') return sweepText(value) as T
   if (Array.isArray(value)) return value.map(sweep) as T
   if (typeof value === 'object' && value !== null) {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, sweep(v)])) as T
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [sweepText(k), sweep(v)])) as T
   }
   return value
 }
@@ -855,6 +864,7 @@ function sweep<T>(value: T): T {
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
  * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  * `avatars` are the bots' pictures by key, never the pictures (#16); left out, every bot shows a letter.
+ * `correlateItems` links the items of one job (#19) and changes nothing else; left out, none are linked.
  */
 export function build(
   raw: RawInput,
@@ -863,7 +873,7 @@ export function build(
   prev: Snapshot | null,
   homeBotIds?: ReadonlySet<string>,
   avatars?: ReadonlyMap<string, BotAvatarMeta>,
-  options?: { staleNeedsYouMinutes?: number },
+  options?: { staleNeedsYouMinutes?: number; correlateItems?: boolean },
 ): Snapshot {
   const index = indexReads(raw)
   const items = buildItems(raw, index)
@@ -876,15 +886,17 @@ export function build(
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
     .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, primary: e.primary, lastAt: e.lastAt }))
 
+  const flows = buildFlows(raw, index)
+
   const full: Snapshot = {
     rev: prev === null ? 1 : prev.rev,
     builtAt: now,
     sources: buildSources(raw, index, items),
     bots,
-    items,
+    items: options?.correlateItems === true ? withRelated(items, flows) : items,
     agents,
     automations,
-    flows: buildFlows(raw, index),
+    flows,
     graph: { edges, structure: relations?.structure ?? 'flat' },
     signals,
     score: buildScore(items, agents, signals),

@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BotAvatarMeta } from '../src/avatars.ts'
 import { agentKey, build } from '../src/model/snapshot.ts'
-import type { Edge } from '../src/protocol.ts'
-import { loadRaw } from './snapshot-fixtures.ts'
+import type { Edge, Item, Snapshot } from '../src/protocol.ts'
+import { SCENARIOS, loadRaw, type Scenario } from './snapshot-fixtures.ts'
 
 test('a reply has detail only when the CLI gave one, and a decision without multi is single choice', () => {
   const { raw, baseTime } = loadRaw('hub')
@@ -243,4 +243,94 @@ test('a signal with no time of its own does not make the same reads new content'
   const first = build(raw, null, baseTime, null)
   assert.ok(first.signals.some((s) => s.kind === 'failed-worker' && s.since === baseTime))
   assert.equal(build(raw, null, baseTime + 1, first).rev, first.rev)
+})
+
+/** A demo whose items are linked by every kind of evidence that its size allows. */
+function linkedRaw(scenario: Scenario) {
+  const { raw, baseTime } = loadRaw(scenario)
+  const items = Object.values(raw.items!).flatMap((read) => read!.data!.items)
+  const open = items.filter((i) => ['needs_you', 'in_progress', 'waiting', 'planned'].includes(i.status))
+  for (const i of open.slice(0, 2)) i.links.push({ kind: 'pr', ref: 'https://example.test/pull/1', state: 'open', title: null, active: true })
+  for (const i of open.slice(1)) i.title = `${i.title} #${open[0]!.number}`
+  raw.inbox!.data!.messages[0]!.payload = JSON.stringify({ itemNumbers: open.map((i) => i.number) })
+  raw.inbox!.data!.messages[0]!.from_handle = 'term_unknown'
+  raw.inbox!.data!.messages[0]!.to_handle = 'term_unknown'
+  return { raw, baseTime, open }
+}
+
+const withLinks = { correlateItems: true }
+
+const linksOf = (snap: Snapshot) => snap.items.filter((i) => i.related.length > 0 || i.relatedConfidence !== undefined)
+
+/** All of it but the links. */
+const withoutLinks = (snap: Snapshot): Snapshot => ({
+  ...snap,
+  items: snap.items.map(({ relatedConfidence: _, ...item }) => ({ ...item, related: [] })),
+})
+
+test('AC-3: with correlateItems on, each linked item has its links and how sure each is; one with none has no confidence key', () => {
+  const { raw, baseTime, open } = linkedRaw('hub')
+  open[6]!.title = 'linked to nothing'
+  raw.inbox!.data!.messages[0]!.payload = JSON.stringify({ itemNumbers: [open[2]!.number, open[3]!.number] })
+  const built = new Map(build(raw, null, baseTime, null, undefined, undefined, withLinks).items.map((i) => [i.uid, i]))
+  const shown = (i: number) => built.get(open[i]!.uid)!
+  const uid = (i: number) => open[i]!.uid
+  assert.deepEqual(shown(1).related, [uid(0)])
+  assert.deepEqual(shown(1).relatedConfidence, { [uid(0)]: 'high' })
+  assert.deepEqual(shown(2).related, [uid(3), uid(0)])
+  assert.deepEqual(shown(2).relatedConfidence, { [uid(3)]: 'medium', [uid(0)]: 'low' })
+  assert.deepEqual(shown(0).related, [uid(1), ...[2, 3, 4, 5].map(uid).sort()])
+  assert.deepEqual(shown(6).related, [])
+  assert.equal(Object.hasOwn(shown(6), 'relatedConfidence'), false)
+})
+
+test('AC-1: without correlateItems, or with it off, no item has links, though the same reads would link some', () => {
+  for (const scenario of SCENARIOS) {
+    const { raw, baseTime } = linkedRaw(scenario)
+    const on = build(raw, null, baseTime, null, undefined, undefined, withLinks)
+    assert.ok(linksOf(on).length > 1, `${scenario} has links to show`)
+    const plain = JSON.stringify(build(raw, null, baseTime, null))
+    assert.deepEqual(linksOf(JSON.parse(plain) as Snapshot), [], scenario)
+    assert.equal(JSON.stringify(build(raw, null, baseTime, null, undefined, undefined, { correlateItems: false })), plain, scenario)
+    assert.equal(JSON.stringify(build(raw, null, baseTime, null, undefined, undefined, {})), plain, scenario)
+  }
+})
+
+test('AC-2: correlateItems changes the links alone: every count, the score and the signals are the same', () => {
+  for (const scenario of SCENARIOS) {
+    const { raw, baseTime } = linkedRaw(scenario)
+    const off = build(raw, null, baseTime, null)
+    const on = build(raw, null, baseTime, null, undefined, undefined, withLinks)
+    assert.deepEqual(on.score, off.score, scenario)
+    assert.deepEqual(on.bots.map((b) => b.counts), off.bots.map((b) => b.counts), scenario)
+    assert.deepEqual(on.signals, off.signals, scenario)
+    assert.equal(JSON.stringify(withoutLinks(on)), JSON.stringify(off), scenario)
+  }
+})
+
+test('a demo with no evidence at all is the same with correlateItems on', () => {
+  const { raw, baseTime } = loadRaw('flat')
+  assert.equal(JSON.stringify(build(raw, null, baseTime, null, undefined, undefined, withLinks)), JSON.stringify(build(raw, null, baseTime, null)))
+})
+
+test('links are content: the rev moves when they come or go, and stays while they are the same', () => {
+  const { raw, baseTime } = linkedRaw('hub')
+  const off = build(raw, null, baseTime, null)
+  const on = build(raw, null, baseTime, off, undefined, undefined, withLinks)
+  assert.equal(on.rev, off.rev + 1)
+  assert.equal(build(raw, null, baseTime + 1, on, undefined, undefined, withLinks).rev, on.rev)
+  assert.equal(build(raw, null, baseTime, on).rev, on.rev + 1)
+})
+
+test('AC-4: whatever the bots are called and do, the links are the same', () => {
+  const linked = (rename: (i: number) => { name: string; specialty: string }) => {
+    const { raw, baseTime } = linkedRaw('hub')
+    for (const [i, bot] of raw.bots!.data!.bots.entries()) Object.assign(bot, rename(i))
+    const links = (i: Item) => [i.uid, i.related, i.relatedConfidence]
+    return build(raw, null, baseTime, null, undefined, undefined, withLinks).items.map(links)
+  }
+  const names = ['hub', 'lead', 'manager', 'coordinator', 'planner', 'worker']
+  const before = linked((i) => ({ name: `x-${i}-q7`, specialty: '' }))
+  assert.deepEqual(linked((i) => ({ name: names[i]!, specialty: names[i]! })), before)
+  assert.deepEqual(linked((i) => ({ name: names[5 - i]!, specialty: 'reviews' })), before)
 })
