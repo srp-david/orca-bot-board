@@ -221,4 +221,6 @@ export const en: Record<MessageKey, string> = {
   'status.tooltipCliFailing': '{count} decisions waiting · cannot read the Orca CLI',
   'notify.title': 'Bot Board',
   'notify.one': '{bot} has a decision waiting over {minutes}m',
+  'notify.many': '{count} decisions waiting over {minutes}m ({bots})',
+  'notify.moreBots': '{bots} +{count}',
 }

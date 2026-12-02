@@ -7,6 +7,8 @@ import type { Clock } from './schedule/scheduler.ts'
 import type { WorkerSettings } from './settings.ts'
 import { t } from './shared/i18n/index.ts'
 
+const MAX_NAMED_BOTS = 3
+
 export type NotifySettings = Pick<WorkerSettings, 'notifyStaleDecisions' | 'demoData' | 'staleNeedsYouMinutes'>
 
 export type NotifierDeps = {
@@ -34,9 +36,15 @@ export function staleDecisions(snapshot: Snapshot, staleNeedsYouMinutes: number)
 }
 
 export function notificationOf(decisions: readonly StaleDecision[], bots: Snapshot['bots']): { title: string; body: string } {
-  const { item, minutes } = decisions[0]
-  const bot = bots.find((b) => b.id === item.botId)?.name ?? t('decisions.unknownBot')
-  return { title: t('notify.title'), body: t('notify.one', { bot, minutes }) }
+  const nameOf = new Map(bots.map((b) => [b.id, b.name]))
+  const names = [...new Set(decisions.map(({ item }) => nameOf.get(item.botId) ?? t('decisions.unknownBot')))]
+  const { minutes } = decisions[0]
+  const title = t('notify.title')
+  if (decisions.length === 1) return { title, body: t('notify.one', { bot: names[0], minutes }) }
+  const named = names.slice(0, MAX_NAMED_BOTS).join(', ')
+  const others = names.length - MAX_NAMED_BOTS
+  const told = others > 0 ? t('notify.moreBots', { bots: named, count: others }) : named
+  return { title, body: t('notify.many', { count: decisions.length, bots: told, minutes }) }
 }
 
 export function createNotifier({ host }: NotifierDeps): Notifier {

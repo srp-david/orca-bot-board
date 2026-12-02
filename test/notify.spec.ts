@@ -68,3 +68,68 @@ test('#20: a host that does not offer notifications is not asked', async () => {
   await n.notifier.check(hub(), settingsOf())
   assert.deepEqual(n.shown(), [])
 })
+
+test('#20 AC-2: decisions that are stale together are told of once, with each bot named once', async () => {
+  const n = start()
+  await n.notifier.check(hub(0, 14), settingsOf({ staleNeedsYouMinutes: 14 }))
+  assert.deepEqual(n.shown(), [{ title: '봇 보드', body: '결정 2건이 14분 넘게 기다리고 있습니다 (hub, bot-a)' }])
+
+  const sameBot = hub(0, 14)
+  sameBot.items = sameBot.items.map((i) => ({ ...i, botId: sameBot.bots[0]!.id }))
+  const m = start()
+  await m.notifier.check(sameBot, settingsOf())
+  assert.equal(m.shown()[0]!.body, '결정 2건이 14분 넘게 기다리고 있습니다 (hub)', 'the minutes it was judged by')
+})
+
+test('#20 AC-2: three bots are named, the others counted; English follows the language setting', async () => {
+  const all = async (minutes: number) => {
+    const n = start()
+    await n.notifier.check(hub(5 * MINUTE, minutes), settingsOf())
+    return n.shown()
+  }
+  assert.equal((await all(14))[0]!.body, '결정 3건이 14분 넘게 기다리고 있습니다 (hub, bot-a, bot-b)')
+  assert.equal((await all(5))[0]!.body, '결정 4건이 5분 넘게 기다리고 있습니다 (hub, bot-a, bot-b 외 1개)')
+  setLanguage('en')
+  assert.deepEqual(await all(5), [{ title: 'Bot Board', body: '4 decisions waiting over 5m (hub, bot-a, bot-b +1)' }])
+  assert.deepEqual(await all(45), [{ title: 'Bot Board', body: 'hub has a decision waiting over 45m' }])
+})
+
+test('#20 AC-4: a notification holds no word of an item, its question or its chat, whatever the bots are called', async () => {
+  for (const language of ['ko', 'en'] as const) {
+    setLanguage(language)
+    for (const minutes of [30, 5]) {
+      const snapshot = hub(5 * MINUTE, minutes)
+      snapshot.items = snapshot.items.map((i) => ({
+        ...i,
+        title: 'SECRET title',
+        chat: { ...i.chat, title: 'SECRET chat' },
+        question: i.question && {
+          ...i.question,
+          text: 'SECRET text',
+          gist: 'SECRET gist',
+          decisions: [{ question: 'SECRET choice', replies: [{ label: 'SECRET label', recommended: true }], multi: false }],
+        },
+        wait: { text: 'SECRET wait', at: T0 },
+      }))
+      snapshot.bots = snapshot.bots.map((b) => ({ ...b, name: `{count} $& ${b.name}`, specialty: 'SECRET specialty', lastSaid: 'SECRET said' }))
+      const n = start()
+      await n.notifier.check(snapshot, settingsOf())
+      const { title, body } = n.shown()[0]!
+      assert.ok(!`${title}${body}`.includes('SECRET'), body)
+      assert.ok(body.includes('{count} $& hub'), 'the name as it is')
+      assert.deepEqual(Object.keys(n.shown()[0]!), ['title', 'body'])
+    }
+  }
+})
+
+test('#20 AC-4: a bot that is not on the board is unknown, named once', async () => {
+  const snapshot = hub(0, 14)
+  snapshot.bots = []
+  const n = start()
+  await n.notifier.check(snapshot, settingsOf())
+  assert.equal(n.shown()[0]!.body, '결정 2건이 14분 넘게 기다리고 있습니다 (알 수 없는 봇)')
+  snapshot.signals = snapshot.signals.filter((s) => s.kind !== 'stale-needs-you' || s.itemUid === snapshot.items[0]!.uid)
+  const m = start()
+  await m.notifier.check(snapshot, settingsOf())
+  assert.equal(m.shown()[0]!.body, '알 수 없는 봇의 결정이 14분 넘게 기다리고 있습니다')
+})
