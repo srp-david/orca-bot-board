@@ -90,24 +90,24 @@ function createMail(document: Document, navigate: Navigate) {
   const arrow = element(document, 'span', { className: 'flow-arrow', text: '→' })
   const to = createParty(document, 'flow-to', navigate)
   const kind = span('badge flow-kind')
+  const subject = span('flow-subject')
+  const firstLine = span('flow-first')
   const items = span('item-number')
   const time = span('row-time')
-  const head = element(document, 'div', { className: 'row-head' }, [from.el, arrow, to.el, kind, items, time])
-  const subject = element(document, 'p', { className: 'flow-subject' })
-  const firstLine = element(document, 'p', { className: 'flow-first' })
+  const fields = [from.el, arrow, to.el, kind, subject, firstLine, items, time]
   return {
-    el: element(document, 'li', { className: 'row flow-mail' }, [head, subject, firstLine]),
+    el: element(document, 'li', { className: 'row flow-mail' }, fields),
     update(flow: Flow, bots: Bots, now: number) {
       from.update(flow.from, bots)
       to.update(flow.to, bots)
       setText(kind, t(`flows.kind.${flow.kind}`))
-      setText(items, flow.itemNumbers.map((n) => `#${n}`).join(' '))
-      items.hidden = flow.itemNumbers.length === 0
-      setText(time, timeAgo(Math.max(0, now - flow.at)))
       setText(subject, flow.subject)
       subject.hidden = flow.subject === ''
       setText(firstLine, flow.firstLine)
       firstLine.hidden = flow.firstLine === ''
+      setText(items, flow.itemNumbers.map((n) => `#${n}`).join(' '))
+      items.hidden = flow.itemNumbers.length === 0
+      setText(time, timeAgo(Math.max(0, now - flow.at)))
     },
   }
 }

@@ -6,6 +6,7 @@ import { initialState, reduce, type PanelState } from '../src/panel/store.ts'
 import { createFlows } from '../src/panel/views/flows.ts'
 import type { Flow, NavigateTarget, Party, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
+import { cssRules, readRepoFile } from './guards.ts'
 import { FakeDocument, asDocument, asFake, type FakeElement } from './panel-fakes.ts'
 import { HOUR, MINUTE, SECOND } from './schedule-fakes.ts'
 import { expectedPath } from './snapshot-fixtures.ts'
@@ -47,7 +48,26 @@ test('AC-1: a line has who sent it, who it is for, its kind, its subject, its fi
   const p = open(stateWith([
     mail('1', A, HUB, { subject: '환경 검증', firstLine: '환경을 고르는 중입니다.', at: AT - 3 * MINUTE, itemNumbers: [42, 7] }),
   ]))
-  assert.deepEqual(p.lines().map((l) => l.visibleText()), ['bot-a → hub 보고 #42 #7 3분 전 환경 검증 환경을 고르는 중입니다.'])
+  assert.deepEqual(p.lines().map((l) => l.visibleText()), ['bot-a → hub 보고 환경 검증 환경을 고르는 중입니다. #42 #7 3분 전'])
+})
+
+test('AC-1: all there is of a mail stands in the one flex row of its line, which wraps only what does not fit', () => {
+  const p = open(stateWith([mail('1', A, HUB, { subject: 'S', firstLine: 'F', itemNumbers: [42] })]))
+  const [line] = p.lines()
+  assert.deepEqual(line.children.map((c) => [c.tagName, c.visibleText()]), [
+    ['SPAN', 'bot-a'], ['SPAN', '→'], ['SPAN', 'hub'], ['SPAN', '보고'], ['SPAN', 'S'], ['SPAN', 'F'], ['SPAN', '#42'], ['SPAN', '1분 전'],
+  ])
+  assert.deepEqual(line.children.map((c) => c.className), [
+    'flow-from', 'flow-arrow', 'flow-to', 'badge flow-kind', 'flow-subject', 'flow-first', 'item-number', 'row-time',
+  ])
+
+  const rules = cssRules(readRepoFile('src/panel/panel.css')).map((r) => ({ ...r, selectors: r.selector.split(',').map((x) => x.trim()) }))
+  const declared = (selector: string) => rules.filter((r) => r.media === null && r.selectors.includes(selector)).map((r) => r.declarations).join(';')
+  assert.match(declared('.flow-mail'), /(^|;)\s*display:\s*flex\s*;/)
+  assert.match(declared('.flow-mail'), /(^|;)\s*flex-wrap:\s*wrap\s*;/)
+  for (const selector of ['.flow-subject', '.flow-first']) assert.match(declared(selector), /(^|;)\s*min-width:\s*0\s*;/, selector)
+  const ofMail = rules.filter((r) => /\.flow-(mail|from|arrow|to|kind|subject|first)/.test(r.selector)).map((r) => r.declarations).join(';')
+  assert.doesNotMatch(ofMail, /flex-direction|flex-basis|display:\s*(block|grid)|(^|;)\s*(flex|width):/, 'nothing gives a field a line of its own')
 })
 
 test('AC-1: each kind of mail has its name', () => {
@@ -73,7 +93,7 @@ test('AC-1: who is not a bot is told by kind, and is no button', () => {
 
 test('AC-1: an empty subject or first line takes no line, and mail stays in the order it came in', () => {
   const p = open(stateWith([mail('new', A, HUB, { firstLine: '' }), mail('old', B, HUB, { subject: '', itemNumbers: [] })]))
-  assert.deepEqual(p.lines().map((l) => l.visibleText()), ['bot-a → hub 보고 1분 전 subject new', 'bot-b → hub 보고 1분 전 first line old'])
+  assert.deepEqual(p.lines().map((l) => l.visibleText()), ['bot-a → hub 보고 subject new 1분 전', 'bot-b → hub 보고 first line old 1분 전'])
 })
 
 test('AC-1: the time counts on, and a clock a little behind never shows the future', () => {

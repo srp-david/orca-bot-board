@@ -762,9 +762,9 @@ test('the board is placed again when the panel is resized, until the panel is cl
 test('#12: the flows tab shows the recent mail, and its time and summary count on while the panel is drawn', async () => {
   const p = await open({ ui: { ...UI, tab: 'flows' } })
   const text = () => p.shownPanel().visibleText()
-  assert.match(text(), /^지난 1시간: 위임 5 · 질의 0 · 보고 3 · 완료 1 bot-c → hub 보고 4분 전 .* 최근 9건 기준$/)
+  assert.match(text(), /^지난 1시간: 위임 5 · 질의 0 · 보고 3 · 완료 1 bot-c → hub 보고 통합 확인 진행 보고 체크리스트 질문을 올렸습니다\. 4분 전 .* 최근 9건 기준$/)
   await p.clock.advance(60 * SECOND)
-  assert.match(text(), /bot-c → hub 보고 5분 전/)
+  assert.match(text(), /bot-c → hub 보고 통합 확인 진행 보고 체크리스트 질문을 올렸습니다\. 5분 전/)
   await p.clock.advance(20 * 60 * SECOND)
   assert.match(text(), /^지난 1시간: 위임 4 · /)
 })

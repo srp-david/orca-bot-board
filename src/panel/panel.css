@@ -768,6 +768,18 @@ button:hover {
   margin-top: 6px;
 }
 
+.flow-mail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+}
+
+.flow-subject,
+.flow-first {
+  min-width: 0;
+}
+
 .flow-arrow,
 .flow-first,
 .flow-mail .item-number {
