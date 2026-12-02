@@ -1,7 +1,7 @@
 // SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
 // Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
 import type { BotAvatarMeta } from '../avatars.ts'
-import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Signal, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
+import type { Agent, Automation, Bot, CorrelationConfidence, Edge, Flow, Item, Party, Score, Signal, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
 import type {
   RawAutomationsList,
   RawBotChat,
@@ -736,6 +736,51 @@ function dropOrder<T>(list: readonly T[], compare: (a: T, b: T) => number, keep:
   return [...list.keys()].filter((i) => !keep(list[i])).sort((a, b) => compare(list[a], list[b]) || a - b)
 }
 
+function keepLinks(item: Item, keep: (uid: string) => boolean): Item {
+  const { relatedConfidence, ...rest } = item
+  if (relatedConfidence === undefined) return item
+  const related = item.related.filter(keep)
+  if (related.length === 0) return { ...rest, related }
+  return { ...rest, related, relatedConfidence: Object.fromEntries(related.map((uid) => [uid, relatedConfidence[uid]])) }
+}
+
+const CUT_FIRST: readonly CorrelationConfidence[] = ['low', 'medium', 'high']
+
+/**
+ * Drops links until the JSON fits: the least sure first, then those of the item with the oldest
+ * activity. A link goes from both of its items. Its share of the JSON is its uid in `related` and its
+ * entry in `relatedConfidence`, each with a comma, or with that whole key when it is the item's last;
+ * so `size` stays exact without serializing again.
+ */
+function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size: number } {
+  const byUid = new Map(snapshot.items.map((i) => [i.uid, i]))
+  const links = [...byUid.values()]
+    .flatMap((a) => Object.entries(a.relatedConfidence ?? {}).flatMap(([uid, confidence]) => {
+      const b = byUid.get(uid)
+      return b === undefined || a.uid > uid ? [] : [{ a, b, confidence, at: Math.min(a.lastActivityAt, b.lastActivityAt) }]
+    }))
+    .sort((x, y) => CUT_FIRST.indexOf(x.confidence) - CUT_FIRST.indexOf(y.confidence) || x.at - y.at)
+  const dropped = new Map<string, Set<string>>()
+  for (const { a, b, confidence } of links) {
+    if (size <= MAX_SNAPSHOT_BYTES) break
+    for (const [item, uid] of [[a, b.uid], [b, a.uid]] as const) {
+      const gone = dropped.get(item.uid) ?? new Set()
+      dropped.set(item.uid, gone)
+      const between = item.related.length - gone.size > 1 ? ',,' : ',"relatedConfidence":{}'
+      size -= utf8Length(`${JSON.stringify([uid]).slice(1, -1)}${JSON.stringify({ [uid]: confidence }).slice(1, -1)}${between}`)
+      gone.add(uid)
+    }
+  }
+  if (dropped.size === 0) return { snapshot, size }
+  return { snapshot: { ...snapshot, items: snapshot.items.map((i) => keepLinks(i, (uid) => !dropped.get(i.uid)?.has(uid))) }, size }
+}
+
+/** An item that was cut has no chip on those that are left. */
+function withoutLostLinks(snapshot: Snapshot): Snapshot {
+  const uids = new Set(snapshot.items.map((i) => i.uid))
+  return { ...snapshot, items: snapshot.items.map((i) => keepLinks(i, (uid) => uids.has(uid))) }
+}
+
 /** The length a needs-you question is cut to when nothing else is left to drop. */
 const SHORT_QUESTION = 400
 
@@ -767,7 +812,8 @@ function shortenQuestions(snapshot: Snapshot, size: number): { snapshot: Snapsho
 }
 
 /**
- * Design 5.1: over the limit, drop the oldest flows, then agents (idle before working, oldest
+ * Design 5.1: over the limit, drop links between items first, so that nothing else goes that would
+ * stay without them. Then drop the oldest flows, then agents (idle before working, oldest
  * first), then automations (turned off before on, oldest last run first), then items that do not
  * need you (oldest first). Needs-you items are never dropped: when only they are left, their
  * questions are cut to 400 code points, oldest first. Last go the oldest signals, all but those of
@@ -779,6 +825,7 @@ function fitToSize(snapshot: Snapshot): Snapshot {
   if (state.size <= MAX_SNAPSHOT_BYTES) return snapshot
   const since = (a: Agent) => a.since ?? -Infinity
   const lastRun = (a: Automation) => a.lastRunAt ?? -Infinity
+  state = dropLinks(state.snapshot, state.size)
   state = cut(state.snapshot, state.size, 'flows', [...state.snapshot.flows.keys()].reverse())
   state = cut(state.snapshot, state.size, 'agents', dropOrder(state.snapshot.agents, (a, b) =>
     Number(a.state === 'working') - Number(b.state === 'working') || since(a) - since(b)))
@@ -786,6 +833,7 @@ function fitToSize(snapshot: Snapshot): Snapshot {
     Number(a.enabled) - Number(b.enabled) || lastRun(a) - lastRun(b)))
   state = cut(state.snapshot, state.size, 'items', dropOrder(state.snapshot.items, (a, b) =>
     a.lastActivityAt - b.lastActivityAt, (i) => i.status === 'needs_you'))
+  if (state.snapshot.truncated.items) state.snapshot = withoutLostLinks(state.snapshot)
   state = shortenQuestions(state.snapshot, state.size)
   state = cut(state.snapshot, state.size, 'signals', dropOrder(state.snapshot.signals, (a, b) =>
     a.since - b.since, (s) => s.kind === 'stale-needs-you'))
