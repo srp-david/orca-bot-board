@@ -96,16 +96,20 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
   }
 
   const signal = new AbortController().signal
+  const handle = async (name: string, input?: unknown) => {
+    const handler = handlers.get(name)
+    if (!handler) throw Object.assign(new Error(`unknown_method: ${name}`), { code: 'unknown_method' })
+    return await handler(input, { panel: { id: 'frame-1', surface: 'panel', contributionId: 'board' }, signal })
+  }
   return {
     orca,
     calls,
     posts,
     logs,
     storage,
+    handle,
     async request(name: string, input?: unknown) {
-      const handler = handlers.get(name)
-      if (!handler) throw Object.assign(new Error(`unknown_method: ${name}`), { code: 'unknown_method' })
-      const answer = await handler(input, { panel: { id: 'frame-1', surface: 'panel', contributionId: 'board' }, signal })
+      const answer = await handle(name, input)
       sameAfterJson(answer, `answer of ${name}`)
       return answer
     },

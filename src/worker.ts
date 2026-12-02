@@ -12,7 +12,7 @@ import type { Snapshot } from './protocol.ts'
 import { createRawCollector, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
-import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, workerError, type Tier } from './requests.ts'
+import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { readSettings, resolveLanguage, type WorkerSettings } from './settings.ts'
@@ -107,6 +107,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const { clock, reader: makeReader, loadDemo, locale, relationsSource } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
+  const post = (event: string, payload: object) => orca.panels.post(event, toJson(payload))
 
   const refuseWhileStopping = (): void => {
     if (current.stopping) throw workerError('unavailable', 'unavailable: worker is shutting down')
@@ -115,7 +116,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   let snapshot: Snapshot = build({}, null, clock.now(), null)
 
   const unsubscribe = store.onChange((layout) => {
-    orca.panels.post('layout.changed', { rev: layout.rev })
+    post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
 
@@ -141,7 +142,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
         }
         throw workerError('invalid_params', `${res.reason}: layout edit rejected`)
       }
-      return { layout: res.layout }
+      return toJson({ layout: res.layout })
     }),
   )
 
@@ -151,7 +152,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : relationsSource
   const collector = createRawCollector()
   const presence = createPresence(clock)
-  const progress = createRefreshProgress((p) => orca.panels.post('refresh.progress', p))
+  const progress = createRefreshProgress((p) => post('refresh.progress', p))
 
   const statusBar = createStatusBar(async (view) => {
     if (!orca.host.has('statusBar.update')) return
@@ -180,7 +181,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const publish = (next: Snapshot) => {
     const changed = next.rev !== snapshot.rev
     snapshot = next
-    if (changed) orca.panels.post('snapshot.changed', { rev: next.rev })
+    if (changed) post('snapshot.changed', { rev: next.rev })
     void statusBar.show(snapshot)
   }
   void statusBar.show(snapshot)

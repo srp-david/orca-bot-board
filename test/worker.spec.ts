@@ -263,6 +263,31 @@ test('AC-5: snapshot.changed is posted when the rev moves, never for the same re
   assert.equal(m.host.postsOf('snapshot.changed').length, revs.length)
 })
 
+test('AC-5: every answer and every post has been through JSON once', async (t) => {
+  const parsed = new WeakSet<object>()
+  const parse = JSON.parse
+  t.mock.method(JSON, 'parse', (text: string) => {
+    const value = parse(text) as unknown
+    if (typeof value === 'object' && value !== null) parsed.add(value)
+    return value
+  })
+  const m = await mount()
+  m.host.orca.panels.post = (event, payload) => {
+    assert.ok(parsed.has(payload as object), `post ${event}`)
+    m.host.posts.push({ event, payload })
+  }
+  const answers: [string, unknown][] = [
+    ['presence.report', { panelId: 'frame-1' }], ['snapshot.get', undefined], ['layout.get', undefined], ['refresh.now', undefined],
+    ['layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } }],
+  ]
+  for (const [name, input] of answers) assert.ok(parsed.has((await m.host.handle(name, input)) as object), name)
+  await visibleFor(m, 2 * MINUTE)
+  const { rev } = (await m.host.request('snapshot.get')) as { rev: number }
+  const unchanged = (await m.host.handle('snapshot.get', { haveRev: rev })) as object
+  assert.deepEqual([unchanged, parsed.has(unchanged)], [{ rev, unchanged: true }, true], 'unchanged')
+  assert.deepEqual([...new Set(m.host.posts.map((p) => p.event))].sort(), ['layout.changed', 'refresh.progress', 'snapshot.changed'])
+})
+
 test('AC-6: what the Scheduler reads becomes the Snapshot the demo data would give', async () => {
   const m = await mount()
   await visibleFor(m, 15 * MINUTE)

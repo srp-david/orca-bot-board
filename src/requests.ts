@@ -70,7 +70,7 @@ export function handleSnapshotGet(input: unknown, deps: SnapshotDeps): SnapshotA
     throw invalid('haveRev is not a whole number of 0 or more')
   }
   const snapshot = deps.current()
-  if (haveRev === snapshot.rev) return { rev: snapshot.rev, unchanged: true }
+  if (haveRev === snapshot.rev) return toJson({ rev: snapshot.rev, unchanged: true })
   return toJson({ rev: snapshot.rev, snapshot })
 }
 
