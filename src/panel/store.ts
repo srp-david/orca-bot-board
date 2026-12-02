@@ -29,7 +29,7 @@ export type PanelSettings = { language: 'ko' | 'en' | 'auto'; animations: 'syste
 
 export const DEFAULT_SETTINGS: PanelSettings = { language: 'ko', animations: 'system', visibleSeconds: 20 }
 
-export type Connection = 'starting' | 'connected' | 'waiting'
+export type Connection = 'starting' | 'connected' | 'unreachable'
 
 export type PanelState = {
   connection: Connection
@@ -39,7 +39,7 @@ export type PanelState = {
   ui: UiState
   boardFilter: BoardFilter
   progress: { done: number; total: number } | null
-  refusedAt: number | null
+  refreshRefusedAt: number | null
   /** A layout edit (#15) that could not be saved. */
   saveFailed: boolean
   firstFailedAt: Partial<Record<SourceKind, number>>
@@ -68,7 +68,7 @@ export function initialState(): PanelState {
     ui: DEFAULT_UI,
     boardFilter: null,
     progress: null,
-    refusedAt: null,
+    refreshRefusedAt: null,
     saveFailed: false,
     firstFailedAt: {},
   }
@@ -79,7 +79,7 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
     case 'connected':
       return { ...state, connection: 'connected' }
     case 'lost':
-      return { ...state, connection: 'waiting', progress: null }
+      return { ...state, connection: 'unreachable', progress: null }
     case 'snapshot.received':
       return {
         ...state,
@@ -93,25 +93,25 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
     case 'progress':
       return { ...state, progress: event.done < event.total ? { done: event.done, total: event.total } : null }
     case 'refresh.refused':
-      return { ...state, refusedAt: event.at }
+      return { ...state, refreshRefusedAt: event.at }
     case 'settings.changed':
       return { ...state, settings: event.settings }
     case 'save.changed':
       return { ...state, saveFailed: event.failed }
     case 'ui.restored':
-      return { ...state, ui: withChanges(event.ui, changedFromDefault(state.ui)) }
+      return { ...state, ui: sameUnlessChanged(event.ui, changedFromDefault(state.ui)) }
     case 'tab.selected':
-      return { ...state, ui: withChanges(state.ui, { tab: event.tab }) }
+      return { ...state, ui: sameUnlessChanged(state.ui, { tab: event.tab }) }
     case 'score.picked':
       return event.target.kind === 'needsYou'
-        ? { ...state, ui: withChanges(state.ui, { tab: 'decisions' }), boardFilter: null }
-        : { ...state, ui: withChanges(state.ui, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
+        ? { ...state, ui: sameUnlessChanged(state.ui, { tab: 'decisions' }), boardFilter: null }
+        : { ...state, ui: sameUnlessChanged(state.ui, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
     case 'filter.cleared':
       return { ...state, boardFilter: null }
   }
 }
 
-function withChanges(ui: UiState, changes: Partial<UiState>): UiState {
+function sameUnlessChanged(ui: UiState, changes: Partial<UiState>): UiState {
   const same = Object.entries(changes).every(([key, value]) => ui[key as keyof UiState] === value)
   return same ? ui : { ...ui, ...changes }
 }
@@ -137,7 +137,7 @@ const JUST_READ_MS = 3_000
 
 /** What stands by the refresh button (design 8.4). */
 export function updatedView(state: PanelState, now: number): Updated {
-  if (state.refusedAt !== null && now - state.refusedAt < JUST_READ_MS) return { kind: 'justRead' }
+  if (state.refreshRefusedAt !== null && now - state.refreshRefusedAt < JUST_READ_MS) return { kind: 'justRead' }
   if (state.progress !== null) return { kind: 'progress', ...state.progress }
   const readAt = (state.snapshot?.sources ?? []).flatMap((s) => s.lastOkAt ?? [])
   return readAt.length === 0 ? { kind: 'unread' } : { kind: 'ago', ms: Math.max(0, now - Math.max(...readAt)) }
@@ -154,7 +154,7 @@ const isFailing = (s: SourceStatus): boolean => !s.ok && s.error !== null
 
 /** The one line worth showing (design 11), most important first; null keeps the header quiet. */
 export function headerNotice(state: PanelState, now: number): Notice | null {
-  if (state.connection === 'waiting') return { kind: 'waiting' }
+  if (state.connection === 'unreachable') return { kind: 'waiting' }
   const failing = (state.snapshot?.sources ?? []).filter(isFailing)
   const anyWith = (code: string) => failing.some((s) => s.error?.code === code)
   if (anyWith('not_found')) return { kind: 'cliNotFound' }

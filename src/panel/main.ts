@@ -36,7 +36,6 @@ const RETRY_MAX_MS = 30_000
 
 export function bootPanel(env: PanelEnv): Panel {
   const { orca, document } = env
-  const disposables: Disposable[] = []
   let disposed = false
   let state = initialState()
 
@@ -44,7 +43,7 @@ export function bootPanel(env: PanelEnv): Panel {
   const scoreboard = createScoreboard(document, (target) => dispatch({ type: 'score.picked', target }))
   const header = createHeader(document, {
     selectTab: (tab) => dispatch({ type: 'tab.selected', tab }),
-    refresh: () => void refresh(),
+    refresh: () => void worker.refresh(),
   })
   const tabPanels = createTabPanels(document, () => dispatch({ type: 'filter.cleared' }))
   document.body.append(scoreboard.el, header.el, ...tabPanels.els)
@@ -64,18 +63,6 @@ export function bootPanel(env: PanelEnv): Panel {
     render()
   }
 
-  let settingsRead = false
-  let settingsTurn = 0
-
-  async function readSettings() {
-    settingsRead = false
-    const turn = ++settingsTurn
-    const settings = parseSettings(await orca.settings.get())
-    if (disposed || turn !== settingsTurn) return
-    settingsRead = true
-    applySettings(settings)
-  }
-
   function applySettings(settings: PanelSettings) {
     const language = screenLanguage(settings.language, orca.locale)
     setLanguage(language)
@@ -84,21 +71,108 @@ export function bootPanel(env: PanelEnv): Panel {
     dispatch({ type: 'settings.changed', settings })
   }
 
-  disposables.push(orca.settings.onDidChange(() => void readSettings().catch(scheduleRetry)))
+  const settings = followSettings(orca.settings, applySettings, () => worker.retryLater())
+  const worker = linkWorker(env, { state: () => state, dispatch, ensureSettings: settings.ensureApplied })
+
+  applySettings(state.settings)
+  void uiStorage.load().then((ui) => dispatch({ type: 'ui.restored', ui }))
+  void worker.connect()
+  const ticking = tickWhileDrawn(env, () => {
+    worker.reportWhenDue()
+    render()
+  })
+
+  return {
+    state: () => state,
+    dispatch,
+    dispose() {
+      disposed = true
+      for (const part of [settings, worker, ticking]) part.dispose()
+    },
+  }
+}
+
+type SettingsFollower = Disposable & {
+  ensureApplied(): Promise<void>
+}
+
+function followSettings(
+  api: PanelEnv['orca']['settings'],
+  apply: (settings: PanelSettings) => void,
+  failed: () => void,
+): SettingsFollower {
+  let disposed = false
+  let applied = false
+  let turn = 0
+
+  async function read() {
+    applied = false
+    const mine = ++turn
+    const settings = parseSettings(await api.get())
+    if (disposed || mine !== turn) return
+    applied = true
+    apply(settings)
+  }
+
+  const subscription = api.onDidChange(() => void read().catch(failed))
+  return {
+    ensureApplied: async () => {
+      if (!applied) await read()
+    },
+    dispose() {
+      disposed = true
+      subscription.dispose()
+    },
+  }
+}
+
+function tickWhileDrawn(env: PanelEnv, onTick: () => void): Disposable {
+  let disposed = false
+  let timer: unknown = null
+
+  // Orca does not say whether a panel is shown; a hidden one gets no animation frames (design 8.5).
+  // So the next tick is set from a frame only, and everything stops with the frames.
+  function onFrame() {
+    if (disposed) return
+    onTick()
+    timer = env.setTimeout(() => env.requestAnimationFrame(onFrame), TICK_MS)
+  }
+
+  env.requestAnimationFrame(onFrame)
+  return {
+    dispose() {
+      disposed = true
+      if (timer !== null) env.clearTimeout(timer)
+    },
+  }
+}
+
+type WorkerLink = Disposable & {
+  connect(): Promise<void>
+  retryLater(): void
+  refresh(): Promise<void>
+  reportWhenDue(): void
+}
+
+type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
+
+function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps): WorkerLink {
+  const { plugin } = env.orca
+  const disposables: Disposable[] = []
+  let disposed = false
 
   /** A worker that started again counts revs from 1: a rev from before it says nothing. */
   let haveRev: number | null = null
 
-  const pullSnapshot = singleFlight(async () => {
-    const answer = await orca.plugin.request('snapshot.get', haveRev === null ? {} : { haveRev })
-    const snapshot = snapshotIn(answer)
+  const pullSnapshot = coalesced(async () => {
+    const snapshot = snapshotIn(await plugin.request('snapshot.get', haveRev === null ? {} : { haveRev }))
     if (snapshot === null) return
     haveRev = snapshot.rev
     dispatch({ type: 'snapshot.received', snapshot, at: env.now() })
   })
 
-  const pullLayout = singleFlight(async () => {
-    const layout = (await orca.plugin.request('layout.get')) as unknown as Layout
+  const pullLayout = coalesced(async () => {
+    const layout = (await plugin.request('layout.get')) as unknown as Layout
     dispatch({ type: 'layout.received', layout })
   })
 
@@ -106,7 +180,7 @@ export function bootPanel(env: PanelEnv): Panel {
   let retry: unknown = null
   let retryMs = RETRY_FIRST_MS
 
-  function scheduleRetry() {
+  function retryLater() {
     if (disposed || connecting || retry !== null) return
     retry = env.setTimeout(() => void connect(), retryMs)
     retryMs = Math.min(RETRY_MAX_MS, retryMs * 2)
@@ -118,79 +192,61 @@ export function bootPanel(env: PanelEnv): Panel {
     retry = null
     connecting = true
     haveRev = null
-    const [snapshot, layout, settings] = await Promise.allSettled([
-      pullSnapshot(),
-      pullLayout(),
-      settingsRead ? undefined : readSettings(),
-    ])
+    const [snapshot, layout, settings] = await Promise.allSettled([pullSnapshot(), pullLayout(), ensureSettings()])
     connecting = false
     const lost = snapshot.status === 'rejected' || (layout.status === 'rejected' && isUnreachable(layout.reason))
     dispatch({ type: lost ? 'lost' : 'connected' })
-    if ([snapshot, layout, settings].some((r) => r.status === 'rejected')) scheduleRetry()
+    if ([snapshot, layout, settings].some((r) => r.status === 'rejected')) retryLater()
     else retryMs = RETRY_FIRST_MS
   }
 
   function lost() {
     if (connecting) return
     dispatch({ type: 'lost' })
-    scheduleRetry()
+    retryLater()
   }
 
-  async function changed(pull: () => Promise<void>, failed: (error: unknown) => void) {
-    if (state.connection === 'waiting' && !connecting) return await connect()
+  async function pullOrReconnect(pull: () => Promise<void>, failed: (error: unknown) => void) {
+    if (state().connection === 'unreachable' && !connecting) return await connect()
     await pull().catch(failed)
   }
 
-  const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(orca.plugin.on(event, handler))
-  onPost('snapshot.changed', () => void changed(pullSnapshot, lost))
-  onPost('layout.changed', () => void changed(pullLayout, (error) => (isUnreachable(error) ? lost() : scheduleRetry())))
+  const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
+  onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
+  onPost('layout.changed', () =>
+    void pullOrReconnect(pullLayout, (error) => (isUnreachable(error) ? lost() : retryLater())),
+  )
   onPost('refresh.progress', (payload) => {
     const { done, total } = (payload ?? {}) as Record<string, unknown>
     if (typeof done === 'number' && typeof total === 'number') dispatch({ type: 'progress', done, total })
   })
 
-  async function refresh() {
-    if (state.connection === 'waiting') return await connect()
-    try {
-      const outcome = (await orca.plugin.request('refresh.now')) as unknown as RefreshOutcome
-      if (outcome.retryAfterMs !== undefined) dispatch({ type: 'refresh.refused', at: env.now() })
-    } catch (error) {
-      if (isUnreachable(error)) lost()
-    }
-  }
-
-  let tick: unknown = null
   let reportedAt = -Infinity
 
-  function report(now: number) {
-    reportedAt = now
-    orca.plugin.request('presence.report', { panelId: env.panelId }).catch((error: unknown) => {
-      if (isUnreachable(error)) lost()
-    })
-  }
-
-  // Orca does not say whether a panel is shown; a hidden one gets no animation frames (design 8.5).
-  // So the next tick is set from a frame only, and everything stops with the frames.
-  function onFrame() {
-    if (disposed) return
-    const now = env.now()
-    if (now - reportedAt >= REPORT_MS) report(now)
-    render()
-    tick = env.setTimeout(() => env.requestAnimationFrame(onFrame), TICK_MS)
-  }
-
-  applySettings(state.settings)
-  void uiStorage.load().then((ui) => dispatch({ type: 'ui.restored', ui }))
-  void connect()
-  env.requestAnimationFrame(onFrame)
-
   return {
-    state: () => state,
-    dispatch,
+    connect,
+    retryLater,
+    async refresh() {
+      if (state().connection === 'unreachable') return await connect()
+      try {
+        const outcome = (await plugin.request('refresh.now')) as unknown as RefreshOutcome
+        if (outcome.retryAfterMs !== undefined) dispatch({ type: 'refresh.refused', at: env.now() })
+      } catch (error) {
+        if (isUnreachable(error)) lost()
+      }
+    },
+    reportWhenDue() {
+      const now = env.now()
+      if (now - reportedAt < REPORT_MS) return
+      reportedAt = now
+      plugin.request('presence.report', { panelId: env.panelId }).catch((error: unknown) => {
+        if (isUnreachable(error)) lost()
+      })
+    },
     dispose() {
       disposed = true
       for (const d of disposables) d.dispose()
-      for (const timer of [tick, retry]) if (timer !== null) env.clearTimeout(timer)
+      if (retry !== null) env.clearTimeout(retry)
     },
   }
 }
@@ -202,27 +258,28 @@ function snapshotIn(answer: unknown): Snapshot | null {
   return snapshot
 }
 
-const UNREACHABLE_CODES: unknown[] = ['unavailable', 'timeout', 'unknown_method', undefined]
+const UNREACHABLE_CODES = ['unavailable', 'timeout', 'unknown_method']
 
 function isUnreachable(error: unknown): boolean {
-  return UNREACHABLE_CODES.includes((error as { code?: unknown } | null)?.code)
+  const code = (error as { code?: unknown } | null)?.code
+  return typeof code !== 'string' || UNREACHABLE_CODES.includes(code)
 }
 
-function singleFlight(run: () => Promise<void>): () => Promise<void> {
+function coalesced(run: () => Promise<void>): () => Promise<void> {
   let running: Promise<void> | null = null
-  let again = false
+  let runAgain = false
   async function loop() {
     try {
       do {
-        again = false
+        runAgain = false
         await run()
-      } while (again)
+      } while (runAgain)
     } finally {
       running = null
     }
   }
   return () => {
-    again = true
+    runAgain = true
     running ??= loop()
     return running
   }
