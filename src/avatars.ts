@@ -151,7 +151,7 @@ function isSafeSvg(bytes: Buffer): boolean {
   return /^<svg[\s>/]/i.test(text.trimStart()) && !SVG_BANNED.some((banned) => banned.test(text))
 }
 
-function createPictureCache(maxChars: number) {
+function createLruPictureCache(maxChars: number) {
   const pictures = new Map<string, string | null>()
   let chars = 0
   const costOf = (key: string, picture: string | null) => key.length + (picture?.length ?? 0)
@@ -163,10 +163,14 @@ function createPictureCache(maxChars: number) {
     chars -= costOf(key, picture)
   }
 
-  function put(key: string, picture: string | null) {
+  function markLatest(key: string, picture: string | null) {
     drop(key)
     pictures.set(key, picture)
     chars += costOf(key, picture)
+  }
+
+  function put(key: string, picture: string | null) {
+    markLatest(key, picture)
     for (const oldest of pictures.keys()) {
       if (chars <= maxChars) break
       drop(oldest)
@@ -178,7 +182,7 @@ function createPictureCache(maxChars: number) {
     put,
     get(key: string): string | null | undefined {
       const picture = pictures.get(key)
-      if (picture !== undefined) put(key, picture)
+      if (picture !== undefined) markLatest(key, picture)
       return picture
     },
   }
@@ -195,7 +199,7 @@ export function createAvatarsStore({
   const path = pathOn(platform)
   let metas = new Map<string, BotAvatarMeta>()
   let uploads = new Map<string, string>()
-  const cache = createPictureCache(MAX_CACHED_CHARS)
+  const cache = createLruPictureCache(MAX_CACHED_CHARS)
 
   async function isPlainDir(dir: string): Promise<boolean> {
     const stat = await fs.lstat(dir)
