@@ -92,7 +92,7 @@ test('a > in a quoted attribute does not end the style tag', () => {
   ]) {
     assertBodyChecked(tag)
   }
-  assertBodyChecked('<p title="<b>">red #fff</p><style-guide>red</style-guide><style media="(width > 300px)">')
+  assertBodyChecked('<p title="<b>">red #fff</p><style-guide>color: red;</style-guide><style media="(width > 300px)">')
 })
 
 test('each style element is read on its own: what one leaves open hides nothing in the next', () => {
