@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { detectSignals, type SignalInput } from '../src/model/signals.ts'
-import type { Agent, Item, Signal } from '../src/protocol.ts'
+import type { Agent, Automation, Item, Signal } from '../src/protocol.ts'
 
 const NOW = 1_790_000_000_000
 const MINUTE = 60_000
@@ -59,4 +59,21 @@ test('orphan-in-progress: a working agent or worker of the same bot takes it bac
   assert.deepEqual(kinds({ state: 'waiting' }), ['orphan-in-progress'])
   assert.deepEqual(kinds({ botId: 'bot-2' }), ['orphan-in-progress'])
   assert.deepEqual(kinds({ botId: null }), ['orphan-in-progress'])
+})
+
+const automation = (change: Partial<Automation>): Automation => ({
+  id: 'auto-1', name: 'nightly', botId: 'bot-1', enabled: true, nextRunAt: null, lastRunAt: NOW - MINUTE, lastRun: 'failed', ...change,
+})
+
+test('failed-automation: only a last run told as failed; an unknown one is not', () => {
+  assert.deepEqual(detect({ automations: [automation({})] }), [
+    { kind: 'failed-automation', botId: 'bot-1', automationId: 'auto-1', since: NOW - MINUTE },
+  ])
+  for (const lastRun of ['ok', 'skipped', 'unknown'] as const) assert.deepEqual(detect({ automations: [automation({ lastRun })] }), [], lastRun)
+})
+
+test('failed-automation: one of no bot, with no time of its run, is of now', () => {
+  assert.deepEqual(detect({ automations: [automation({ botId: null, lastRunAt: null })] }), [
+    { kind: 'failed-automation', botId: null, automationId: 'auto-1', since: NOW },
+  ])
 })

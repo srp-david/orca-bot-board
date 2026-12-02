@@ -37,6 +37,12 @@ function orphanInProgress({ items, agents, now, workerKey = (id) => id }: Signal
     .map((i) => ({ kind: 'orphan-in-progress', botId: i.botId, itemUid: i.uid, since: i.lastActivityAt }))
 }
 
+function failedAutomations({ automations, now }: SignalInput): Signal[] {
+  return automations
+    .filter((a) => a.lastRun === 'failed')
+    .map((a) => ({ kind: 'failed-automation', botId: a.botId, automationId: a.id, since: a.lastRunAt ?? now }))
+}
+
 export function detectSignals(input: SignalInput): Signal[] {
-  return [...staleNeedsYou(input), ...orphanInProgress(input)]
+  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input)]
 }
