@@ -151,6 +151,8 @@ export const ko = {
   'agent.go': '· 이동',
   'flows.summary': '최근 메일 {count}건',
   'flows.empty': '최근에 오간 메일이 없습니다',
+  'flows.run': '{from} → {to} {kind} {count}건',
+  'flows.mixed': '메일',
   'flows.kind.handoff': '위임',
   'flows.kind.question': '질의',
   'flows.kind.status': '보고',

@@ -153,6 +153,8 @@ export const en: Record<MessageKey, string> = {
   'agent.go': '· go there',
   'flows.summary': 'Recent mail: {count}',
   'flows.empty': 'No recent mail',
+  'flows.run': '{from} → {to}: {kind} × {count}',
+  'flows.mixed': 'Mail',
   'flows.kind.handoff': 'Handoff',
   'flows.kind.question': 'Question',
   'flows.kind.status': 'Report',

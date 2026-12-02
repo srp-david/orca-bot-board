@@ -85,3 +85,88 @@ test('AC-1: the time counts on, and a clock a little behind never shows the futu
   p.update(state, AT - HOUR)
   assert.deepEqual(p.text('row-time'), ['지금'])
 })
+
+const toggles = (p: ReturnType<typeof open>) => p.shown('flow-run-toggle')
+const subjects = (p: ReturnType<typeof open>) => p.text('flow-subject')
+
+test('AC-2: mail one after the other from one bot to another is one folded line; pressing it unfolds and folds it', () => {
+  const p = open(stateWith(['4', '3', '2', '1'].map((id) => mail(id, A, HUB))))
+  const [toggle, ...others] = toggles(p)
+  assert.deepEqual(others, [])
+  assert.match(toggle.visibleText(), /bot-a → hub 보고 4건/)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(p.lines(), [])
+
+  toggle.click()
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+  assert.deepEqual(subjects(p), ['subject 4', 'subject 3', 'subject 2', 'subject 1'])
+  const list = p.el.all((n) => n.id !== '' && n.id === toggle.getAttribute('aria-controls'))
+  assert.deepEqual(list.map((n) => n.byClass('flow-mail').length), [4])
+
+  toggle.click()
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  assert.deepEqual(p.lines(), [])
+})
+
+test('AC-2: a folded line is one button, with the names of the bots as text in it', () => {
+  const p = open(stateWith([mail('2', A, HUB), mail('1', A, HUB)]))
+  const pressable = () => p.el.all((n) => n.tagName === 'BUTTON' && n.shown())
+  assert.deepEqual(pressable(), toggles(p))
+  assert.deepEqual(toggles(p)[0].all((n) => n.tagName === 'BUTTON'), toggles(p))
+})
+
+test('AC-2: mail of several kinds is counted as mail, in the language of the screen', () => {
+  const state = stateWith([mail('2', A, HUB, { kind: 'question' }), mail('1', A, HUB, { kind: 'status' }), mail('0', HUB, B, { kind: 'handoff' }), mail('-', HUB, B, { kind: 'handoff' })])
+  const p = open(state)
+  const labels = () => toggles(p).map((n) => n.accessibleName())
+  assert.deepEqual(labels(), ['bot-a → hub 메일 2건', 'hub → bot-b 위임 2건'])
+  setLanguage('en')
+  p.update(state)
+  assert.deepEqual(labels(), ['bot-a → hub: Mail × 2', 'hub → bot-b: Handoff × 2'])
+})
+
+test('AC-2: only the same two bots in the same direction, with nothing between, are folded', () => {
+  const p = open(stateWith([
+    mail('a', A, HUB), mail('b', HUB, A), mail('c', A, HUB), mail('d', B, HUB), mail('e', A, B), mail('f', A, HUB),
+  ]))
+  assert.deepEqual(toggles(p), [])
+  assert.equal(p.lines().length, 6)
+})
+
+test('AC-2: mail with someone who is not a bot is never folded', () => {
+  const p = open(stateWith([
+    mail('a', WORKER, RUN), mail('b', WORKER, RUN), mail('c', A, RUN), mail('d', A, RUN), mail('e', WORKER, A), mail('f', WORKER, A),
+  ]))
+  assert.deepEqual(toggles(p), [])
+  assert.equal(p.lines().length, 6)
+})
+
+test('AC-2: each run is folded and unfolded on its own, among lines of their own', () => {
+  const p = open(stateWith([mail('4', A, HUB), mail('3', A, HUB), mail('x', WORKER, RUN), mail('2', A, HUB), mail('1', A, HUB)]))
+  toggles(p)[1].click()
+  assert.deepEqual(subjects(p), ['subject x', 'subject 2', 'subject 1'])
+  assert.notEqual(toggles(p)[0].getAttribute('aria-controls'), toggles(p)[1].getAttribute('aria-controls'))
+})
+
+test('AC-2: a run stays unfolded, its button the same element, while newer mail joins it and time goes by', () => {
+  const p = open(stateWith([mail('2', A, HUB), mail('1', A, HUB)]))
+  const [toggle] = toggles(p)
+  toggle.click()
+  toggle.focus()
+  p.update(stateWith([mail('4', B, HUB), mail('3', A, HUB), mail('2', A, HUB), mail('1', A, HUB)]), AT + 5 * MINUTE)
+  assert.equal(toggles(p)[0], toggle)
+  assert.equal(p.document.activeElement, toggle)
+  assert.match(toggle.visibleText(), /bot-a → hub 보고 3건/)
+  assert.deepEqual(subjects(p), ['subject 4', 'subject 3', 'subject 2', 'subject 1'])
+  assert.deepEqual(p.text('row-time'), ['6분 전', '6분 전', '6분 전', '6분 전'])
+})
+
+test('AC-2: a run that went away comes back folded', () => {
+  const run = stateWith([mail('2', A, HUB), mail('1', A, HUB)])
+  const p = open(run)
+  toggles(p)[0].click()
+  p.update(stateWith([mail('9', WORKER, RUN)]))
+  p.update(run)
+  assert.deepEqual(toggles(p).map((n) => n.getAttribute('aria-expanded')), ['false'])
+  assert.deepEqual(p.lines(), [])
+})
