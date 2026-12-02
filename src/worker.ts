@@ -104,7 +104,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 }
 
 async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithResolvers<Running | null>): Promise<void> {
-  const { clock } = deps
+  const { clock, reader: makeReader, loadDemo, locale, relationsSource } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
 
@@ -146,9 +146,9 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   )
 
   let settings: WorkerSettings = await readSettings(orca.settings)
-  setLanguage(resolveLanguage(settings.language, deps.locale()))
+  setLanguage(resolveLanguage(settings.language, locale()))
   const relations: RelationsSource | null =
-    deps.relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : deps.relationsSource
+    relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : relationsSource
   const collector = createRawCollector()
   const presence = createPresence(clock)
   const progress = createRefreshProgress((p) => orca.panels.post('refresh.progress', p))
@@ -160,7 +160,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
 
   let demo: DemoFixture | null = null
   const demoSnapshot = async (prev: Snapshot | null): Promise<Snapshot> => {
-    demo ??= await deps.loadDemo()
+    demo ??= await loadDemo()
     const raw = rawInputFromFixture(demo)
     const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), demo.baseTime)
     return build(raw, infer(evidence, resolveHandles(raw).botIds, demo.baseTime), demo.baseTime, prev)
@@ -185,7 +185,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   }
   void statusBar.show(snapshot)
 
-  const reader = deps.reader(() => settings)
+  const reader = makeReader(() => settings)
   const scheduler = createScheduler({
     clock,
     reader,
@@ -210,7 +210,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       .then(() => {
         if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
       })
-      .catch(() => undefined)
+      .catch(() => orca.log('the Snapshot could not be shown after a relation update'))
   }
 
   scheduler.onRaw((read) => {
@@ -241,7 +241,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       if (current.stopping) return
       const before = settings
       settings = await readSettings(orca.settings, before)
-      setLanguage(resolveLanguage(settings.language, deps.locale()))
+      setLanguage(resolveLanguage(settings.language, locale()))
       scheduler.setSettings(settings)
       if (settings.demoData !== before.demoData) {
         publish(settings.demoData ? await demoSnapshot(snapshot).catch(() => snapshot) : liveSnapshot(snapshot))
