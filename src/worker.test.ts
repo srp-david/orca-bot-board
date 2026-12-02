@@ -456,6 +456,13 @@ const navigationCalls = (host: ReturnType<typeof mockHost>) =>
   host.calls.filter((c) => ['workspace.list', 'workspace.open', 'terminal.focus'].includes(c.method))
 const isInvalidParams = (err: unknown) => (err as { code?: string }).code === 'invalid_params'
 
+async function readEverything(worker: Awaited<ReturnType<typeof mountWorker>>, clock: ReturnType<typeof createFakeClock>) {
+  for (let at = 0; at < 3 * MINUTE; at += 15 * SECOND) {
+    await worker.request('presence.report', { panelId: 'frame-1' })
+    await clock.advance(15 * SECOND)
+  }
+}
+
 async function mountLive(results: Record<string, unknown>) {
   const fixture = hub as DemoFixture
   const worktrees = worktreesOf(fixture)
@@ -464,10 +471,7 @@ async function mountLive(results: Record<string, unknown>) {
   main.setWorkerDeps({ clock, reader: () => reader, platform: 'linux', relationsSource: null })
   const host = mockHost({ results: { 'workspace.list': workspaceList(worktrees.map((w) => w.path)), ...results } })
   const worker = await mountWorker(main, { host })
-  for (let at = 0; at < 3 * MINUTE; at += 15 * SECOND) {
-    await worker.request('presence.report', { panelId: 'frame-1' })
-    await clock.advance(15 * SECOND)
-  }
+  await readEverything(worker, clock)
   const { snapshot } = (await worker.request('snapshot.get')) as { snapshot: Snapshot }
   const listed = navigationCalls(host).length
   return { worker, host, snapshot, worktrees, newCalls: () => navigationCalls(host).slice(listed) }
