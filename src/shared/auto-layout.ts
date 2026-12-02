@@ -129,8 +129,6 @@ type InCell = OnBoard & {
 /** One bot, or two to stand side by side. */
 type Unit = readonly BoardNode[]
 
-type Grid = { columns: number; cellWidth: number }
-
 type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
 
 /** The layout for the width: a tree stepped in, or layers. */
@@ -242,7 +240,7 @@ export function layoutWide(
       placed.set(botId, one)
       section.nodes.push(node)
       if (children.length > 0) laneOf.set(botId, laneOf.size)
-      if (one.parent !== null) primaryEdges.push(stepDown(placed.get(one.parent)!, one, laneOf.get(one.parent)!, { columns, cellWidth }))
+      if (one.parent !== null) primaryEdges.push(stepDown(placed.get(one.parent)!, one, laneOf.get(one.parent)!, cellWidth))
     }
     lines++
     const bottom = y + height
@@ -271,17 +269,23 @@ export function layoutWide(
   return { layout: 'wide', width, height, sections, nodes, card, primaryEdges, ...secondary }
 }
 
+/** Lines of different parents turn apart: at one of these heights over a line and under it, and lanes in a gap of columns. */
+const TURNS_OVER = [5, 9, 13, 17]
+const TURNS_UNDER = [3, 6]
+const GAP_LANES = [-4, 0, 4]
+
+const laneIn = (lanes: readonly number[], lane: number) => lanes[lane % lanes.length]
+
 /** Down to the line of the child: straight when that is the next one, else past the lines between in the gap of two columns. */
-function stepDown(parent: InCell, child: InCell, lane: number, { columns, cellWidth }: Grid): PrimaryEdgePath {
+function stepDown(parent: InCell, child: InCell, lane: number, cellWidth: number): PrimaryEdgePath {
   const start = { x: parent.node.x + parent.node.width / 2, y: parent.node.y + parent.node.height }
   const end = { x: child.node.x + child.node.width / 2, y: child.node.y }
-  const turnY = end.y - 5 - (lane % 4) * 4
+  const turnY = end.y - laneIn(TURNS_OVER, lane)
   let points = [start, { x: start.x, y: turnY }, { x: end.x, y: turnY }, end]
   if (child.line > parent.line + 1) {
-    const onRight = parent.column < columns - 1 && child.column >= parent.column
-    const gap = onRight ? parent.column + 1 : Math.max(1, parent.column)
-    const gapX = gap * (cellWidth + COL_GAP) - COL_GAP / 2 + ((lane % 3) - 1) * 4
-    const outY = start.y + 3 + (lane % 2) * 3
+    const gap = child.column < parent.column ? parent.column : parent.column + 1
+    const gapX = gap * (cellWidth + COL_GAP) - COL_GAP / 2 + laneIn(GAP_LANES, lane)
+    const outY = start.y + laneIn(TURNS_UNDER, lane)
     points = [start, { x: start.x, y: outY }, { x: gapX, y: outY }, { x: gapX, y: turnY }, { x: end.x, y: turnY }, end]
   }
   return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
@@ -346,7 +350,7 @@ function untangled(layers: readonly (readonly Unit[])[], parentOf: ReadonlyMap<s
       family.units.push(members)
     }
     ordered[depth] = [...families.values()]
-      .sort((a, b) => a.middle - b.middle || a.left - b.left)
+      .sort((a, b) => a.middle - b.middle)
       .flatMap(({ units }) => byPull(units))
     settle(depth)
   }

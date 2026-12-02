@@ -727,6 +727,41 @@ test('wide, auto: the children follow their parents, whatever order they had, so
   assert.deepEqual(below.map((id) => id[0]), above.filter((id) => id !== 't'))
 })
 
+test('wide, auto: when parents are put in another order their children go with them', () => {
+  const view = board({
+    ungrouped: [node('p', node('p1')), node('q', node('q1')), node('t', node('t1'), node('t2'))], edges: [edge('p', 't1'), edge('p', 't2')],
+  })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['q', 'p', 't'], ['q1', 'p1', 't1', 't2']])
+})
+
+test('wide, auto: bots that relations pull alike stand by name', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b', node('x'))), node('s')], edges: [edge('s', 'a'), edge('a', 'x')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 }))[1], ['a', 'b'])
+})
+
+test('wide, auto: the left one of a pair is the one whose parent is more to the left', () => {
+  const view = board({ ungrouped: [node('p', node('z')), node('q', node('a'))], edges: [mutual('a', 'z')] })
+  const result = layWide(view)
+  assert.deepEqual(layers(result), [['p', 'q'], ['z', 'a']])
+  assertPair(result, 'z', 'a')
+  const below = board({
+    ungrouped: [node('p', node('z')), node('q', node('a', node('a1'), node('a2')))], edges: [mutual('a', 'z'), edge('z', 'a1'), edge('z', 'a2')],
+  })
+  assert.deepEqual(layers(layWide(below)), [['p', 'q'], ['z', 'a'], ['a1', 'a2']], 'whatever the layer below pulls')
+})
+
+test('wide: unplaced bots are never a pair, and a line of them is as high as a suggested parent needs', () => {
+  const unplaced = (suggestedParent: string | null) => board({
+    mode: 'manual', ungrouped: roots('r'), unplaced: [{ botId: 'u', suggestedParent }, { botId: 'v', suggestedParent: null }], edges: [mutual('u', 'v')],
+  })
+  const [plain, suggested] = [layWide(unplaced(null)), layWide(unplaced('r'))]
+  assert.deepEqual(plain.secondaryEdges.map((e) => e.inlinePair), [false])
+  for (const id of ['u', 'v']) {
+    assert.equal(at(plain, id).height, at(plain, 'r').height)
+    assert.equal(at(suggested, id).height, at(plain, id).height + 18)
+  }
+})
+
 test('wide, auto: where relations say nothing the order is decisions, working, name and id', () => {
   const bots = [
     bot('1', { name: 'b' }), bot('2', { name: 'a', working: 1 }),
