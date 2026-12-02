@@ -108,3 +108,23 @@ export function createToggle(document: Document, className: string, controlled: 
     },
   }
 }
+
+/**
+ * Puts `text` on the clipboard; false when it could not. The panel's frame refuses
+ * `navigator.clipboard` (ADR 0001 F14).
+ */
+export function copyText(document: Document, text: string): boolean {
+  const focused = document.activeElement as HTMLElement | null
+  const field = element(document, 'textarea', { className: 'visually-hidden', attributes: { 'aria-hidden': 'true' } })
+  field.value = text
+  document.body.append(field)
+  field.select()
+  try {
+    return document.execCommand('copy')
+  } catch {
+    return false
+  } finally {
+    field.remove()
+    focused?.focus()
+  }
+}

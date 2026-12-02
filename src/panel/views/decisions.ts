@@ -66,7 +66,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
-      const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, { avatars: deps.avatars, history })
+      const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, { ...deps, history })
       cards.set(item.uid, card)
       card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), shortened: snapshot.truncated.questions, now })
       return card.el

@@ -516,3 +516,123 @@ test('AC-5: the history says when a question was past 4000, also where the Snaps
   await view.asked[0]!.answer({ questionText: 'shorter once its paths were hidden', questionTruncated: true })
   assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
 })
+
+const MOVE = '봇으로 이동'
+const COPY = '항목 번호 복사'
+const said = (card: FakeElement) => card.byRole('status').filter((s) => s.shown()).map((s) => s.visibleText()).join('')
+
+test('AC-6: going to the bot asks for its home, and only a bot with a home can be gone to', async () => {
+  const view = decisions()
+  view.show({ items: [item('a', { botId: BOT_A.id })] })
+  const move = view.card().onlyButton(MOVE)
+  assert.equal(move.disabled, false)
+  assert.equal(move.getAttribute('title'), null)
+  move.click()
+  await settle()
+  assert.deepEqual(view.went, [{ kind: 'bot', botId: BOT_A.id }])
+  assert.equal(said(view.card()), '')
+
+  view.show({ items: [item('a', { botId: BOT_A.id })], bots: hub.bots.map((b) => ({ ...b, home: false })) })
+  assert.equal(move.disabled, true)
+  assert.equal(move.getAttribute('title'), '이 봇의 홈 작업공간을 찾지 못했습니다')
+  view.show({ items: [item('a', { botId: BOT_A.id })], bots: [] })
+  assert.equal(move.disabled, true, 'a bot nobody knows')
+  move.click()
+  assert.equal(view.went.length, 1)
+  assert.match(view.card().visibleText(), /알 수 없는 봇/)
+})
+
+test('AC-6: going nowhere says so for a moment', async () => {
+  for (const how of ['none', new Error('unavailable')] as const) {
+    const view = decisions()
+    view.env.how = how
+    view.show({ items: [item('a')] })
+    view.card().onlyButton(MOVE).click()
+    await settle()
+    assert.equal(said(view.card()), '이동할 곳을 찾지 못했습니다')
+    view.draw(AT + 10 * 1000)
+    assert.equal(said(view.card()), '')
+  }
+})
+
+test('AC-6: copying puts the item number on the clipboard by execCommand, and says so for a moment', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { number: 42 })] })
+  const copy = view.card().onlyButton(COPY)
+  copy.focus()
+  const elements = view.document.body.all(() => true).length
+  view.env.now = AT + 500
+  copy.click()
+  assert.deepEqual(view.document.copied, ['42'])
+  assert.equal(said(view.card()), '복사됨')
+  assert.equal(view.document.body.all(() => true).length, elements, 'the field it copied from is gone')
+  assert.equal(view.document.activeElement, copy, 'the focus stays on the button')
+  view.draw(AT + 2000)
+  assert.equal(said(view.card()), '복사됨')
+  view.draw(AT + 4000)
+  assert.equal(said(view.card()), '')
+})
+
+test('AC-6: a frame that may not copy says it did not', () => {
+  const view = decisions()
+  view.document.copyWorks = false
+  view.show({ items: [item('a')] })
+  view.card().onlyButton(COPY).click()
+  assert.deepEqual(view.document.copied, [])
+  assert.equal(said(view.card()), '복사하지 못했습니다')
+
+  const throwing = decisions()
+  throwing.document.execCommand = () => {
+    throw new Error('not allowed')
+  }
+  throwing.show({ items: [item('a')] })
+  const elements = throwing.document.body.all(() => true).length
+  throwing.card().onlyButton(COPY).click()
+  assert.equal(said(throwing.card()), '복사하지 못했습니다')
+  assert.equal(throwing.document.body.all(() => true).length, elements)
+})
+
+test('AC-6: the avatar is the picture once it is there and safe, and a text until then', () => {
+  const picture = 'data:image/png;base64,AAAA'
+  const view = decisions()
+  const bots = hub.bots.map((b) => ({ ...b, avatarKey: b.id === HUB.id ? 'mascot:A1' : null, fallback: '🦊' }))
+  view.show({ items: [item('a')], bots })
+  const avatar = () => view.card().byClass('avatar')[0]!
+  assert.equal(avatar().visibleText(), '🦊')
+  view.pictures.set('mascot:A1', picture)
+  view.draw()
+  const [img] = avatar().all((el) => el.tagName === 'IMG')
+  assert.equal(img!.src, picture)
+  assert.equal(img!.alt, '')
+  view.draw(AT + MINUTE)
+  assert.equal(avatar().all((el) => el.tagName === 'IMG')[0], img, 'not drawn again')
+  for (const unsafe of ['https://example.com/a.png', 'data:text/html;base64,AAAA', null]) {
+    view.pictures.set('mascot:A1', unsafe)
+    view.draw()
+    assert.equal(avatar().all((el) => el.tagName === 'IMG').length, 0)
+    assert.equal(avatar().visibleText(), '🦊')
+  }
+})
+
+test('AC-6: an item with no question can be gone to, copied and read back too', () => {
+  const view = decisions()
+  view.show({ items: [item('a')] })
+  assert.deepEqual([PAST, MOVE, COPY].map((name) => view.card().buttons(name).length), [1, 1, 1])
+})
+
+test('every text of an opened card follows the language', async () => {
+  const view = decisions()
+  const bots = hub.bots.map((b) => ({ ...b, home: false }))
+  view.show({ bots, truncated: { ...NOTHING_CUT, questions: true }, items: [item('a', { question: { ...THREE, text: `${'x'.repeat(399)}…` } })] })
+  view.card().onlyButton('전문 보기').click()
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ more: true, events: [{ id: 'e1', at: AT, kind: 'made', actor: 'user', text: 'x', truncated: true }] })
+  view.card().onlyButton(COPY).click()
+  const korean = view.el.visibleText()
+  setLanguage('en')
+  view.draw()
+  assert.notEqual(view.el.visibleText(), korean)
+  assert.doesNotMatch(view.el.visibleText(), /[가-힣]/)
+  const attributes = view.el.all(() => true).flatMap((el) => ['aria-label', 'title'].map((name) => el.getAttribute(name) ?? ''))
+  assert.doesNotMatch(attributes.join(' '), /[가-힣]/)
+})
