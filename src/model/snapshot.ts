@@ -748,12 +748,14 @@ const CUT_FIRST: readonly CorrelationConfidence[] = ['low', 'medium', 'high']
 
 /**
  * Drops links until the JSON fits: the least sure first, then those of the item with the oldest
- * activity. A link goes from both of its items. Its share of the JSON is its uid in `related` and its
- * entry in `relatedConfidence`, each with a comma, or with that whole key when it is the item's last;
- * so `size` stays exact without serializing again.
+ * activity. A link goes from both of its items, and from every row of an item that two bots list. Its
+ * share of a row's JSON is its uid in `related` and its entry in `relatedConfidence`, each with a comma,
+ * or with that whole key when it is the row's last; so `size` stays exact without serializing again.
  */
 function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size: number } {
   const byUid = new Map(snapshot.items.map((i) => [i.uid, i]))
+  const rowsOf = new Map<string, number>()
+  for (const { uid } of snapshot.items) rowsOf.set(uid, (rowsOf.get(uid) ?? 0) + 1)
   const uidLength = new Map(snapshot.items.map(({ uid }) => [uid, utf8Length(JSON.stringify(uid))]))
   const links = [...byUid.values()]
     .flatMap((a) => Object.entries(a.relatedConfidence ?? {}).flatMap(([uid, confidence]) => {
@@ -768,7 +770,7 @@ function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size
       const gone = dropped.get(item.uid) ?? new Set()
       dropped.set(item.uid, gone)
       const around = item.related.length - gone.size > 1 ? ',,' : ',"relatedConfidence":{}'
-      size -= 2 * uidLength.get(uid)! + `:"${confidence}"${around}`.length
+      size -= rowsOf.get(item.uid)! * (2 * uidLength.get(uid)! + `:"${confidence}"${around}`.length)
       gone.add(uid)
     }
   }

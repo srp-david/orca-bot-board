@@ -475,6 +475,36 @@ test('AC-2: a snapshot over the limit without links is the same with correlateIt
   }
 })
 
+/** `linkedLarge` with every other linked item also in the list of a second bot: one uid, two rows. */
+function listedTwice(count: number, growth: Growth = {}): { raw: RawInput; baseTime: number } {
+  const { raw, baseTime } = linkedLarge(count, growth)
+  const linked = Object.values(raw.items!).flatMap((r) => r!.data!.items).filter((i) => i.number >= 1000)
+  raw.items![raw.bots!.data!.bots[1].id]!.data!.items.push(...structuredClone(linked.filter((_, i) => i % 2 === 0)))
+  return { raw, baseTime }
+}
+
+test('AC-2: with items that two bots list, a snapshot over the limit without links keeps the same with correlateItems on', () => {
+  const input = listedTwice(60, { flows: 1200 })
+  const [on, off] = [built(input), built(input, { correlateItems: false })]
+  assert.ok(off.items.length > idsOf(off.items, (i) => i.uid).size, 'some uid has two rows')
+  assert.ok(off.truncated.flows && off.flows.length > 0)
+  assert.equal(on.flows.length, off.flows.length)
+  assert.deepEqual([on.flows, on.items, on.signals, on.score], [off.flows, off.items, off.signals, off.score])
+  assert.equal(JSON.stringify(on), JSON.stringify(off))
+})
+
+test('with items that two bots list, no more links are cut than needed, and nothing else', () => {
+  const input = listedTwice(180)
+  const [on, off] = [built(input), built(input, { correlateItems: false })]
+  assert.ok(bytesOf(off) < LIMIT)
+  const kept = new Set(checkedLinksOf(on).map(pairKey)).size
+  assert.ok(kept > 0 && kept < allLinks(input).length, `kept ${kept} links`)
+  // The widest cut takes one link from two rows of each of its items.
+  assert.ok(bytesOf(on) <= LIMIT && LIMIT - bytesOf(on) < 400, `${bytesOf(on)} bytes`)
+  assert.deepEqual(on.truncated, off.truncated)
+  assert.deepEqual([on.items.length, on.flows, on.signals, on.score], [off.items.length, off.flows, off.signals, off.score])
+})
+
 test('links that fit all stay, and cutting them is deterministic', () => {
   const small = linkedLarge(30)
   assert.equal(checkedLinksOf(built(small)).length, allLinks(small).length)
