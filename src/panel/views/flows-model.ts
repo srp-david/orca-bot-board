@@ -7,13 +7,11 @@ export type FlowRun = {
   key: string
   fromBotId: string
   toBotId: string
-  /** Two or more, newest first. */
   flows: readonly Flow[]
 }
 
 export type FlowEntry = { kind: 'single'; flow: Flow } | ({ kind: 'run' } & FlowRun)
 
-/** `flows` in their order, with mail one after the other from one bot to another as one run. */
 export function groupFlows(flows: readonly Flow[]): FlowEntry[] {
   const groups: Flow[][] = []
   for (const flow of flows) {
@@ -35,7 +33,6 @@ function entryOf(flows: readonly Flow[]): FlowEntry {
   return { kind: 'run', key: flows[flows.length - 1].id, fromBotId: from.botId, toBotId: to.botId, flows }
 }
 
-/** The kind all of them are, or null. */
 export function commonKind(flows: readonly Flow[]): Flow['kind'] | null {
   const { kind } = flows[0]
   return flows.every((f) => f.kind === kind) ? kind : null
