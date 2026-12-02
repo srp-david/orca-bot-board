@@ -1,5 +1,6 @@
 // The board's relation graph as drawn, from demo snapshots (docs/design.md 3.3, 6.3, 6.4, 14).
 import assert from 'node:assert/strict'
+import { dirname, join } from 'node:path'
 import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
 import type { NavigateTarget } from '../src/navigate.ts'
@@ -8,6 +9,7 @@ import { createBoard } from '../src/panel/views/board.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
+import { readRepoFile } from './guards.ts'
 import { FakeDocument, STRUCTURES, asDocument, asFake, demoBoard, type FakeElement } from './panel-fakes.ts'
 import { HOUR, MINUTE, SECOND } from './schedule-fakes.ts'
 
@@ -482,4 +484,18 @@ test('a pair still says its partner while the secondary lines are off', () => {
   const p = openBoard(snapshot)
   p.el.onlyButton('보조선 보기').click()
   assert.match(p.node(id('bot-a')).visibleText(), /서로 주고받음: bot-b/)
+})
+
+test('what the panel loads, also from outside its own folder, uses no Node module', () => {
+  const loaded = new Set<string>()
+  const load = (file: string) => {
+    if (loaded.has(file)) return
+    loaded.add(file)
+    for (const [, from] of readRepoFile(file).matchAll(/^(?:import|export)\s+(?!type)[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+      assert.match(from, /^\.\.?\//, `${file} imports ${from}`)
+      load(join(dirname(file), from).replaceAll('\', '/'))
+    }
+  }
+  load('src/panel/main.ts')
+  for (const file of ['src/board/layout.ts', 'src/shared/auto-layout.ts', 'src/panel/views/board-list.ts']) assert.ok(loaded.has(file), file)
 })

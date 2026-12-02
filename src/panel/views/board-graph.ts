@@ -80,6 +80,7 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
   function describe(result: NarrowLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
     const nameOf = (botId: string) => facts.get(botId)?.bot.name ?? ''
     const parentOf = new Map(result.primaryEdges.map((e) => [e.to, e.from]))
+    const suggestedParentOf = new Map(result.sections.flatMap((s) => s.unplaced.map((u) => [u.botId, u.suggestedParent])))
     const nodes = nodeOf(result.nodes.map((n) => n.botId))
     for (const [i, { botId, partner }] of result.nodes.entries()) {
       const its = facts.get(botId)
@@ -89,7 +90,9 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
         ...(parent === undefined ? [] : [t('node.parent', { name: nameOf(parent) })]),
         ...(partner === null ? [] : [t('node.partner', { name: nameOf(partner) })]),
       ].join(', ')
-      nodes[i].update(its, { now, itemsReadAt, selected: botId === state.selectedBotId, cardId: CARD_ID, relation, suggestion: suggestionOf(result, botId, nameOf) })
+      const suggested = suggestedParentOf.get(botId) ?? null
+      const suggestion = suggested === null ? undefined : t('node.suggestedParent', { name: nameOf(suggested) })
+      nodes[i].update(its, { now, itemsReadAt, selected: botId === state.selectedBotId, cardId: CARD_ID, relation, suggestion })
     }
     const sections = sectionOf(result.sections.map((s) => s.id))
     for (const [i, section] of result.sections.entries()) setText(sections[i].title, sectionTitle(section))
@@ -126,11 +129,6 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
       describe(result, input)
     },
   }
-}
-
-function suggestionOf(result: NarrowLayoutResult, botId: string, nameOf: (botId: string) => string): string | undefined {
-  const parent = result.sections.flatMap((s) => s.unplaced).find((u) => u.botId === botId)?.suggestedParent ?? null
-  return parent === null ? undefined : t('node.suggestedParent', { name: nameOf(parent) })
 }
 
 const SECTION_TITLES = {
