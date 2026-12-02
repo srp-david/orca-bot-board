@@ -102,7 +102,7 @@ export function createBoard(document: Document, actions: BoardActions): Board {
     keydown(event) {
       if (!editing) return
       if (event.key === 'Escape') {
-        if (!graph.cancelDrag()) {
+        if (!graph.cancelPress()) {
           if (!sheetOpen) return
           edit.closeSheet()
         }

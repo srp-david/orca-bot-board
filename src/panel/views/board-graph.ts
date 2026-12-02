@@ -28,7 +28,7 @@ export type BoardGraph = {
   el: HTMLElement
   /** What is drawn; null while the graph has no width. */
   update(input: GraphInput): NarrowLayoutResult | null
-  cancelDrag(): boolean
+  cancelPress(): boolean
 }
 
 const CARD_ID = 'graph-card'
@@ -257,7 +257,7 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
       drawDrag()
       return result
     },
-    cancelDrag: () => drag.cancel(),
+    cancelPress: () => drag.cancel(),
   }
 }
 
