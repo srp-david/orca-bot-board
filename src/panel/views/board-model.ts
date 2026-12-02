@@ -29,7 +29,7 @@ export const UNUSUAL_SIGNALS: readonly Signal['kind'][] = ['orphan-in-progress']
 
 export const ofKinds = (signals: readonly Signal[], kinds: readonly Signal['kind'][]): Signal[] => signals.filter((s) => kinds.includes(s.kind))
 
-/** With no signal at all though the score counts failures, the signals were cut to fit: the states tell what is left. */
+/** A Snapshot that has no signals though its score counts failures (the builder makes none such): the states tell whose they are. */
 function signalsOf({ signals, score, agents, automations, builtAt }: Snapshot): readonly Signal[] {
   if (signals.length > 0 || score.failed === 0) return signals
   const runs = automations.filter((a) => a.lastRun === 'failed')

@@ -155,11 +155,11 @@ test('a provider with no bot in a snapshot that was not cut: no bot fits', () =>
   assert.doesNotMatch(p.list(), /생략/)
 })
 
-for (const [kind, notice] of [['blocked', AGENTS_OMITTED], ['failed', BOTH_OMITTED]] as const) {
+for (const [kind, notice, names] of [['blocked', AGENTS_OMITTED, []], ['failed', BOTH_OMITTED, ['bot-a']]] as const) {
   test(`filter ${kind}: with what it looks at cut, the list may be incomplete`, () => {
     const p = open(cut)
     p.pick({ kind })
-    assert.deepEqual(p.names(), [])
+    assert.deepEqual(p.names(), names)
     assert.match(p.list(), notice)
     assert.doesNotMatch(p.list(), NONE)
   })

@@ -189,7 +189,7 @@ test("an automation's last run is a signal only when its word tells a failure; a
   }
 })
 
-function firstWorker(change: { state?: string; outcome?: string | null; attention?: string[]; age?: number }) {
+function withFirstWorker(change: { state?: string; outcome?: string | null; attention?: string[]; age?: number }) {
   const { raw, baseTime } = loadRaw('hub')
   const { age, ...rest } = change
   const worker = raw.workers!.data!.workers[0]!
@@ -206,16 +206,16 @@ function firstWorker(change: { state?: string; outcome?: string | null; attentio
 }
 
 test('attention to a failure makes a worker a failed one in the signals and the score, and leaves its state', () => {
-  const well = firstWorker({ age: MINUTE })
+  const well = withFirstWorker({ age: MINUTE })
   assert.equal(well.signal, undefined)
-  assert.equal(firstWorker({ age: MINUTE, attention: ['needs_review'] }).failed, well.failed)
-  const told = firstWorker({ age: MINUTE, attention: ['worker_interrupted'] })
+  assert.equal(withFirstWorker({ age: MINUTE, attention: ['needs_review'] }).failed, well.failed)
+  const told = withFirstWorker({ age: MINUTE, attention: ['worker_interrupted'] })
   assert.deepEqual([told.state, told.signal?.kind, told.failed], ['working', 'failed-worker', well.failed + 1])
 })
 
 test('a worker that failed over 24 hours ago is not counted any more', () => {
-  const recent = firstWorker({ state: 'failed', age: 24 * 60 * MINUTE })
-  const old = firstWorker({ state: 'failed', age: 24 * 60 * MINUTE + 1 })
+  const recent = withFirstWorker({ state: 'failed', age: 24 * 60 * MINUTE })
+  const old = withFirstWorker({ state: 'failed', age: 24 * 60 * MINUTE + 1 })
   assert.deepEqual([recent.state, old.state, recent.signal !== undefined, old.signal], ['failed', 'failed', true, undefined])
   assert.equal(recent.failed, old.failed + 1)
 })
