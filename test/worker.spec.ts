@@ -1795,3 +1795,149 @@ test('#17 AC-4: a change that comes with the demo being turned on or off is foll
   await m.clock.advance(0)
   assert.deepEqual(staleOf(await snapshotOf(m)), staleAt(3, 5))
 })
+
+const told = (m: Mounted) => m.host.callsOf('notifications.show').map((c) => (c.params as { body: string }).body)
+const HUB_WAITS = 'hub의 결정이 30분 넘게 기다리고 있습니다'
+const NOTIFY = { notifyStaleDecisions: true }
+
+test('#20 AC-1: by default, and with demo data, no notification is asked for and notify.v1 is not read', async () => {
+  for (const settings of [{}, { demoData: true }, { demoData: true, ...NOTIFY }]) {
+    const keys: string[] = []
+    const m = await mount({
+      settings,
+      prepare(host) {
+        const get = host.orca.storage.get
+        host.orca.storage.get = async (key) => {
+          keys.push(key)
+          return await get(key)
+        }
+      },
+    })
+    await visibleFor(m, 10 * MINUTE)
+    m.host.changeSettings({ staleNeedsYouMinutes: 5 })
+    await m.clock.advance(MINUTE)
+    assert.ok(staleOf(await snapshotOf(m)).length >= 3, 'decisions are stale')
+    assert.deepEqual([told(m), keys.includes('notify.v1'), m.host.storage.has('notify.v1')], [[], false, false])
+    await deactivate()
+  }
+})
+
+test('#20 AC-2: a decision is told of when a read finds it past the threshold, and once', async () => {
+  const m = await mount({ settings: { ...NOTIFY, staleNeedsYouMinutes: 50 } })
+  await visibleFor(m, 4 * MINUTE)
+  assert.equal((await snapshotOf(m)).score.needsYou, 4)
+  assert.deepEqual(told(m), [])
+  await visibleFor(m, 2 * MINUTE)
+  assert.deepEqual(told(m), ['hub의 결정이 50분 넘게 기다리고 있습니다'])
+  await visibleFor(m, 20 * MINUTE)
+  assert.equal(told(m).length, 1)
+})
+
+test('#20 AC-2: decisions that turn stale one after another are told of ten minutes apart, together', async () => {
+  const m = await mount({ settings: NOTIFY })
+  const at: number[] = []
+  const call = m.host.orca.host.call
+  m.host.orca.host.call = async (method, params) => {
+    if (method === 'notifications.show') at.push(m.clock.now())
+    return await call(method, params)
+  }
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(told(m), [HUB_WAITS])
+  m.host.changeSettings({ staleNeedsYouMinutes: 14 })
+  await visibleFor(m, 8 * MINUTE)
+  assert.equal(staleOf(await snapshotOf(m)).length, 3)
+  assert.equal(told(m).length, 1)
+  await visibleFor(m, 4 * MINUTE)
+  assert.deepEqual(told(m).slice(1), ['결정 3건이 14분 넘게 기다리고 있습니다 (bot-a, bot-b, bot-c)'])
+  assert.ok(at.at(-1)! - T0 >= 10 * MINUTE)
+})
+
+test('#20 AC-2: turning it on, or a shorter threshold, tells of what is stale at once', async () => {
+  const m = await mount()
+  await visibleFor(m, 2 * MINUTE)
+  const reads = dataReads(m).length
+  m.host.changeSettings(NOTIFY)
+  await m.clock.advance(0)
+  assert.deepEqual([told(m), dataReads(m).length], [[HUB_WAITS], reads])
+  m.host.changeSettings({ notifyStaleDecisions: false, staleNeedsYouMinutes: 5 })
+  await m.clock.advance(30 * MINUTE)
+  assert.equal(told(m).length, 1, 'off again')
+  await deactivate()
+
+  const n = await mount({ settings: { ...NOTIFY, staleNeedsYouMinutes: 1440 } })
+  await visibleFor(n, 2 * MINUTE)
+  assert.deepEqual(told(n), [])
+  n.host.changeSettings({ staleNeedsYouMinutes: 30 })
+  await n.clock.advance(0)
+  assert.deepEqual(told(n), [HUB_WAITS])
+})
+
+test('#20 AC-2: demo data turned off tells of the live decisions; turned on, of nothing', async () => {
+  const m = await mount({ settings: { ...NOTIFY, demoData: true } })
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(told(m), [])
+  m.host.changeSettings({ demoData: false })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(told(m), [HUB_WAITS])
+})
+
+test('#20 AC-3: after a restart a question told of is not told of again, a new one is', async () => {
+  const m = await mount({ settings: NOTIFY })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(told(m), [HUB_WAITS])
+  await deactivate()
+  const stored = m.host.storage.get('notify.v1')
+  const { sent } = stored as { sent: Record<string, number> }
+
+  const fixture = structuredClone(hubFixture)
+  const again = await mount({ settings: NOTIFY, fixture, prepare: (host) => void host.storage.set('notify.v1', stored) })
+  await visibleFor(again, 12 * MINUTE)
+  assert.deepEqual(told(again), [])
+  const items = Object.entries(fixture.responses).find(([k]) => k.startsWith('bot item list '))![1] as {
+    result: { items: { status: string; question: { eventId: string } | null }[] }
+  }
+  const asked = items.result.items.find((i) => i.status === 'needs_you')!
+  asked.question!.eventId = 'ev_1_9'
+  await visibleFor(again, 5 * MINUTE)
+  assert.deepEqual(told(again), [HUB_WAITS])
+  const keys = Object.keys((again.host.storage.get('notify.v1') as { sent: Record<string, number> }).sent)
+  assert.deepEqual([keys.length, Object.keys(sent).every((k) => keys.includes(k))], [2, true])
+})
+
+test('#20: deactivate waits for a check going on; nothing is told after it starts', async () => {
+  const stored = Promise.withResolvers<null>()
+  letGo = () => stored.resolve(null)
+  const m = await mount({
+    settings: NOTIFY,
+    prepare(host) {
+      const get = host.orca.storage.get
+      host.orca.storage.get = async (key) => (key === 'notify.v1' ? await stored.promise : await get(key))
+    },
+  })
+  await visibleFor(m, MINUTE)
+  let done = false
+  const stopping = deactivate().then(() => (done = true))
+  await m.clock.advance(MINUTE)
+  assert.equal(done, false)
+  stored.resolve(null)
+  await stopping
+  await m.clock.advance(MINUTE)
+  assert.deepEqual([told(m), m.host.storage.has('notify.v1')], [[], false])
+})
+
+test('#20: deactivate waits for a notification on its way and saves that it was told', async () => {
+  const shown = Promise.withResolvers<unknown>()
+  letGo = () => shown.resolve({ delivered: true })
+  const m = await mount({ settings: NOTIFY, prepare: (host) => void (host.answers['notifications.show'] = shown.promise) })
+  await visibleFor(m, MINUTE)
+  let done = false
+  const stopping = deactivate().then(() => (done = true))
+  await m.clock.advance(MINUTE)
+  assert.deepEqual([told(m), done], [[HUB_WAITS], false])
+  shown.resolve({ delivered: true })
+  await stopping
+  assert.equal(Object.keys((m.host.storage.get('notify.v1') as { sent: object }).sent).length, 1)
+  const calls = m.host.calls.length
+  await m.clock.advance(10 * MINUTE)
+  assert.equal(m.host.calls.length, calls)
+})

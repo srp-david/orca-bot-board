@@ -10,6 +10,7 @@ export type WorkerSettings = {
   visibleSeconds: number
   backgroundSeconds: number
   staleNeedsYouMinutes: number
+  notifyStaleDecisions: boolean
   demoData: boolean
   orcaCli: string
   orcaDataDir: string
@@ -20,6 +21,7 @@ export const DEFAULT_SETTINGS: WorkerSettings = {
   visibleSeconds: 20,
   backgroundSeconds: 60,
   staleNeedsYouMinutes: 30,
+  notifyStaleDecisions: false,
   demoData: false,
   orcaCli: '',
   orcaDataDir: '',
@@ -35,6 +37,7 @@ export function parseSettings(raw: Record<string, unknown>): WorkerSettings {
     visibleSeconds: wholeIn(raw.visibleSeconds, 15, 120, d.visibleSeconds),
     backgroundSeconds: wholeIn(raw.backgroundSeconds, 0, 600, d.backgroundSeconds),
     staleNeedsYouMinutes: wholeIn(raw.staleNeedsYouMinutes, 5, 1440, d.staleNeedsYouMinutes),
+    notifyStaleDecisions: typeof raw.notifyStaleDecisions === 'boolean' ? raw.notifyStaleDecisions : d.notifyStaleDecisions,
     demoData: typeof raw.demoData === 'boolean' ? raw.demoData : d.demoData,
     orcaCli: typeof raw.orcaCli === 'string' ? raw.orcaCli : d.orcaCli,
     orcaDataDir: typeof raw.orcaDataDir === 'string' ? raw.orcaDataDir : d.orcaDataDir,

@@ -12,6 +12,7 @@ import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relati
 import { createRelationsStore } from './model/relations-store.ts'
 import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
 import { createNavigator } from './navigate.ts'
+import { createNotifier } from './notify.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
 import type { ItemHistoryAnswer, Snapshot } from './protocol.ts'
 import { createRawCollector, createRelationMail, planInputOf } from './raw-input.ts'
@@ -186,6 +187,13 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     if (!orca.host.has('statusBar.update')) return
     await orca.host.call('statusBar.update', { id: 'board', ...view })
   })
+  const notifier = createNotifier({
+    host: orca.host,
+    storage: orca.storage,
+    clock,
+    log: (message) => orca.log(message),
+    stopping: () => current.stopping,
+  })
 
   let demo: DemoFixture | null = null
   const judging = () => ({ staleNeedsYouMinutes: settings.staleNeedsYouMinutes })
@@ -218,6 +226,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     snapshot = next
     if (changed) post('snapshot.changed', { rev: next.rev })
     void statusBar.show(snapshot)
+    void notifier.check(snapshot, settings)
   }
   void statusBar.show(snapshot)
 
@@ -368,7 +377,10 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     else scheduler.setSettings(settings)
     if (settings.demoData !== before.demoData) publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
     else if (settings.staleNeedsYouMinutes !== before.staleNeedsYouMinutes) publish(rejudged())
-    else void statusBar.show(snapshot) // the language may have changed
+    else {
+      void statusBar.show(snapshot) // the language may have changed
+      void notifier.check(snapshot, settings) // it may have been turned on
+    }
     if (settings.demoData && (!before.demoData || demo === null)) showDemo()
     if (!settings.demoData && before.demoData) {
       listHomes()
@@ -470,6 +482,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await Promise.allSettled(picturesOnTheirWay)
       await Promise.allSettled(historiesOnTheirWay)
       await statusBar.show(snapshot)
+      await notifier.idle()
     },
   })
 }
