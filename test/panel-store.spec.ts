@@ -72,7 +72,7 @@ test('ui.v1 storage: a newer schema is never overwritten, even by a save before 
   assert.deepEqual(storage.sets, [])
 })
 
-test('ui.v1 storage: a failed read or write is silent, and the next save tries again', async () => {
+test('ui.v1 storage: a failed read or write is silent, and the next one tries again', async () => {
   const storage = fakeStorage(stored)
   const ui = openUiStorage(storage)
   storage.failGet = true
@@ -80,9 +80,11 @@ test('ui.v1 storage: a failed read or write is silent, and the next save tries a
   await ui.save({ ...stored, tab: 'board' })
   assert.deepEqual(ui.read, [])
   assert.deepEqual(storage.sets, [], 'a value it could not read is not overwritten')
+  assert.equal(ui.isRead(), false)
   storage.failGet = false
-  await ui.save({ ...stored, tab: 'board' })
-  assert.deepEqual(ui.read, [stored], 'what was read comes back to be merged')
+  await ui.load()
+  assert.equal(ui.isRead(), true)
+  assert.deepEqual(ui.read, [stored])
   storage.failSet = true
   await ui.save({ ...stored, tab: 'board' })
   storage.failSet = false
@@ -90,7 +92,7 @@ test('ui.v1 storage: a failed read or write is silent, and the next save tries a
   assert.deepEqual(storage.sets, [{ ...stored, tab: 'flows' }])
 })
 
-test('ui.v1 storage: a save asked for while a read is failing reads once more, and reads end there', async () => {
+test('ui.v1 storage: a load asked for while one is failing reads once more, and reads end there', async () => {
   const storage = fakeStorage(stored)
   let reads = 0
   storage.get = async () => {
@@ -98,7 +100,7 @@ test('ui.v1 storage: a save asked for while a read is failing reads once more, a
     throw new Error('get failed')
   }
   const ui = openUiStorage(storage)
-  await Promise.all([ui.load(), ui.save(stored), ui.save(stored)])
+  await Promise.all([ui.load(), ui.load(), ui.load()])
   assert.equal(reads, 2)
 })
 

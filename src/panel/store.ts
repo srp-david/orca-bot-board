@@ -218,6 +218,7 @@ export function parseUi(raw: unknown): { ui: UiState; newer: boolean } {
 }
 
 export type UiStorage = {
+  isRead(): boolean
   load(): Promise<void>
   save(ui: UiState): Promise<void>
 }
@@ -252,10 +253,10 @@ export function createUiStorage(storage: Storage, onRead: (ui: UiState) => void)
   }
 
   return {
+    isRead: () => access !== 'unread',
     load,
     async save(ui) {
-      if (access === 'unread') return await load()
-      if (access === 'newer') return
+      if (access !== 'ours') return
       wanted = ui
       if (saving) return
       saving = true

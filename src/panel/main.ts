@@ -61,8 +61,13 @@ export function bootPanel(env: PanelEnv): Panel {
     state = reduce(state, event)
     const asStored = event.type === 'ui.restored' && state.ui === event.ui
     const chosen = state.ui !== before.ui || state.dirtyUiFields !== before.dirtyUiFields
-    if (chosen && !asStored) void uiStorage.save(state.ui)
+    if (chosen && !asStored) keepUi()
     render()
+  }
+
+  function keepUi() {
+    if (uiStorage.isRead()) void uiStorage.save(state.ui)
+    else void uiStorage.load()
   }
 
   function applySettings(settings: PanelSettings) {
