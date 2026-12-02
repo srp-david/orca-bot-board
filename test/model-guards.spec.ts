@@ -483,7 +483,7 @@ test('dropped counts bad records at every depth: items, events, decisions, repli
     result: { events: Array<Record<string, unknown> & { data: { ask: { questions: unknown[] } } }> }
   }
   show.result.events[0].data.ask.questions.push({ prompt: 42 }) // bad question
-  show.result.events.push({ id: '', kind: 'status', at: 'nope' }) // bad event
+  ;(show.result.events as unknown[]).push({ id: '', kind: 'status', at: 'nope' }) // bad event
   const showRes = parseBotItemShow(show)
   assert.equal(showRes.ok, true)
   if (showRes.ok) assert.equal(showRes.dropped, 3)
