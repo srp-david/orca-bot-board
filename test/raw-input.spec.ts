@@ -183,8 +183,9 @@ function relationMail() {
     },
   })
   return {
-    list: () => read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 })),
-    chats: () => read({ kind: 'bot.chats', bot: BOT_A }, chatsRead()),
+    list: (counts: Record<string, number> = { [BOT_A]: 1 }) => read({ kind: 'bot.list' }, botList(counts)),
+    listFails: () => read({ kind: 'bot.list' }, failed()),
+    chats: (bot = BOT_A) => read({ kind: 'bot.chats', bot }, chatsRead()),
     inbox: (from: number, to: number) => read({ kind: 'orchestration.inbox', limit: 50 }, strangers(from, to)),
     sequences: () => mail.input()?.inbox?.data?.messages.map((m) => m.sequence) ?? null,
   }
@@ -212,6 +213,34 @@ test('mail that came after the bot list waits for the next one, though the mail 
   assert.deepEqual(m.sequences(), [1])
   m.list()
   assert.deepEqual(m.sequences(), [1, 2])
+})
+
+test('mail waits for the chats its own list changed, not for those a later list changes', () => {
+  const m = relationMail()
+  m.list({ [BOT_A]: 1, [BOT_B]: 1 })
+  m.chats(BOT_A)
+  m.chats(BOT_B)
+  m.inbox(1, 1)
+  m.listFails()
+  assert.equal(m.sequences(), null, 'a list that fails is not the one after it')
+  m.list({ [BOT_A]: 2, [BOT_B]: 1 })
+  assert.equal(m.sequences(), null)
+  m.list({ [BOT_A]: 2, [BOT_B]: 2 })
+  m.chats(BOT_A)
+  assert.deepEqual(m.sequences(), [1])
+})
+
+test('mail does not wait for the chats of a bot that leaves the list meanwhile', () => {
+  const m = relationMail()
+  m.list({ [BOT_A]: 1, [BOT_B]: 1 })
+  m.chats(BOT_A)
+  m.chats(BOT_B)
+  m.inbox(1, 1)
+  m.list({ [BOT_A]: 2, [BOT_B]: 2 })
+  m.chats(BOT_A)
+  assert.equal(m.sequences(), null)
+  m.list({ [BOT_A]: 2 })
+  assert.deepEqual(m.sequences(), [1])
 })
 
 const NOW = 1_790_000_000_000

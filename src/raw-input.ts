@@ -59,12 +59,15 @@ export type RawCollector = {
    * well since, so their chats are read first (design 8.3).
    */
   chatCountChanged(): string[]
+  /** Bots the latest good bot list was the first to show, or showed with another chat count than the one before it. */
+  changedInLastList(): string[]
 }
 
 export function createRawCollector(): RawCollector {
   const raw: RawInput = {}
   const chatCount = new Map<string, number | null>()
   const chatsMoved = new Set<string>()
+  let changedInLastList: string[] = []
 
   const isGone = (bot: string) => raw.bots?.data != null && !raw.bots.data.bots.some((b) => b.id === bot)
 
@@ -83,9 +86,13 @@ export function createRawCollector(): RawCollector {
   }
 
   function noteChatCounts(list: RawBotList) {
+    changedInLastList = []
     for (const bot of list.bots) {
       const count = bot.chats?.count ?? null
-      if (chatCount.has(bot.id) && chatCount.get(bot.id) !== count) chatsMoved.add(bot.id)
+      const isNew = !chatCount.has(bot.id)
+      const moved = !isNew && chatCount.get(bot.id) !== count
+      if (moved) chatsMoved.add(bot.id)
+      if (isNew || moved) changedInLastList.push(bot.id)
       chatCount.set(bot.id, count)
     }
   }
@@ -113,6 +120,7 @@ export function createRawCollector(): RawCollector {
     },
     raw: () => ({ ...raw }),
     chatCountChanged: () => [...chatsMoved],
+    changedInLastList: () => [...changedInLastList],
   }
 }
 
@@ -121,7 +129,10 @@ const RELATION_MAIL: readonly string[] = ['handoff', 'status', 'question']
 
 const WAITING_MAIL_MAX = 500
 
-type ReadNo = number
+/** What mail still waits for: the next bot list, then the chats of the bots that list asked for. */
+type Round = 'bot list' | Set<string>
+
+const isOver = (round: Round) => round !== 'bot list' && round.size === 0
 
 export type RelationMail = {
   /** Notes a read the collector has just kept. */
@@ -134,16 +145,16 @@ export type RelationMail = {
 
 /**
  * The store counts mail once, by sequence, so what it cannot tell a bot by is lost for good (design
- * 5.2). Every known bot's chats are tried once before the first update. After that, mail with an
- * address nobody is known by yet waits one round, and the mail after it too: until the bot list was
- * read after it came, and the chats of every bot that list shows to be new or to have another number
- * of chats were tried, well or not. Whoever is still unknown then is not waited for any more.
+ * 5.2). Every known bot's chats are tried once before the first update. After that, mail that came
+ * with an address nobody was known by waits one round to its end, and the mail after it too: until
+ * the first good bot list after it, and until the chats of every bot that list changed from the one
+ * before were tried, well or not, or the bot left. An address known halfway may turn out to be
+ * shared. Whoever is still unknown then is not waited for any more.
  */
 export function createRelationMail(collector: RawCollector): RelationMail {
-  let lastReadNo: ReadNo = 0
   let countedUpTo = -1
-  const chatsDueSince = new Map<string, ReadNo>()
-  const waiting = new Map<number, { message: RawInboxMessage; needsRound: boolean; firstListAfter: ReadNo | null }>()
+  /** By sequence. No round: every address was known when the mail came. */
+  const waiting = new Map<number, { message: RawInboxMessage; round: Round | null }>()
 
   const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.sequence - b.sequence
 
@@ -152,21 +163,29 @@ export function createRelationMail(collector: RawCollector): RelationMail {
     for (const sequence of over) waiting.delete(sequence)
   }
 
+  function listRead() {
+    const listed = new Set(collector.raw().bots?.data?.bots.map((bot) => bot.id))
+    for (const mail of waiting.values()) {
+      if (mail.round === 'bot list') mail.round = new Set(collector.changedInLastList())
+      else for (const bot of mail.round ?? []) if (!listed.has(bot)) mail.round!.delete(bot)
+    }
+  }
+
+  function chatsTried(bot: string) {
+    for (const { round } of waiting.values()) if (round instanceof Set) round.delete(bot)
+  }
+
   return {
     add({ query }) {
-      const readNo = ++lastReadNo
       const raw = collector.raw()
-      if (query.kind === 'bot.chats') chatsDueSince.delete(query.bot)
-      if (query.kind === 'bot.list' && raw.bots?.error === null) {
-        for (const id of collector.chatCountChanged()) if (!chatsDueSince.has(id)) chatsDueSince.set(id, readNo)
-        for (const mail of waiting.values()) mail.firstListAfter ??= readNo
-      }
+      if (query.kind === 'bot.chats') chatsTried(query.bot)
+      if (query.kind === 'bot.list' && raw.bots?.error === null) listRead()
       if (query.kind !== 'orchestration.inbox') return
       const { partyOf } = resolveHandles(raw)
       for (const message of raw.inbox?.data?.messages ?? []) {
         if (!RELATION_MAIL.includes(message.type) || message.sequence <= countedUpTo || waiting.has(message.sequence)) continue
-        const needsRound = [message.from_handle, message.to_handle].some((handle) => partyOf(handle).kind === 'unknown')
-        waiting.set(message.sequence, { message, needsRound, firstListAfter: null })
+        const unknown = [message.from_handle, message.to_handle].some((handle) => partyOf(handle).kind === 'unknown')
+        waiting.set(message.sequence, { message, round: unknown ? 'bot list' : null })
       }
       dropLowestSequences()
     },
@@ -176,14 +195,12 @@ export function createRelationMail(collector: RawCollector): RelationMail {
       const bots = raw.bots?.data?.bots
       if (bots === undefined || !bots.every((bot) => Object.hasOwn(raw.chats ?? {}, bot.id))) return null
 
-      const hadRound = (firstListAfter: ReadNo | null) =>
-        firstListAfter !== null && bots.every((bot) => (chatsDueSince.get(bot.id) ?? Infinity) > firstListAfter)
-      const needRound = [...waiting.values()].filter((mail) => mail.needsRound).sort((a, b) => bySequence(a.message, b.message))
-      if (needRound.length > 0 && !hadRound(needRound[0]!.firstListAfter)) return null
+      const rounds = [...waiting.values()].filter((mail) => mail.round !== null).sort((a, b) => bySequence(a.message, b.message))
+      if (rounds.length > 0 && !isOver(rounds[0]!.round!)) return null
 
       const inbox = raw.inbox?.data
       if (!inbox) return raw
-      const end = needRound.find((mail) => !hadRound(mail.firstListAfter))?.message.sequence ?? Infinity
+      const end = rounds.find((mail) => !isOver(mail.round!))?.message.sequence ?? Infinity
       const messages = new Map([...inbox.messages, ...[...waiting.values()].map((mail) => mail.message)].map((m) => [m.sequence, m]))
       const upToEnd = [...messages.values()].filter((m) => m.sequence < end).sort(bySequence)
       return { ...raw, inbox: { ...raw.inbox!, data: { ...inbox, messages: upToEnd } } }

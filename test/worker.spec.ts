@@ -673,9 +673,9 @@ function movingHub() {
 const NOBODYS_CHAT = '00000000-0000-4000-8000-0000000fffff'
 const NOBODY = `orca_session_id:${NOBODYS_CHAT}`
 
-async function untilNext(m: Mounted, kind: string) {
+async function untilNext(m: Mounted, kind: string, later: (ms: number) => Promise<void> = (ms) => visibleFor(m, ms)) {
   const count = () => m.reader.calls.filter((c) => c.query.kind === kind).length
-  for (const before = count(); count() === before; ) await visibleFor(m, SECOND)
+  for (const before = count(); count() === before; ) await later(SECOND)
 }
 
 const givenSequences = (raw: RawInput) => (raw.inbox?.data?.messages ?? []).map((m) => m.sequence)
@@ -824,6 +824,28 @@ for (const order of [['bot-c', 'bot-d'], ['bot-d', 'bot-c']]) {
     assert.deepEqual({ lastSequence, pairs }, { lastSequence: 51, pairs: {} })
   })
 }
+
+test('AC-6: a chat count that moved before the mail came does not hold it back', async () => {
+  const outcomes = []
+  for (const movedBefore of [false, true]) {
+    const hub = movingHub()
+    hub.inbox.messages = [hub.mail(50, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    await m.clock.advance(3 * MINUTE) // hidden: chats are not read any more
+    const hidden = (ms: number) => m.clock.advance(ms)
+    if (movedBefore) hub.everyone.find((b) => b.name === 'bot-c')!.chats.count++
+    await untilNext(m, 'bot.list', hidden)
+    await untilNext(m, 'bot.list', hidden)
+    const before = m.reader.calls.length
+    hub.inbox.messages = [hub.mail(51, NOBODY, hub.handleOf('bot-a'))]
+    await m.clock.advance(30 * MINUTE)
+    assert.ok(m.reader.calls.slice(before).every((c) => c.query.kind !== 'bot.chats'))
+    await deactivate()
+    outcomes.push((m.host.storage.get('relations.v1') as { lastSequence: number }).lastSequence)
+  }
+  assert.deepEqual(outcomes, [51, 51])
+})
 
 test('AC-6: mail the mailbox no longer shows is kept for the next update when one fails', async () => {
   const hub = movingHub()
