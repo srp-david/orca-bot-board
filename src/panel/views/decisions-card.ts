@@ -143,6 +143,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
     fillWhole(whole && [whole, decisions, words], () => (whole === null ? [] : createWholeQuestion(document, whole, decisions)))
 
     const isPastOpen = pastOpenFor === historyKey(item)
+    if (!isPastOpen) pastOpenFor = null
     pastToggle.update(t('decisions.past'), isPastOpen)
     past.update(isPastOpen ? history : undefined, now)
 

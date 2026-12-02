@@ -415,16 +415,96 @@ test('AC-4: closing and opening again, or a new snapshot, asks nothing more', as
   assert.equal(view.asked.length, 1)
 })
 
-test('AC-4: an item that went away and came back with the same question is not read again', async () => {
+const historyOf = (text: string) => ({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text }] })
+const isOpen = (card: FakeElement) => card.onlyButton(PAST).getAttribute('aria-expanded') === 'true'
+
+test('AC-4: an item that went away and came back starts closed, and is read again when opened', async () => {
   const view = decisions()
   view.show({ items: withQuestion() })
   view.card().onlyButton(PAST).click()
-  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text: 'made it' }] })
+  await view.asked[0]!.answer(historyOf('before it went'))
   view.show({ items: [] })
   view.show({ items: withQuestion() })
-  if (view.card().onlyButton(PAST).getAttribute('aria-expanded') === 'false') view.card().onlyButton(PAST).click()
-  assert.match(pastOf(view.card()).visibleText(), /made it/)
-  assert.equal(view.asked.length, 1)
+  assert.equal(isOpen(view.card()), false)
+  assert.doesNotMatch(view.card().visibleText(), /before it went/)
+  view.card().onlyButton(PAST).click()
+  assert.equal(view.asked.length, 2)
+  assert.doesNotMatch(view.card().visibleText(), /before it went/)
+  await view.asked[1]!.answer(historyOf('after it came back'))
+  assert.match(pastOf(view.card()).visibleText(), /after it came back/)
+})
+
+for (const [first, then] of [[null, question({ eventId: 'ev-2' })], [question({ eventId: 'ev-1' }), null], [question({ eventId: 'ev-1' }), question({ eventId: 'ev-2' })]] as const) {
+  const name = [first, then, first].map((q) => q?.eventId ?? 'no question').join(', ')
+  const showing = (view: ReturnType<typeof decisions>, q: Question | null) => view.show({ items: [item('a', { number: 42, question: q })] })
+
+  test(`AC-4: ${name}: the last starts closed and is read again when opened`, async () => {
+    const view = decisions()
+    showing(view, first)
+    view.card().onlyButton(PAST).click()
+    await view.asked[0]!.answer(historyOf('first visit'))
+    assert.match(pastOf(view.card()).visibleText(), /first visit/)
+    showing(view, then)
+    showing(view, first)
+    assert.equal(isOpen(view.card()), false)
+    assert.doesNotMatch(view.card().visibleText(), /first visit/)
+    assert.equal(view.asked.length, 1)
+    view.card().onlyButton(PAST).click()
+    assert.equal(view.asked.length, 2)
+    await view.asked[1]!.answer(historyOf('latest visit'))
+    assert.match(pastOf(view.card()).visibleText(), /latest visit/)
+    assert.doesNotMatch(view.card().visibleText(), /first visit/)
+  })
+
+  test(`AC-4: ${name}: an answer asked for before comes too late to show, opened again or not`, async () => {
+    for (const late of ['answer', 'fail'] as const) {
+      const view = decisions()
+      showing(view, first)
+      view.card().onlyButton(PAST).click()
+      showing(view, then)
+      showing(view, first)
+      view.card().onlyButton(PAST).click()
+      assert.equal(view.asked.length, 2)
+      await (late === 'fail' ? view.asked[0]!.fail() : view.asked[0]!.answer(historyOf('too late')))
+      assert.match(pastOf(view.card()).visibleText(), /읽는 중/)
+      await view.asked[1]!.answer(historyOf('latest visit'))
+      assert.match(pastOf(view.card()).visibleText(), /latest visit/)
+    }
+    const closed = decisions()
+    showing(closed, first)
+    closed.card().onlyButton(PAST).click()
+    showing(closed, then)
+    showing(closed, first)
+    await closed.asked[0]!.answer(historyOf('too late'))
+    closed.card().onlyButton(PAST).click()
+    assert.match(pastOf(closed.card()).visibleText(), /읽는 중/)
+    assert.equal(closed.asked.length, 2)
+  })
+}
+
+test('AC-4: an answer that comes after its item went away does not show when the item comes back', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  view.card().onlyButton(PAST).click()
+  view.show({ items: [] })
+  await view.asked[0]!.answer(historyOf('too late'))
+  view.show({ items: withQuestion() })
+  assert.equal(isOpen(view.card()), false)
+  view.card().onlyButton(PAST).click()
+  assert.match(pastOf(view.card()).visibleText(), /읽는 중/)
+  assert.equal(view.asked.length, 2)
+})
+
+test('AC-4: a change of one item drops nothing of another', async () => {
+  const view = decisions()
+  const other = item('b', { number: 43, lastActivityAt: AT })
+  view.show({ items: [...withQuestion({ eventId: 'ev-1' }), other] })
+  for (const card of view.cards()) card.onlyButton(PAST).click()
+  await view.asked[1]!.answer(historyOf('of the other'))
+  view.show({ items: [...withQuestion({ eventId: 'ev-2' }), other] })
+  assert.deepEqual(view.cards().map(isOpen), [false, true])
+  assert.match(pastOf(view.cards()[1]!).visibleText(), /of the other/)
+  assert.equal(view.asked.length, 2)
 })
 
 test('AC-4: a new question drops what was read of the old one, and asks only when opened again', async () => {

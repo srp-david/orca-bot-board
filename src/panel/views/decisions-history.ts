@@ -8,6 +8,8 @@ export type History = { kind: 'reading' } | { kind: 'failed' } | { kind: 'read';
 
 export type HistoryCache = {
   get(item: Item): History | undefined
+  /** Drops what was read, or is being read, of an item that is not among these or has another question now. */
+  keepOnly(items: readonly Item[]): void
   /** Asks for the item's history, unless it was read or is being read. */
   ask(item: Item): void
 }
@@ -18,24 +20,35 @@ export type HistoryRequest = (botId: string, number: number) => Promise<ItemHist
 export const historyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? ''}`
 
 export function createHistoryCache(request: HistoryRequest, changed: () => void): HistoryCache {
-  const kept = new Map<string, History>()
+  type Kept = { key: string; history: History }
+  const kept = new Map<Item['uid'], Kept>()
 
-  async function read(key: string, { botId, number }: Item) {
-    kept.set(key, { kind: 'reading' })
-    try {
-      kept.set(key, { kind: 'read', answer: await request(botId, number) })
-    } catch {
-      kept.set(key, { kind: 'failed' })
-    }
+  const keptFor = (item: Item): Kept | undefined => {
+    const entry = kept.get(item.uid)
+    return entry?.key === historyKey(item) ? entry : undefined
+  }
+
+  async function read(item: Item) {
+    const entry: Kept = { key: historyKey(item), history: { kind: 'reading' } }
+    kept.set(item.uid, entry)
+    const history = await request(item.botId, item.number).then(
+      (answer): History => ({ kind: 'read', answer }),
+      (): History => ({ kind: 'failed' }),
+    )
+    if (kept.get(item.uid) !== entry) return
+    entry.history = history
     changed()
   }
 
   return {
-    get: (item) => kept.get(historyKey(item)),
+    get: (item) => keptFor(item)?.history,
+    keepOnly(items) {
+      const current = new Map(items.map((item) => [item.uid, historyKey(item)]))
+      for (const [uid, { key }] of kept) if (current.get(uid) !== key) kept.delete(uid)
+    },
     ask(item) {
-      const key = historyKey(item)
-      const before = kept.get(key)
-      if (before === undefined || before.kind === 'failed') void read(key, item)
+      const before = keptFor(item)?.history
+      if (before === undefined || before.kind === 'failed') void read(item)
     },
   }
 }

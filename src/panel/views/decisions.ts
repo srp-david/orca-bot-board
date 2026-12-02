@@ -57,6 +57,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
   }
 
   function updateCards(snapshot: Snapshot, items: readonly Item[], now: number) {
+    history.keepOnly(items)
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
