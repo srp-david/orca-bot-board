@@ -517,10 +517,20 @@ function lastSaidOf(chats: RawBotChat[]): string | null {
   return said ? clean(firstLine(said.lastSaid ?? ''), LIMIT.other) : null
 }
 
+function homePathsOf(index: Index): Map<string, string[]> {
+  const paths = new Map<string, string[]>()
+  for (const worktree of index.worktrees) {
+    const botId = worktree.botHome ? botOfWorktree(worktree, index) : null
+    if (botId !== null) paths.set(botId, [...(paths.get(botId) ?? []), worktree.path])
+  }
+  return paths
+}
+
+/** The paths of each bot's home worktrees, by bot id, for the Navigator (#13). */
+export const homePaths = (raw: RawInput): Map<string, string[]> => homePathsOf(indexReads(raw))
+
 function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[]): Bot[] {
-  const homeBots = new Set(
-    index.worktrees.filter((w) => w.botHome).flatMap((w) => botOfWorktree(w, index) ?? []),
-  )
+  const homeBots = homePathsOf(index)
   return (data(raw.bots)?.bots ?? []).map((bot) => {
     const id = cleanId(bot.id)
     const counts: Record<string, number> = data(raw.items?.[bot.id])?.counts ?? {}

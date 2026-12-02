@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { normalizePath } from '../src/navigate.ts'
+import type { RawWorktree } from '../src/model/guards.ts'
+import type { RawInput } from '../src/model/snapshot.ts'
+import { createNavigator, findHomeWorkspace, normalizePath } from '../src/navigate.ts'
 
 test('AC-4: on Windows separators, case, a trailing separator, `.` and `..` make no difference', () => {
   const path = 'C:\\demo\\Bots\\a'
@@ -29,4 +31,140 @@ test('AC-4: on POSIX only slashes and a trailing slash make no difference; case 
     assert.notEqual(normalizePath('/', platform), normalizePath('', platform))
     assert.equal(normalizePath('//', platform), normalizePath('/', platform))
   }
+})
+
+const BOT_A = '00000000-0000-4000-8000-00000000000a'
+const BOT_B = '00000000-0000-4000-8000-00000000000b'
+const HOME_A = 'C:/demo/bots/a'
+
+const read = <T>(data: T) => ({ data, lastOkAt: 1, error: null })
+const bot = (id: string, name: string) => ({ id, name, agent: 'claude', paused: false, specialty: '', chats: null })
+const worktree = (patch: Partial<RawWorktree>): RawWorktree => ({
+  worktreeId: `id::${patch.path}`,
+  displayName: 'ws',
+  path: '',
+  branch: '',
+  status: null,
+  bot: null,
+  botHome: false,
+  lastActivityAt: null,
+  isArchived: false,
+  agents: [],
+  ...patch,
+})
+const rawOf = (worktrees: RawWorktree[], more: Partial<RawInput> = {}): RawInput => ({
+  bots: read({ bots: [bot(BOT_A, 'bot-a'), bot(BOT_B, 'bot-b')] }) as unknown as RawInput['bots'],
+  worktrees: read({ totalCount: null, truncated: false, worktrees }),
+  ...more,
+})
+const homeOfA = worktree({ bot: 'bot-a', botHome: true, path: HOME_A })
+
+type Answers = Record<string, unknown>
+
+/** A method left out of `answers` is not offered; an Error rejects the call. */
+function navigatorOver(answers: Answers, raw: RawInput, platform: NodeJS.Platform = 'win32') {
+  const calls: [string, unknown][] = []
+  const host = {
+    has: (method: string) => Object.hasOwn(answers, method),
+    async call(method: string, params?: unknown) {
+      calls.push([method, params])
+      const answer = answers[method]
+      if (answer instanceof Error) throw answer
+      return await answer
+    },
+  }
+  return { calls, navigator: createNavigator({ host: host as never, platform, raw: () => raw }) }
+}
+
+const OFFLINE = new Error('offline')
+const listOf = (...paths: string[]) => ({
+  workspaces: paths.map((path, i) => ({ id: `ws-${i}`, kind: 'folder', name: 'x', path, branch: null, hostId: null })),
+  truncated: false,
+})
+const OPENS = { 'workspace.open': { opened: true } }
+const TO_A = { kind: 'bot', botId: BOT_A } as const
+
+test('AC-3: a bot goes to the one workspace at its home path, opened by its workspace.list id', async () => {
+  const list = listOf('C:\\demo', 'c:\\DEMO\\bots\\A\\', 'C:\\demo\\bots\\a\\b')
+  const { calls, navigator } = navigatorOver({ 'workspace.list': list, ...OPENS }, rawOf([homeOfA]))
+  assert.deepEqual(await navigator.go(TO_A), { how: 'workspace' })
+  assert.deepEqual(calls, [['workspace.list', undefined], ['workspace.open', { workspaceId: 'ws-1' }]])
+})
+
+test('AC-3, AC-4: a workspace.list id that equals the worktree id at another path is not the home', async () => {
+  const list = { workspaces: [{ id: homeOfA.worktreeId, path: 'C:/demo/other' }], truncated: false }
+  const { calls, navigator } = navigatorOver({ 'workspace.list': list, ...OPENS }, rawOf([homeOfA]))
+  assert.deepEqual(await navigator.go(TO_A), { how: 'none' })
+  assert.deepEqual(calls, [['workspace.list', undefined]])
+})
+
+test('AC-3: a home path no workspace has, or more than one has, opens nothing', async () => {
+  for (const paths of [[], ['C:/demo/bots/ab'], [HOME_A, 'D:/demo', 'c:\\demo\\bots\\a']]) {
+    const { calls, navigator } = navigatorOver({ 'workspace.list': listOf(...paths), ...OPENS }, rawOf([homeOfA]))
+    assert.deepEqual(await navigator.go(TO_A), { how: 'none' }, paths.join())
+    assert.deepEqual(calls, [['workspace.list', undefined]])
+  }
+})
+
+test('AC-3: a list cut short still counts when one of what it returned is the home', async () => {
+  const { navigator } = navigatorOver({ 'workspace.list': { ...listOf(HOME_A), truncated: true }, ...OPENS }, rawOf([homeOfA]))
+  assert.deepEqual(await navigator.go(TO_A), { how: 'workspace' })
+})
+
+test('AC-3: the host is not asked when the bot has no home path, or more than one', async () => {
+  const raws: RawInput[] = [
+    {},
+    rawOf([]),
+    rawOf([worktree({ bot: 'bot-a', path: HOME_A })]),
+    rawOf([{ ...homeOfA, bot: 'bot-b' }]),
+    rawOf([{ ...homeOfA, bot: 'nobody' }]),
+    rawOf([{ ...homeOfA, isArchived: true }]),
+    rawOf([{ ...homeOfA, path: '' }]),
+    rawOf([homeOfA, worktree({ bot: BOT_A, botHome: true, path: 'C:/demo/elsewhere' })]),
+  ]
+  for (const raw of raws) {
+    const { calls, navigator } = navigatorOver({ 'workspace.list': listOf(HOME_A, '', '.'), ...OPENS }, raw)
+    assert.deepEqual(await navigator.go(TO_A), { how: 'none' })
+    assert.deepEqual(calls, [])
+  }
+  const twice = rawOf([homeOfA, worktree({ bot: 'bot-a', botHome: true, path: 'c:\\demo\\bots\\a' })])
+  const { navigator } = navigatorOver({ 'workspace.list': listOf(HOME_A), ...OPENS }, twice)
+  assert.deepEqual(await navigator.go(TO_A), { how: 'workspace' }, 'one home listed twice')
+})
+
+test('AC-3: an Orca without workspace.list or workspace.open is not asked', async () => {
+  for (const answers of [{}, OPENS, { 'workspace.list': listOf(HOME_A) }] as Answers[]) {
+    const { calls, navigator } = navigatorOver(answers, rawOf([homeOfA]))
+    assert.deepEqual(await navigator.go(TO_A), { how: 'none' })
+    assert.deepEqual(calls, [])
+  }
+})
+
+test('AC-3: a list or an open that fails is nowhere, and does not throw', async () => {
+  const unusable = { workspaces: [null, 7, { path: HOME_A }, { id: 1, path: HOME_A }, { id: 'w' }] }
+  for (const list of [OFFLINE, undefined, null, { ok: true }, { workspaces: 'x' }, unusable]) {
+    const { calls, navigator } = navigatorOver({ 'workspace.list': list, ...OPENS }, rawOf([homeOfA]))
+    assert.deepEqual(await navigator.go(TO_A), { how: 'none' })
+    assert.equal(calls.length, 1)
+  }
+  for (const open of [OFFLINE, undefined, { opened: false }]) {
+    const { calls, navigator } = navigatorOver({ 'workspace.list': listOf(HOME_A), 'workspace.open': open }, rawOf([homeOfA]))
+    assert.deepEqual(await navigator.go(TO_A), { how: 'none' })
+    assert.equal(calls.length, 2)
+  }
+})
+
+test('AC-4: the same home in another case is another folder on POSIX', async () => {
+  const raw = rawOf([worktree({ bot: 'bot-a', botHome: true, path: '/demo/bots/a/' })])
+  const { calls, navigator } = navigatorOver({ 'workspace.list': listOf('/demo/bots/A', '/demo//bots/a'), ...OPENS }, raw, 'linux')
+  assert.deepEqual(await navigator.go(TO_A), { how: 'workspace' })
+  assert.deepEqual(calls.at(-1), ['workspace.open', { workspaceId: 'ws-1' }])
+})
+
+test('AC-3: findHomeWorkspace is the one workspace at the path, or null', () => {
+  const at = (id: string, path: string) => ({ id, path })
+  assert.deepEqual(findHomeWorkspace(HOME_A, [at('w1', 'C:/demo'), at('w2', 'c:\\demo\\bots\\A')], 'win32'), at('w2', 'c:\\demo\\bots\\A'))
+  assert.equal(findHomeWorkspace(HOME_A, [at('w1', HOME_A), at('w2', 'c:\\demo\\bots\\A')], 'win32'), null)
+  assert.equal(findHomeWorkspace(HOME_A, [], 'win32'), null)
+  assert.equal(findHomeWorkspace('', [at('w1', ''), at('w2', '.')], 'win32'), null)
 })
