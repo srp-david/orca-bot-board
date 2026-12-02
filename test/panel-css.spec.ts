@@ -90,9 +90,6 @@ test('index.html loads panel.css and has no style of its own', () => {
   assert.doesNotMatch(html, /<style|style=/)
 })
 
-// --- Motion -----------------------------------------------------------------------------------
-
-/** What must be off, on every element and its ::before and ::after. */
 const EVERYTHING = ['*', '*::before', '*::after']
 
 const selectorsOf = (selector: string) => selector.split(',').map((s) => s.trim()).sort()

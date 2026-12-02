@@ -1,5 +1,3 @@
-// A small Document for the panel views: what dom.ts uses, and ways to look at and press what was drawn.
-
 type Listener = (event: FakeEvent) => void
 export type FakeEvent = { type: string; key?: string; preventDefault(): void; defaultPrevented: boolean }
 
@@ -92,14 +90,12 @@ export class FakeElement {
   byClass(name: string): FakeElement[] {
     return this.all((el) => el.className.split(' ').includes(name))
   }
-  /** The text a person can see. */
   visibleText(): string {
     if (!this.shown()) return ''
     return this.children.length > 0
       ? this.children.map((c) => c.visibleText()).filter((t) => t !== '').join(' ')
       : this.textContent
   }
-  /** Shown buttons whose accessible name is `name`. */
   button(name: string): FakeElement {
     const found = this.all((el) => el.tagName === 'BUTTON' && el.shown() && el.accessibleName() === name)
     if (found.length !== 1) {
@@ -127,7 +123,6 @@ export class FakeDocument {
   }
 }
 
-/** The fake as the type the panel code takes. */
 export const asDocument = (document: FakeDocument): Document => document as unknown as Document
 
 export const asFake = (element: HTMLElement): FakeElement => element as unknown as FakeElement

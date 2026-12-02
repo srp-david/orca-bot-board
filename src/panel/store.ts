@@ -29,7 +29,6 @@ export type PanelSettings = { language: 'ko' | 'en' | 'auto'; animations: 'syste
 
 export const DEFAULT_SETTINGS: PanelSettings = { language: 'ko', animations: 'system', visibleSeconds: 20 }
 
-/** `starting`: no answer yet, and no failure either. `waiting`: the worker could not be reached. */
 export type Connection = 'starting' | 'connected' | 'waiting'
 
 export type PanelState = {
@@ -39,13 +38,10 @@ export type PanelState = {
   settings: PanelSettings
   ui: UiState
   boardFilter: BoardFilter
-  /** A refresh going on: how much has been read again. */
   progress: { done: number; total: number } | null
-  /** When a refresh was last refused because everything had just been read. */
   refusedAt: number | null
   /** A layout edit (#15) that could not be saved. */
   saveFailed: boolean
-  /** When the panel first saw each source that is failing now fail. */
   firstFailedAt: Partial<Record<SourceKind, number>>
 }
 
@@ -115,7 +111,6 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
   }
 }
 
-/** `ui` itself when nothing in it changes, so there is nothing to save. */
 function withChanges(ui: UiState, changes: Partial<UiState>): UiState {
   const same = Object.entries(changes).every(([key, value]) => ui[key as keyof UiState] === value)
   return same ? ui : { ...ui, ...changes }
@@ -125,9 +120,6 @@ function changedFromDefault(ui: UiState): Partial<UiState> {
   return Object.fromEntries(Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState]))
 }
 
-// --- Scoreboard and update time ---------------------------------------------------------------
-
-/** The providers with something running, the busiest first. */
 export function busyProviders(score: Score): { provider: string; count: number }[] {
   return Object.entries(score.byProvider)
     .map(([provider, count]) => ({ provider, count }))
@@ -150,8 +142,6 @@ export function updatedView(state: PanelState, now: number): Updated {
   const readAt = (state.snapshot?.sources ?? []).flatMap((s) => s.lastOkAt ?? [])
   return readAt.length === 0 ? { kind: 'unread' } : { kind: 'ago', ms: Math.max(0, now - Math.max(...readAt)) }
 }
-
-// --- The quiet header line --------------------------------------------------------------------
 
 export type Notice =
   | { kind: 'waiting' }
@@ -178,8 +168,6 @@ export function headerNotice(state: PanelState, now: number): Notice | null {
   return null
 }
 
-// --- Settings ---------------------------------------------------------------------------------
-
 /** The plugin's settings (design 5.4); a value out of the manifest's range is its default. */
 export function parseSettings(raw: Record<string, unknown>): PanelSettings {
   const { language, animations, visibleSeconds } = raw
@@ -196,8 +184,6 @@ export function screenLanguage(setting: PanelSettings['language'], locale: strin
   if (setting !== 'auto') return setting
   return /^ko\b/i.test(locale) ? 'ko' : 'en'
 }
-
-// --- ui.v1 ------------------------------------------------------------------------------------
 
 /** A stored `ui.v1`; `newer` is a schema this panel does not know, whose value is not its to replace. */
 export function parseUi(raw: unknown): { ui: UiState; newer: boolean } {
@@ -256,7 +242,6 @@ export function createUiStorage(storage: Storage): UiStorage {
           if (access === 'unread') await read()
           if (access === 'ours') await storage.set(UI_KEY, next)
         } catch {
-          // Kept in memory only; the next save tries again.
         }
       }
       saving = false

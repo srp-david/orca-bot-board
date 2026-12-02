@@ -1,4 +1,3 @@
-// What each tab shows until its own view is there: a summary, and on the board the scoreboard's filter.
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, setAttribute, setText } from '../dom.ts'
 import { TABS, type BoardFilter, type PanelState, type Tab } from '../store.ts'

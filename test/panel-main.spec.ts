@@ -24,7 +24,6 @@ type Options = {
   settings?: Record<string, unknown>
   locale?: string
   answers?: Record<string, Answer>
-  /** How many reads of the settings fail before one works. */
   settingsFailures?: number
 }
 
@@ -150,8 +149,6 @@ async function open(options: Options = {}) {
   }
 }
 
-// --- Drawing ----------------------------------------------------------------------------------
-
 test('the demo snapshot is drawn: scoreboard, three tabs, refresh, update time, a quiet header', async () => {
   const p = await open()
   assert.equal(p.root.byClass('score-needsYou')[0].accessibleName(), '결정 대기 4건')
@@ -238,8 +235,6 @@ test('a scoreboard number opens the board list with its filter as a chip, which 
   assert.deepEqual(chips(), [], 'going to the decisions drops the filter')
 })
 
-// --- Worker: snapshot and layout --------------------------------------------------------------
-
 test('at the start it gets the snapshot and the layout, and never holds a request', async () => {
   const p = await open()
   assert.deepEqual(p.named('snapshot.get').map((r) => r.args), [[{}]])
@@ -315,8 +310,6 @@ test('the refresh button asks the worker to read, and a refusal is told', async 
   assert.equal(p.updated(), '4초 전')
 })
 
-// --- Presence ---------------------------------------------------------------------------------
-
 test('presence: reported when it opens and every 15 seconds, with the panel id', async () => {
   const p = await open()
   await p.clock.advance(46 * SECOND)
@@ -336,8 +329,6 @@ test('presence: nothing is reported while the panel is not drawn, and at once wh
   await p.clock.advance(15 * SECOND)
   assert.equal(p.named('presence.report').length, 3)
 })
-
-// --- Reconnecting -----------------------------------------------------------------------------
 
 const connectTimes = (p: Awaited<ReturnType<typeof open>>) => p.named('layout.get').map((r) => r.at / SECOND)
 
@@ -417,8 +408,6 @@ test('a layout the worker fails to read is asked for again without saying the wo
   assert.deepEqual(p.panel.state().layout, LAYOUT)
 })
 
-// --- Header -----------------------------------------------------------------------------------
-
 test('a source failing for more than twice the expected period gets a line, and recovering clears it', async () => {
   const sources = hub.sources.map((s) => (s.source === 'inbox' ? { ...s, ok: false, error: { code: 'timeout', message: '' } } : s))
   const p = await open({ snapshot: { ...hub, sources } })
@@ -438,8 +427,6 @@ test('a layout edit that could not be saved is told through the panel and taken 
   p.panel.dispatch({ type: 'save.changed', failed: false })
   assert.equal(p.notice(), '')
 })
-
-// --- Settings ---------------------------------------------------------------------------------
 
 test('language: every text changes at once, without opening the panel again', async () => {
   const p = await open()
@@ -502,8 +489,6 @@ test('settings that cannot be read at the start are asked for again', async () =
   await p.clock.advance(5 * SECOND)
   assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
 })
-
-// --- Closing ----------------------------------------------------------------------------------
 
 test('dispose leaves no timer, no listener and no request behind', async () => {
   const p = await open()

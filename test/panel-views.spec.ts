@@ -13,7 +13,6 @@ import { expectedPath } from './snapshot-fixtures.ts'
 
 afterEach(() => setLanguage('ko'))
 
-/** Demo snapshot: working 2 (claude 1, antigravity 1), needs you 4, blocked 1, failed 2. */
 const hub = JSON.parse(readFileSync(expectedPath('hub'), 'utf8')) as Snapshot
 const AT = hub.builtAt
 

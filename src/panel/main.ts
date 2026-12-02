@@ -40,8 +40,6 @@ export function bootPanel(env: PanelEnv): Panel {
   let disposed = false
   let state = initialState()
 
-  // --- State and views
-
   const uiStorage = createUiStorage(orca.storage)
   const scoreboard = createScoreboard(document, (target) => dispatch({ type: 'score.picked', target }))
   const header = createHeader(document, {
@@ -66,8 +64,6 @@ export function bootPanel(env: PanelEnv): Panel {
     render()
   }
 
-  // --- Settings
-
   let settingsRead = false
   let settingsTurn = 0
 
@@ -89,8 +85,6 @@ export function bootPanel(env: PanelEnv): Panel {
   }
 
   disposables.push(orca.settings.onDidChange(() => void readSettings().catch(scheduleRetry)))
-
-  // --- Worker
 
   /** A worker that started again counts revs from 1: a rev from before it says nothing. */
   let haveRev: number | null = null
@@ -142,7 +136,6 @@ export function bootPanel(env: PanelEnv): Panel {
     scheduleRetry()
   }
 
-  /** Gets what changed; while waiting, hearing of a change is a sign the worker is back. */
   async function changed(pull: () => Promise<void>, failed: (error: unknown) => void) {
     if (state.connection === 'waiting') return await connect()
     await pull().catch(failed)
@@ -165,8 +158,6 @@ export function bootPanel(env: PanelEnv): Panel {
       if (isUnreachable(error)) lost()
     }
   }
-
-  // --- While it is drawn
 
   let tick: unknown = null
   let reportedAt = -Infinity
@@ -204,7 +195,6 @@ export function bootPanel(env: PanelEnv): Panel {
   }
 }
 
-/** The Snapshot in a `snapshot.get` answer, null when it is unchanged. */
 function snapshotIn(answer: unknown): Snapshot | null {
   const { snapshot, unchanged } = (answer ?? {}) as { snapshot?: Snapshot; unchanged?: boolean }
   if (unchanged === true) return null
@@ -214,12 +204,10 @@ function snapshotIn(answer: unknown): Snapshot | null {
 
 const UNREACHABLE_CODES: unknown[] = ['unavailable', 'timeout', 'unknown_method', undefined]
 
-/** Whether the request never got to a running worker, rather than being refused by it. */
 function isUnreachable(error: unknown): boolean {
   return UNREACHABLE_CODES.includes((error as { code?: unknown } | null)?.code)
 }
 
-/** Runs `run` one at a time; asked for while it runs, it runs once more after. */
 function singleFlight(run: () => Promise<void>): () => Promise<void> {
   let running: Promise<void> | null = null
   let again = false

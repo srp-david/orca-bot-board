@@ -34,7 +34,6 @@ export function setText(el: HTMLElement, text: string): void {
   if (el.textContent !== text) el.textContent = text
 }
 
-/** Sets an attribute, or with null takes it away. */
 export function setAttribute(el: HTMLElement, name: string, value: string | null): void {
   if (value === null) el.removeAttribute(name)
   else if (el.getAttribute(name) !== value) el.setAttribute(name, value)

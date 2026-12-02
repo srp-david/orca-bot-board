@@ -52,8 +52,6 @@ button:hover {
   white-space: nowrap;
 }
 
-/* Scoreboard */
-
 .score-numbers,
 .score-providers {
   display: flex;
@@ -107,8 +105,6 @@ button:hover {
 .updated {
   color: var(--orca-muted-foreground);
 }
-
-/* Tabs, refresh and the quiet line */
 
 .bar {
   display: flex;
@@ -171,8 +167,6 @@ button:hover {
   border-radius: var(--orca-radius);
   background: color-mix(in srgb, var(--orca-destructive) 10%, transparent);
 }
-
-/* Tab panels */
 
 .tab-panel {
   margin-top: 10px;

@@ -20,13 +20,11 @@ function inLargestUnit(ms: number) {
   return { unit, value: Math.floor(ms / size) }
 }
 
-/** How long ago `ms` milliseconds is, whole units only: `12초 전`, `12 seconds ago`. */
 export function timeAgo(ms: number): string {
   const { unit, value } = inLargestUnit(ms)
   return new Intl.RelativeTimeFormat(current, { numeric: 'auto' }).format(-value, unit)
 }
 
-/** How long `ms` milliseconds is, whole units only: `3분`, `3 minutes`. */
 export function duration(ms: number): string {
   const { unit, value } = inLargestUnit(ms)
   return new Intl.NumberFormat(current, { style: 'unit', unit, unitDisplay: 'long' }).format(value)

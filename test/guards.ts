@@ -212,13 +212,11 @@ const blank = (text: string) => text.replace(/[^\n]/g, ' ')
 const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const CSS_STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
 
-/** The pieces of `css` between `{`, `}` and `;`, comments and strings blanked: where each starts and what ends it. */
 function cssPieces(css: string): { start: number; text: string; end: string }[] {
   const masked = css.replace(CSS_COMMENT, blank).replace(CSS_STRING, blank)
   return Array.from(masked.matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
 }
 
-/** `css` with everything but declaration values blanked, so every index stays where it was. */
 function onlyValues(css: string): string {
   const out = [...blank(css)]
   for (const { start, text, end } of cssPieces(css)) {
@@ -229,7 +227,6 @@ function onlyValues(css: string): string {
   return out.join('')
 }
 
-/** The style elements and attributes of `html`, everything else blanked. */
 function onlyStyles(html: string): string {
   let out = blank(html)
   const keep = (start: number, text: string) => {
@@ -247,7 +244,6 @@ export function checkCssColors(file: string, content: string): Violation[] {
 
 export type CssRule = { selector: string; media: string | null; declarations: string }
 
-/** The style rules of `css`, each with the media query it is in. */
 export function cssRules(css: string): CssRule[] {
   const rules: CssRule[] = []
   const open: string[] = []
