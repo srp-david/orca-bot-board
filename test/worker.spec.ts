@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
-import { rawInputFromFixture } from '../src/model/demo-input.ts'
+import { rawInputFromFixture, type DemoFixture } from '../src/model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
 import { build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
@@ -24,6 +24,9 @@ type MountOptions = {
   delayMs?: number
   fixture?: Fixture
   relations?: RelationsSource | 'store'
+  loadDemo?: () => Promise<DemoFixture>
+  /** What to change about the host before the worker starts on it. */
+  prepare?: (host: FakeOrca) => void
 }
 
 let lastClock: FakeClock | undefined
@@ -36,11 +39,12 @@ async function mount(options: MountOptions = {}): Promise<Mounted> {
   setWorkerDeps({
     clock,
     reader: () => reader,
-    loadDemo: async () => structuredClone(hubFixture),
+    loadDemo: options.loadDemo ?? (async () => structuredClone(hubFixture)),
     locale: () => 'ko-KR',
     relationsSource: options.relations === 'store' ? undefined : (options.relations ?? null),
   })
   const host = createFakeOrca(options.settings)
+  options.prepare?.(host)
   await activate(host.orca as never)
   await clock.advance(0)
   return { clock, reader, host }
@@ -209,6 +213,276 @@ test('AC-4: turning demoData on stops reading and shows the demo; off reads agai
   assert.notEqual(live.snapshot.builtAt, T0, 'built from what was read, at the clock time')
   await m.clock.advance(MINUTE)
   assert.ok(dataReads(m).length > readsBefore, 'reading again')
+})
+
+/** Makes `settings.get` fail while `failing` is on, and notes when it was asked, in seconds. */
+function failingSettings(failing = true) {
+  const state = { failing, askedAt: [] as number[] }
+  const prepare = (host: FakeOrca) => {
+    const get = host.orca.settings.get
+    host.orca.settings.get = async (key) => {
+      state.askedAt.push((lastClock!.now() - T0) / SECOND)
+      if (state.failing) throw new Error('settings offline')
+      return await get(key)
+    }
+  }
+  return { state, prepare }
+}
+
+test('AC-1, AC-4: nothing is read until the settings were read once; then they are followed', async () => {
+  for (const demoData of [true, false]) {
+    const { state, prepare } = failingSettings()
+    const m = await mount({ settings: { demoData, language: 'en' }, prepare })
+    assert.equal(m.host.logs.filter((l) => l.includes('settings')).length, 1)
+    assert.ok(m.host.logs.every((l) => !l.includes('settings offline')), 'the failure text stays out of the log')
+    state.failing = false
+    await m.clock.advance(4 * SECOND)
+    assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+    assert.deepEqual(await m.host.request('refresh.now'), { started: false })
+    await m.host.command('refresh')
+    await m.host.emit('workspace.created', {})
+    assert.deepEqual((await snapshotOf(m)).bots, [])
+    assert.deepEqual([dataReads(m), state.askedAt], [[], [0]])
+
+    await m.clock.advance(SECOND)
+    assert.deepEqual(state.askedAt, [0, 5])
+    assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: demoData ? 'off' : 'visible' })
+    if (demoData) {
+      const { rev: _rev, ...demo } = demoSnapshot()
+      const { rev: _shownRev, ...shown } = await snapshotOf(m)
+      assert.deepEqual(shown, demo)
+    }
+    await m.clock.advance(3 * MINUTE)
+    if (demoData) assert.deepEqual(dataReads(m), [])
+    else assert.equal(turnStarts(m)[0], 5)
+    assert.equal(m.host.statusUpdates().at(-1)!.text, 'Decisions 4', 'in the language set')
+    assert.deepEqual(state.askedAt, [0, 5], 'read once, they are not asked for again')
+    await deactivate()
+  }
+})
+
+test('AC-4: settings that cannot be read are asked for again after 5, 10, 20, 40 and then every 60 seconds', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await m.clock.advance(200 * SECOND)
+  assert.deepEqual(state.askedAt, [0, 5, 15, 35, 75, 135, 195])
+  assert.deepEqual(dataReads(m), [])
+  state.failing = false
+  await m.clock.advance(60 * SECOND)
+  assert.equal(turnStarts(m)[0], 255)
+})
+
+test('AC-4: while the settings are unread, a change asks for them at once', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await m.clock.advance(SECOND)
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await m.clock.advance(SECOND)
+  assert.deepEqual(state.askedAt, [0, 1])
+  state.failing = false
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual(state.askedAt, [0, 1, 2], 'no retry is left')
+  assert.equal((await snapshotOf(m)).bots.length, 6)
+  assert.deepEqual(dataReads(m), [])
+})
+
+test('AC-4: an answer that is not an object leaves the settings unread', async () => {
+  let answer: unknown = null
+  const m = await mount({ prepare: (host) => (host.orca.settings.get = async () => answer as never) })
+  await m.clock.advance(SECOND)
+  assert.deepEqual([dataReads(m), await m.host.request('presence.report', { panelId: 'frame-1' })], [[], { tier: 'off' }])
+  answer = { demoData: false }
+  await m.clock.advance(4 * SECOND)
+  assert.equal(turnStarts(m)[0], 5)
+})
+
+test('AC-4: settings that cannot be read again keep the ones in use', async () => {
+  const { state, prepare } = failingSettings(false)
+  const m = await mount({ settings: { visibleSeconds: 30 }, prepare })
+  state.failing = true
+  m.host.changeSettings({ visibleSeconds: 60 })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(turnStarts(m).slice(0, 3), [0, 30, 60])
+  assert.deepEqual(state.askedAt, [0, 0])
+})
+
+test('AC-8: deactivate while the settings are unread leaves no timer and asks nothing more', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await deactivate()
+  assert.deepEqual([m.clock.pending(), m.host.registered()], [0, 0])
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual(state.askedAt, [0])
+})
+
+/** Holds back each answer of `settings.get`, read when it was asked, until the test lets it go. */
+function heldSettings(holding = true) {
+  const state = { holding, held: [] as (() => void)[], host: undefined as FakeOrca | undefined }
+  const prepare = (host: FakeOrca) => {
+    state.host = host
+    const get = host.orca.settings.get
+    host.orca.settings.get = async (key) => {
+      const answer = await get(key)
+      if (state.holding) await new Promise<void>((resolve) => state.held.push(resolve))
+      return answer
+    }
+  }
+  letGo = () => {
+    state.holding = false
+    state.held.splice(0).forEach((open) => open())
+  }
+  return { state, prepare }
+}
+
+test('AC-4: a change while the first settings are on their way wins over them', async () => {
+  const { state, prepare } = heldSettings()
+  const mounting = mount({ prepare })
+  await lastClock!.advance(SECOND)
+  state.host!.changeSettings({ demoData: true })
+  letGo!()
+  const m = await mounting
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(dataReads(m), [])
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  assert.deepEqual(await m.host.request('snapshot.get'), { rev: 1, snapshot: demoSnapshot() })
+})
+
+test('AC-4: first settings a change made old are not used, though the read after them fails', async () => {
+  const { state, prepare } = heldSettings()
+  let failing = false
+  const mounting = mount({
+    prepare(host) {
+      prepare(host)
+      const get = host.orca.settings.get
+      host.orca.settings.get = async (key) => {
+        if (failing) throw new Error('settings offline')
+        return await get(key)
+      }
+    },
+  })
+  await lastClock!.advance(SECOND)
+  state.host!.changeSettings({ demoData: true })
+  failing = true
+  letGo!()
+  const m = await mounting
+  await m.clock.advance(4 * SECOND)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  failing = false
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(dataReads(m), [])
+  assert.equal((await snapshotOf(m)).bots.length, 6, 'the demo, from the retry')
+})
+
+test('AC-4: of two changes answered out of order, the later one stays', async () => {
+  const { state, prepare } = heldSettings(false)
+  const m = await mount({ prepare })
+  await m.clock.advance(SECOND)
+  state.holding = true
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await m.clock.advance(SECOND)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(SECOND)
+  for (let i = 0; i < 5 && state.held.length > 0; i++) {
+    state.held.pop()!()
+    await m.clock.advance(SECOND)
+  }
+  const reads = dataReads(m).length
+  await visibleFor(m, 2 * MINUTE)
+  assert.equal(dataReads(m).length, reads)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  assert.equal((await snapshotOf(m)).score.needsYou, 4, 'the demo')
+})
+
+test('AC-4: settings changed while the first demo data loads are followed', async () => {
+  const load = Promise.withResolvers<DemoFixture>()
+  let host: FakeOrca | undefined
+  const mounting = mount({ settings: { demoData: true }, loadDemo: () => load.promise, prepare: (h) => (host = h) })
+  await lastClock!.advance(SECOND)
+  host!.changeSettings({ demoData: false })
+  await lastClock!.advance(SECOND)
+  load.resolve(structuredClone(hubFixture))
+  const m = await mounting
+  await m.clock.advance(MINUTE)
+  assert.ok(dataReads(m).length > 0)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'visible' })
+})
+
+/** Live data on the board, then demo data turned on with a loader the test answers. */
+async function turnToDemo() {
+  const loads: PromiseWithResolvers<DemoFixture>[] = []
+  letGo = () => loads.forEach((load) => load.reject(new Error('let go')))
+  const m = await mount({
+    loadDemo: () => {
+      loads.push(Promise.withResolvers<DemoFixture>())
+      return loads.at(-1)!.promise
+    },
+    relations: 'store',
+  })
+  await visibleFor(m, 10 * MINUTE)
+  const live = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.deepEqual([live.snapshot.bots.length, live.snapshot.graph.structure], [6, 'hub'])
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  return { m, loads, live, reads: dataReads(m).length }
+}
+
+const shownLists = (snapshot: Snapshot) =>
+  (['bots', 'items', 'agents', 'automations', 'flows', 'signals'] as const).filter((list) => snapshot[list].length > 0)
+
+async function assertBlank(m: Mounted, afterRev: number) {
+  const { rev, snapshot } = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.ok(rev > afterRev)
+  assert.deepEqual([shownLists(snapshot), snapshot.graph.edges, snapshot.score.needsYou], [[], [], 0])
+  assert.ok(m.host.postsOf('snapshot.changed').some((p) => (p as { rev: number }).rev === rev), 'the panel heard of it')
+}
+
+test('AC-4: turning demoData on takes live data off at once, before the demo has loaded', async () => {
+  const { m, loads, live } = await turnToDemo()
+  await assertBlank(m, live.rev)
+  assert.equal(m.host.statusUpdates().at(-1)!.text, '봇 보드')
+  loads[0]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  const { rev: _rev, ...demo } = demoSnapshot()
+  const { rev: _shownRev, ...shown } = await snapshotOf(m)
+  assert.deepEqual(shown, demo)
+  assert.equal(loads.length, 1)
+})
+
+test('AC-4: a demo that cannot be loaded shows nothing, is logged, and is tried again on a refresh or the next turning on', async () => {
+  const { m, loads, live, reads } = await turnToDemo()
+  loads[0]!.reject(new Error('no such file'))
+  await visibleFor(m, 5 * MINUTE)
+  await assertBlank(m, live.rev)
+  assert.equal(m.host.logs.filter((l) => l.includes('demo')).length, 1)
+  assert.ok(m.host.logs.every((l) => !l.includes('no such file')))
+  assert.deepEqual([dataReads(m).length, loads.length], [reads, 1])
+
+  assert.deepEqual(await m.host.request('refresh.now'), { started: false })
+  loads[1]!.reject(new Error('no such file'))
+  await m.clock.advance(0)
+  await assertBlank(m, live.rev)
+
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  assert.equal((await snapshotOf(m)).bots.length, 6, 'live again')
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  loads[2]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  assert.equal((await snapshotOf(m)).builtAt, T0, 'the demo')
+  await m.host.command('refresh')
+  assert.equal(loads.length, 3, 'once loaded, it is kept')
+})
+
+test('AC-4: a demo loaded after demoData was turned off again is not shown', async () => {
+  const { m, loads } = await turnToDemo()
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  loads[0]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  assert.notEqual((await snapshotOf(m)).builtAt, T0)
+  assert.equal((await snapshotOf(m)).bots.length, 6)
 })
 
 test('AC-5: presence.report answers the tier and the Scheduler follows it', async () => {

@@ -15,7 +15,7 @@ import { createRefreshProgress } from './refresh-progress.ts'
 import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
-import { readSettings, resolveLanguage, type WorkerSettings } from './settings.ts'
+import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
 import { setLanguage } from './shared/i18n/index.ts'
 import { createStatusBar } from './status-bar.ts'
 
@@ -76,7 +76,11 @@ type Session = {
   started: Promise<Running | null>
 }
 
-type Running = { scheduler: Scheduler; relations: RelationsSource | null; idle(): Promise<void> }
+type Running = {
+  relations: RelationsSource | null
+  /** Stops reading and waits for everything going on. */
+  stop(): Promise<void>
+}
 
 let layoutContextProvider: LayoutContextProvider | null = null
 let session: Session | null = null
@@ -146,7 +150,11 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }),
   )
 
-  let settings: WorkerSettings = await readSettings(orca.settings)
+  // Watched before the first read, so no change is missed while it is on its way.
+  const watch = watchSettings(orca.settings, clock, (message) => orca.log(message))
+  own(watch)
+  const firstSettings = await watch.first()
+  let settings: WorkerSettings = firstSettings ?? DEFAULT_SETTINGS
   setLanguage(resolveLanguage(settings.language, locale()))
   const relations: RelationsSource | null =
     relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : relationsSource
@@ -160,23 +168,23 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   })
 
   let demo: DemoFixture | null = null
-  const demoSnapshot = async (prev: Snapshot | null): Promise<Snapshot> => {
-    demo ??= await loadDemo()
-    const raw = rawInputFromFixture(demo)
-    const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), demo.baseTime)
-    return build(raw, infer(evidence, resolveHandles(raw).botIds, demo.baseTime), demo.baseTime, prev)
+  const demoSnapshot = async (prev: () => Snapshot | null): Promise<Snapshot | null> => {
+    try {
+      const fixture = demo ?? (await loadDemo())
+      const raw = rawInputFromFixture(fixture)
+      const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), fixture.baseTime)
+      const next = build(raw, infer(evidence, resolveHandles(raw).botIds, fixture.baseTime), fixture.baseTime, prev())
+      demo = fixture
+      return next
+    } catch {
+      orca.log('demo data could not be loaded')
+      return null
+    }
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
     build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev)
 
-  snapshot = liveSnapshot(null)
-  if (settings.demoData) {
-    try {
-      snapshot = await demoSnapshot(null)
-    } catch {
-      orca.log('demo data could not be loaded')
-    }
-  }
+  if (settings.demoData) snapshot = (await demoSnapshot(() => null)) ?? snapshot
 
   const publish = (next: Snapshot) => {
     const changed = next.rev !== snapshot.rev
@@ -186,14 +194,18 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   }
   void statusBar.show(snapshot)
 
+  let showingDemo: Promise<void> | null = null
+  const showDemo = () => {
+    showingDemo ??= demoSnapshot(() => snapshot)
+      .then((next) => {
+        if (next !== null && !current.stopping && settings.demoData) publish(next)
+      })
+      .finally(() => (showingDemo = null))
+  }
+
   const reader = makeReader(() => settings)
-  const scheduler = createScheduler({
-    clock,
-    reader,
-    planInput: () => planInputOf(snapshot, clock.now(), collector.chatCountChanged()),
-  })
-  scheduler.setSettings(settings)
-  scheduler.setPresence(presence)
+  /** Null until the settings were read once: they may say to read nothing. */
+  let scheduler: Scheduler | null = null
 
   /**
    * Every known bot's chats were tried once, well or not. Mail counts once by sequence, so an update
@@ -214,45 +226,52 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       .catch(() => orca.log('the Snapshot could not be shown after a relation update'))
   }
 
-  scheduler.onRaw((read) => {
-    progress.read(read.query)
-    if (!collector.add(read)) return
-    if (current.stopping || settings.demoData) return
-    publish(liveSnapshot(snapshot))
-    const raw = collector.raw()
-    if (relations && readOnce(raw)) relate(relations, raw, read.at)
-  })
+  const startReading = () => {
+    scheduler = createScheduler({
+      clock,
+      reader,
+      planInput: () => planInputOf(snapshot, clock.now(), collector.chatCountChanged()),
+    })
+    scheduler.setSettings(settings)
+    scheduler.setPresence(presence)
+    scheduler.onRaw((read) => {
+      progress.read(read.query)
+      if (!collector.add(read)) return
+      if (current.stopping || settings.demoData) return
+      publish(liveSnapshot(snapshot))
+      const raw = collector.raw()
+      if (relations && readOnce(raw)) relate(relations, raw, read.at)
+    })
+  }
 
   const tier = (): Tier => {
-    if (settings.demoData) return 'off'
+    if (scheduler === null || settings.demoData) return 'off'
     if (presence.state() === 'visible') return 'visible'
     return settings.backgroundSeconds === 0 ? 'off' : 'hidden'
   }
 
   const refreshNow = (): RefreshOutcome => {
-    const outcome = scheduler.refreshNow()
+    if (settings.demoData && demo === null) showDemo()
+    const outcome: RefreshOutcome = scheduler?.refreshNow() ?? { started: false }
     if (outcome.started) progress.start(snapshot.bots.map((b) => b.id))
     return outcome
   }
 
-  // Settings changes are applied one after another, each from the settings as they are then.
-  let applying: Promise<void> = Promise.resolve()
-  const applySettings = () =>
-    (applying = applying.then(async () => {
-      if (current.stopping) return
-      const before = settings
-      settings = await readSettings(orca.settings, before)
-      setLanguage(resolveLanguage(settings.language, locale()))
-      scheduler.setSettings(settings)
-      if (settings.demoData !== before.demoData) {
-        publish(settings.demoData ? await demoSnapshot(snapshot).catch(() => snapshot) : liveSnapshot(snapshot))
-      } else {
-        void statusBar.show(snapshot) // the language may have changed
-      }
-    }).catch(() => undefined))
-  own(orca.settings.onDidChange(() => void applySettings()))
+  const applySettings = (next: WorkerSettings) => {
+    if (current.stopping) return
+    const before = settings
+    settings = next
+    setLanguage(resolveLanguage(settings.language, locale()))
+    if (scheduler === null) startReading()
+    else scheduler.setSettings(settings)
+    if (settings.demoData === before.demoData) void statusBar.show(snapshot) // the language may have changed
+    else publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
+    if (settings.demoData && (!before.demoData || demo === null)) showDemo()
+  }
+  if (firstSettings !== null && !current.stopping) startReading()
+  watch.follow(applySettings)
 
-  for (const event of EVENTS) own(orca.events.on(event, () => scheduler.notifyEvent(event)))
+  for (const event of EVENTS) own(orca.events.on(event, () => scheduler?.notifyEvent(event)))
 
   own(
     orca.panels.handle('presence.report', (input) => {
@@ -260,7 +279,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       return handlePresenceReport(input, {
         report: (panelId) => {
           presence.report(panelId)
-          scheduler.setPresence(presence)
+          scheduler?.setPresence(presence)
         },
         tier,
       })
@@ -304,11 +323,13 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   )
 
   ready.resolve({
-    scheduler,
     relations,
-    idle: async () => {
-      await applying
+    stop: async () => {
+      watch.dispose()
+      await scheduler?.stop()
+      await watch.idle()
       await Promise.all(toggles)
+      await showingDemo
       await relating
       await statusBar.show(snapshot)
     },
@@ -330,10 +351,7 @@ export async function deactivate(): Promise<void> {
   const errors: unknown[] = []
   try {
     const running = await current.started
-    if (running) {
-      await running.scheduler.stop()
-      await running.idle()
-    }
+    await running?.stop()
     try {
       await current.store.close()
     } catch (error) {
