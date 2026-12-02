@@ -29,7 +29,6 @@ export type Card = { el: HTMLElement; update(view: CardView): void }
 /** `id` is this card's own, for the ids of its parts. */
 export function createCard(document: Document, id: string, deps: CardDeps): Card {
   const avatar = element(document, 'span', { className: 'avatar', attributes: { 'aria-hidden': 'true' } })
-  const fillAvatar = createFilled(avatar)
   const name = element(document, 'span', { className: 'bot-name' })
   const number = element(document, 'span', { className: 'item-number' })
   const chat = element(document, 'span', { className: 'chat-title' })
@@ -90,15 +89,26 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
     if (view !== null) update(view)
   }
 
+  // A picture can be 2 MB: it is checked when it or the bot is another one, not each second.
+  let avatarFrom: { bot: Bot | undefined; picture: string | null | undefined } | null = null
+  let avatarShown: string | null = null
+
   function drawAvatar(bot: Bot | undefined) {
-    const display = bot === undefined ? { kind: 'text' as const, text: '?' } : avatarDisplayOf(bot, deps.avatars)
-    fillAvatar(display, () => {
-      if (display.kind === 'text') return [element(document, 'span', { className: 'avatar-text', text: display.text })]
-      const picture = element(document, 'img', { className: 'avatar-image' })
-      picture.alt = ''
-      picture.src = display.src
-      return [picture]
-    })
+    const picture = bot?.avatarKey ? deps.avatars.get(bot.avatarKey) : null
+    if (avatarFrom !== null && avatarFrom.bot === bot && avatarFrom.picture === picture) return
+    avatarFrom = { bot, picture }
+    const display = bot === undefined ? ({ kind: 'text', text: '?' } as const) : avatarDisplayOf(bot, deps.avatars)
+    const shown = display.kind === 'image' ? display.src : `text:${display.text}`
+    if (shown === avatarShown) return
+    avatarShown = shown
+    if (display.kind === 'text') {
+      avatar.replaceChildren(element(document, 'span', { className: 'avatar-text', text: display.text }))
+      return
+    }
+    const img = element(document, 'img', { className: 'avatar-image' })
+    img.alt = ''
+    img.src = display.src
+    avatar.replaceChildren(img)
   }
 
   function update(next: CardView) {
