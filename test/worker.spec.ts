@@ -791,6 +791,40 @@ test('AC-6: mail of a new chat of a known bot waits until that chat is read', as
   assert.deepEqual(primaryNames(await snapshotOf(m)), ['hub->bot-e'])
 })
 
+for (const order of [['bot-c', 'bot-d'], ['bot-d', 'bot-c']]) {
+  test(`AC-6: mail to a new chat two bots share makes neither of them a relation, chats read ${order.join(' then ')}`, async () => {
+    const hub = movingHub()
+    const targets = order.map((name) => hub.everyone.find((b) => b.name === name)!)
+    hub.list.bots = [...hub.everyone.filter((b) => !targets.includes(b)), ...targets]
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    assert.deepEqual(primaryNames(await snapshotOf(m)), [])
+
+    hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), NOBODY)]
+    let mailRead = false
+    const chatsRead: string[] = []
+    const read = m.reader.read
+    m.reader.read = (query) => {
+      if (query.kind === 'orchestration.inbox') mailRead = true
+      if (query.kind === 'bot.list' && mailRead && targets.every((b) => hub.chatsOf(b.name).every((c) => c.id !== NOBODYS_CHAT))) {
+        for (const bot of targets) {
+          bot.chats.count++
+          hub.chatsOf(bot.name).push({ ...structuredClone(hub.chatsOf(bot.name)[0]!), id: NOBODYS_CHAT })
+        }
+        chatsRead.length = 0
+      }
+      if (query.kind === 'bot.chats') chatsRead.push(query.bot)
+      return read(query)
+    }
+    await visibleFor(m, 15 * MINUTE)
+    assert.deepEqual([...new Set(chatsRead)].filter((id) => targets.some((b) => b.id === id)), targets.map((b) => b.id))
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    assert.deepEqual({ lastSequence, pairs }, { lastSequence: 51, pairs: {} })
+  })
+}
+
 test('AC-6: mail the mailbox no longer shows is kept for the next update when one fails', async () => {
   const hub = movingHub()
   let failing = true

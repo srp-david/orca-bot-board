@@ -143,7 +143,7 @@ export function createRelationMail(collector: RawCollector): RelationMail {
   let lastReadNo: ReadNo = 0
   let countedUpTo = -1
   const chatsDueSince = new Map<string, ReadNo>()
-  const waiting = new Map<number, { message: RawInboxMessage; firstListAfter: ReadNo | null }>()
+  const waiting = new Map<number, { message: RawInboxMessage; needsRound: boolean; firstListAfter: ReadNo | null }>()
 
   const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.sequence - b.sequence
 
@@ -162,9 +162,11 @@ export function createRelationMail(collector: RawCollector): RelationMail {
         for (const mail of waiting.values()) mail.firstListAfter ??= readNo
       }
       if (query.kind !== 'orchestration.inbox') return
+      const { partyOf } = resolveHandles(raw)
       for (const message of raw.inbox?.data?.messages ?? []) {
         if (!RELATION_MAIL.includes(message.type) || message.sequence <= countedUpTo || waiting.has(message.sequence)) continue
-        waiting.set(message.sequence, { message, firstListAfter: null })
+        const needsRound = [message.from_handle, message.to_handle].some((handle) => partyOf(handle).kind === 'unknown')
+        waiting.set(message.sequence, { message, needsRound, firstListAfter: null })
       }
       dropLowestSequences()
     },
@@ -176,15 +178,12 @@ export function createRelationMail(collector: RawCollector): RelationMail {
 
       const hadRound = (firstListAfter: ReadNo | null) =>
         firstListAfter !== null && bots.every((bot) => (chatsDueSince.get(bot.id) ?? Infinity) > firstListAfter)
-      const { partyOf } = resolveHandles(raw)
-      const unknown = [...waiting.values()]
-        .filter(({ message: m }) => [m.from_handle, m.to_handle].some((handle) => partyOf(handle).kind === 'unknown'))
-        .sort((a, b) => bySequence(a.message, b.message))
-      if (unknown.length > 0 && !hadRound(unknown[0]!.firstListAfter)) return null
+      const needRound = [...waiting.values()].filter((mail) => mail.needsRound).sort((a, b) => bySequence(a.message, b.message))
+      if (needRound.length > 0 && !hadRound(needRound[0]!.firstListAfter)) return null
 
       const inbox = raw.inbox?.data
       if (!inbox) return raw
-      const end = unknown.find((mail) => !hadRound(mail.firstListAfter))?.message.sequence ?? Infinity
+      const end = needRound.find((mail) => !hadRound(mail.firstListAfter))?.message.sequence ?? Infinity
       const messages = new Map([...inbox.messages, ...[...waiting.values()].map((mail) => mail.message)].map((m) => [m.sequence, m]))
       const upToEnd = [...messages.values()].filter((m) => m.sequence < end).sort(bySequence)
       return { ...raw, inbox: { ...raw.inbox!, data: { ...inbox, messages: upToEnd } } }
