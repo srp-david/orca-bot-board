@@ -110,3 +110,14 @@ test('attention tells a failure in any of the six words, in any letter case, any
   }
   for (const entries of [[], ['needs_review'], ['awaiting approval', '']]) assert.equal(hasFailureAttention(entries), false)
 })
+
+test('blocked-agent: only a workspace agent that is blocked', () => {
+  assert.deepEqual(detect({ agents: [agent({ state: 'blocked' })] }), [
+    { kind: 'blocked-agent', botId: 'bot-1', agentKey: 'ag-1', since: NOW - MINUTE },
+  ])
+  assert.deepEqual(detect({ agents: [agent({ botId: null, state: 'blocked', since: null })] }), [
+    { kind: 'blocked-agent', botId: null, agentKey: 'ag-1', since: NOW },
+  ])
+  for (const state of ['working', 'waiting', 'done', 'failed', 'unknown'] as const) assert.deepEqual(detect({ agents: [agent({ state })] }), [], state)
+  assert.deepEqual(detect({ agents: [worker({ state: 'blocked' })] }), [])
+})

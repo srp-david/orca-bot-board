@@ -57,6 +57,12 @@ function failedWorkers({ agents, now, workerAttentionFailedKeys = NO_KEYS }: Sig
     .map((a) => ({ kind: 'failed-worker', botId: a.botId, agentKey: a.key, since: a.since ?? now }))
 }
 
+function blockedAgents({ agents, now }: SignalInput): Signal[] {
+  return agents
+    .filter((a) => a.kind === 'agent' && a.state === 'blocked')
+    .map((a) => ({ kind: 'blocked-agent', botId: a.botId, agentKey: a.key, since: a.since ?? now }))
+}
+
 export function detectSignals(input: SignalInput): Signal[] {
-  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input), ...failedWorkers(input)]
+  return [...staleNeedsYou(input), ...orphanInProgress(input), ...failedAutomations(input), ...failedWorkers(input), ...blockedAgents(input)]
 }
