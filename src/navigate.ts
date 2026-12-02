@@ -49,20 +49,34 @@ export type NavigatorDeps = {
 }
 
 export type Navigator = {
+  /** Never rejects. */
   go(target: NavigateTarget): Promise<{ how: How }>
+  /** Asks Orca for its workspaces again; none when they cannot be listed, or not opened. Never rejects. */
+  listWorkspaces(): Promise<readonly Workspace[]>
+  /** The bots whose home could be opened, by the workspaces last listed. */
+  homeBotIds(reads: RawInput): Set<string>
 }
 
 type Place = { terminalId: string | null; path: string | null }
 
 export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigator {
-  /** No workspaces when they cannot be listed, or not opened either. */
-  async function listWorkspaces(): Promise<Workspace[]> {
+  let latest: { turn: number; workspaces: readonly Workspace[] } = { turn: 0, workspaces: [] }
+  let turns = 0
+
+  async function readWorkspaces(): Promise<Workspace[]> {
     if (!host.has('workspace.list') || !host.has('workspace.open')) return []
     try {
       return parseWorkspaces(await host.call('workspace.list', undefined))
     } catch {
       return []
     }
+  }
+
+  async function listWorkspaces(): Promise<readonly Workspace[]> {
+    const turn = ++turns
+    const workspaces = await readWorkspaces()
+    if (turn > latest.turn) latest = { turn, workspaces }
+    return workspaces
   }
 
   async function focusTerminal(terminalId: string): Promise<boolean> {
@@ -105,6 +119,11 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
   }
 
   return {
+    listWorkspaces,
+    homeBotIds(reads) {
+      const isHome = (path: string | null) => path !== null && findHomeWorkspace(path, latest.workspaces, platform) !== null
+      return new Set([...homePaths(reads)].flatMap(([botId, paths]) => (isHome(onePath(paths)) ? [botId] : [])))
+    },
     async go(target) {
       const { terminalId, path } = place(target)
       if (terminalId !== null && (await focusTerminal(terminalId))) return { how: 'terminal' }

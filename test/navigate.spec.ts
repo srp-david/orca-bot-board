@@ -305,3 +305,53 @@ test('AC-2: a pane listed in two workspaces is focused, but neither workspace is
   assert.deepEqual(await navigator.go(toAgent('agent', 'pane-1')), { how: 'none' })
   assert.deepEqual(calls, [focusOf('pane-1')])
 })
+
+test('AC-3: homeBotIds holds the bots whose home is exactly one workspace of the latest list', async () => {
+  const homeOfB = worktree({ bot: BOT_B, botHome: true, path: 'C:/demo/bots/b' })
+  const raw = rawOf([homeOfA, homeOfB])
+  const answers: Answers = { 'workspace.list': listOf(HOME_A, 'C:/demo', 'C:/demo/BOTS/a'), ...OPENS }
+  const { navigator } = navigatorOver(answers, raw)
+  assert.deepEqual(navigator.homeBotIds(raw), new Set(), 'nothing listed yet')
+  const cases: [unknown, string[]][] = [
+    [listOf(HOME_A, 'C:/demo/bots/b/'), [BOT_A, BOT_B]],
+    [listOf(HOME_A, 'C:/demo', 'C:/demo/BOTS/a'), []],
+    [{ ...listOf('C:/demo/bots/b'), truncated: true }, [BOT_B]],
+    [OFFLINE, []],
+    [listOf(HOME_A), [BOT_A]],
+    [{ ok: true }, []],
+  ]
+  for (const [list, expected] of cases) {
+    answers['workspace.list'] = list
+    await navigator.listWorkspaces()
+    assert.deepEqual([...navigator.homeBotIds(raw)], expected)
+  }
+  answers['workspace.list'] = listOf(HOME_A)
+  await navigator.go({ kind: 'bot', botId: BOT_B })
+  assert.deepEqual([...navigator.homeBotIds(raw)], [BOT_A], 'a move lists them again')
+  assert.deepEqual([...navigator.homeBotIds(rawOf([homeOfB]))], [], 'the homes are those of the reads given')
+})
+
+test('AC-3: no bot has a home in an Orca without workspace.list or workspace.open, and it is not asked', async () => {
+  const raw = rawOf([homeOfA])
+  for (const answers of [{}, OPENS, { 'workspace.list': listOf(HOME_A) }] as Answers[]) {
+    const { calls, navigator } = navigatorOver(answers, raw)
+    await navigator.listWorkspaces()
+    assert.deepEqual([[...navigator.homeBotIds(raw)], calls], [[], []])
+  }
+})
+
+test('AC-3: of two lists answered out of order, the one asked for later stays', async () => {
+  const raw = rawOf([homeOfA])
+  const first = Promise.withResolvers<unknown>()
+  const second = Promise.withResolvers<unknown>()
+  const answers: Answers = { 'workspace.list': first.promise, ...OPENS }
+  const { navigator } = navigatorOver(answers, raw)
+  const older = navigator.listWorkspaces()
+  answers['workspace.list'] = second.promise
+  const newer = navigator.listWorkspaces()
+  second.resolve(listOf(HOME_A))
+  await newer
+  first.resolve(listOf())
+  await older
+  assert.deepEqual([...navigator.homeBotIds(raw)], [BOT_A])
+})

@@ -555,8 +555,8 @@ function homePathsOf(index: Index): Map<string, string[]> {
 /** The paths of each bot's home worktrees, by bot id, for the Navigator (#13). */
 export const homePaths = (raw: RawInput): Map<string, string[]> => homePathsOf(indexReads(raw))
 
-function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[]): Bot[] {
-  const homeBots = homePathsOf(index)
+function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[], homeBotIds?: ReadonlySet<string>): Bot[] {
+  const homeBots = homeBotIds ?? homePathsOf(index)
   return (data(raw.bots)?.bots ?? []).map((bot) => {
     const id = cleanId(bot.id)
     const counts: Record<string, number> = data(raw.items?.[bot.id])?.counts ?? {}
@@ -803,13 +803,20 @@ function sweep<T>(value: T): T {
 /**
  * The panel's Snapshot from the latest reads. `relations` comes from the relation inference
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
+ * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  */
-export function build(raw: RawInput, relations: Relations | null, now: number, prev: Snapshot | null): Snapshot {
+export function build(
+  raw: RawInput,
+  relations: Relations | null,
+  now: number,
+  prev: Snapshot | null,
+  homeBotIds?: ReadonlySet<string>,
+): Snapshot {
   const index = indexReads(raw)
   const items = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
-  const bots = buildBots(raw, index, items, agents)
+  const bots = buildBots(raw, index, items, agents, homeBotIds)
   const botIds = new Set(bots.map((b) => b.id))
   const edges = (relations?.edges ?? [])
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
