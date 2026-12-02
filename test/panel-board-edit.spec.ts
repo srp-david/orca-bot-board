@@ -300,6 +300,59 @@ test('undo of a deleted group makes it again: name, order, fold and its root bot
   assert.equal(p.seen.undoable, null)
 })
 
+const folded = () => manual({
+  bots: { [A]: entry(0, { group: 'g-1' }), [B]: entry(1, { group: 'g-1' }), [C]: entry(2, { group: 'g-1' }), [D]: entry(0) },
+  groups: [{ id: 'g-1', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: false }],
+})
+const RESTORED = {
+  mode: 'manual', groups: [{ id: 'g-3', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: false }],
+  bots: {
+    [A]: { parent: null, group: 'g-3', order: 0 }, [B]: { parent: null, group: 'g-3', order: 1 },
+    [C]: { parent: null, group: 'g-3', order: 2 }, [D]: { parent: null, group: null, order: 0 },
+  },
+}
+
+for (const code of ['timeout', 'action_failed', 'invalid_params']) {
+  for (const [failing, sentBefore] of [['groupMove', 1], ['groupCollapse', 2], ['the first setGroup', 3], ['the last setGroup', 5]] as const) {
+    test(`undo of a deleted group that stops at ${failing} (${code}) goes on from there when undone again`, async () => {
+      const p = await ready(folded())
+      await p.do({ kind: 'groupDelete', groupId: 'g-1' })
+      p.hold()
+      p.edits.undo()
+      for (let i = 0; i < sentBefore; i++) await p.releaseOne()
+      p.refuse.push(code)
+      await p.release()
+      assert.equal(p.applied().length, 1 + sentBefore + 1, 'nothing after the refused step is sent')
+      assert.deepEqual([p.seen.failed.length, p.seen.undoable], [1, 'edit'])
+      assert.deepEqual(p.shown(), p.stored())
+      await p.undo()
+      assert.deepEqual(visiblePartOf(p.shown()), RESTORED)
+      assert.deepEqual(p.applied().slice(1).map((op) => op.kind).filter((kind) => kind === 'groupCreate'), ['groupCreate'])
+      assert.equal(p.applied().length, 1 + 6 + 1, 'each step once, and the refused one again')
+      assert.equal(p.seen.undoable, null)
+      const sent = p.applied().length
+      await p.undo()
+      assert.equal(p.applied().length, sent)
+    })
+  }
+}
+
+test('a group only partly made again can be deleted and made again before the rest is undone', async () => {
+  const p = await ready(folded())
+  await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'renamed' }, { kind: 'groupDelete', groupId: 'g-1' })
+  p.hold()
+  p.edits.undo()
+  for (let i = 0; i < 3; i++) await p.releaseOne()
+  p.refuse.push('timeout')
+  await p.release()
+  await p.do({ kind: 'groupCreate', name: 'other' }, { kind: 'groupDelete', groupId: 'g-3' })
+  for (let i = 0; i < 4; i++) await p.undo()
+  assert.deepEqual(p.shown().groups.map(({ name, collapsed }) => [name, collapsed]), [['one', true], ['two', false]])
+  const [{ id }] = p.shown().groups
+  assert.deepEqual([A, B, C].map((bot) => p.shown().bots[bot].group), [id, id, id])
+  assert.deepEqual([p.seen.failed.length, p.seen.undoable], [1, null])
+})
+
 test('older edits of a group that was made again go to the new one', async () => {
   const p = await ready()
   await p.do(

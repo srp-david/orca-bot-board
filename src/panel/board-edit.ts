@@ -37,12 +37,16 @@ type Job =
 /** A group as edits remember it: its id changes when an undo makes it again. */
 type GroupRef = { id: string }
 
+/** `nextStep`: 0 until the group is made again, under `ref.id`; past the last step when all of it is done. */
+type RecreateGroup = { kind: 'recreateGroup'; ref: GroupRef; group: LayoutGroup; index: number; roots: string[]; nextStep: number }
+
 type UndoEntry =
   | { kind: 'op'; op(): LayoutOp }
-  | { kind: 'recreateGroup'; ref: GroupRef; group: LayoutGroup; index: number; roots: string[] }
+  | RecreateGroup
   | { kind: 'restoreBackup'; backup: Layout }
 
-type Sent = { kind: 'saved'; layout: Layout } | { kind: 'impossible' } | { kind: 'refused' }
+/** `impossible`: not sent. `retryable`: the same edit may be taken another time. */
+type Sent = { kind: 'saved'; layout: Layout } | { kind: 'impossible' } | { kind: 'refused'; retryable: boolean }
 
 export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
   let confirmed: Layout | null = null
@@ -101,7 +105,7 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
         show()
         deps.failed(error)
       }
-      return { kind: code === 'invalid_params' ? 'impossible' : 'refused' }
+      return { kind: 'refused', retryable: code !== 'invalid_params' }
     }
   }
 
@@ -163,7 +167,7 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
         return inverse(() => ({ kind: 'groupCollapse', groupId: ref.id, collapsed: group.collapsed }))
       case 'groupDelete':
         groupRefs.delete(op.groupId)
-        return { kind: 'recreateGroup', ref, group, index, roots: bucketOf(before.bots, null, group.id) }
+        return { kind: 'recreateGroup', ref, group, index, roots: bucketOf(before.bots, null, group.id), nextStep: 0 }
     }
   }
 
@@ -173,26 +177,32 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
     const sent = entry.kind === 'op' ? await send(entry.op())
       : entry.kind === 'restoreBackup' ? await send({ kind: 'restoreBackup' }, entry.backup)
       : await recreateGroup(entry)
-    if (sent.kind !== 'refused') undos = undos.filter((e) => e !== entry)
+    if (sent.kind !== 'refused' || !sent.retryable) undos = undos.filter((e) => e !== entry)
     show()
   }
 
-  async function recreateGroup({ ref, group, index, roots }: Extract<UndoEntry, { kind: 'recreateGroup' }>): Promise<Sent> {
-    const known = new Set(confirmed?.groups.map((g) => g.id))
-    const created = await send({ kind: 'groupCreate', name: group.name })
-    const made = created.kind === 'saved' ? created.layout.groups.find((g) => !known.has(g.id)) : undefined
-    if (made === undefined) return created
-    ref.id = made.id
-    groupRefs.set(made.id, ref)
-    const rest: LayoutOp[] = [
-      { kind: 'groupMove', groupId: made.id, index },
-      ...(group.collapsed ? [{ kind: 'groupCollapse', groupId: made.id, collapsed: true } as const] : []),
-      ...roots.map((botId) => ({ kind: 'setGroup', botId, groupId: made.id }) as const),
-    ]
-    for (const op of rest) {
-      if ((await send(op)).kind === 'refused') break
+  async function recreateGroup(entry: RecreateGroup): Promise<Sent> {
+    const { ref, group, index, roots } = entry
+    if (entry.nextStep === 0) {
+      const known = new Set(confirmed?.groups.map((g) => g.id))
+      const created = await send({ kind: 'groupCreate', name: group.name })
+      const made = created.kind === 'saved' ? created.layout.groups.find((g) => !known.has(g.id)) : undefined
+      if (made === undefined) return created
+      ref.id = made.id
+      groupRefs.set(made.id, ref)
+      entry.nextStep = 1
     }
-    return created
+    const steps: LayoutOp[] = [
+      { kind: 'groupMove', groupId: ref.id, index },
+      ...(group.collapsed ? [{ kind: 'groupCollapse', groupId: ref.id, collapsed: true } as const] : []),
+      ...roots.map((botId) => ({ kind: 'setGroup', botId, groupId: ref.id }) as const),
+    ]
+    let last: Sent = { kind: 'impossible' }
+    for (; entry.nextStep <= steps.length; entry.nextStep++) {
+      last = await send(steps[entry.nextStep - 1])
+      if (last.kind === 'refused') return { kind: 'refused', retryable: true }
+    }
+    return last
   }
 
   async function read() {
