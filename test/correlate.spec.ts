@@ -137,3 +137,55 @@ test('AC-3: a title that names a number several bots have links each of them', (
   const items = [item('a', { number: 1, title: 'after #42' }), item('b', { number: 42, botId: 'x' }), item('c', { number: 42, botId: 'y' })]
   assert.deepEqual(pairsOf(items), [['a', 'b', 'low'], ['a', 'c', 'low']])
 })
+
+test('AC-3: several pieces of evidence for one pair give one link, as sure as the surest of them', () => {
+  const pr = link('pr', 'https://example.test/pull/1')
+  const a = { number: 1, botId: 'x', title: 'with #2', createdAt: AT, lastActivityAt: AT }
+  const b = { number: 2, botId: 'y', title: 'with #1', createdAt: AT, madeByBotId: 'x' }
+  const named = mail([1, 2], bot('x'), bot('y'))
+  assert.deepEqual(pairsOf([item('a', { ...a, ...pr }), item('b', { ...b, ...pr })], [named, named]), [['a', 'b', 'high']])
+  assert.deepEqual(pairsOf([item('a', a), item('b', b)], [named]), [['a', 'b', 'medium']])
+  assert.deepEqual(pairsOf([item('a', a), item('b', b)]), [['a', 'b', 'medium']], 'made for the other bot, and named in the titles')
+  assert.deepEqual(pairsOf([item('a', a), item('b', { ...b, madeByBotId: null })]), [['a', 'b', 'low']])
+})
+
+const LINKED = [
+  item('m', { number: 9, botId: 'x', title: '#1 #2', links: [{ kind: 'pr', ref: 'p' }, { kind: 'dispatch', ref: 'd' }] }),
+  item('z', { number: 1 }), item('b', { number: 2 }),
+  item('y', { number: 3, botId: 'x' }), item('c', { number: 4, botId: 'x' }),
+  item('x', link('dispatch', 'd')), item('d', link('pr', 'p')),
+]
+const LINKING = [mail([9, 3], bot('x')), mail([9, 4], bot('x'))]
+
+test("AC-3: an item's links stand the surest first, then by uid, whatever order items and mail came in", () => {
+  const found = correlateItems(LINKED, LINKING)
+  assert.deepEqual(found.get('m'), {
+    related: ['d', 'x', 'c', 'y', 'b', 'z'],
+    confidence: { d: 'high', x: 'high', c: 'medium', y: 'medium', b: 'low', z: 'low' },
+  })
+  assert.deepEqual(new Map(correlateItems([...LINKED].reverse(), [...LINKING].reverse())), found)
+})
+
+test('AC-3: the items and the mail given stay as they are, and an item with no links has no entry', () => {
+  const items = structuredClone([...LINKED, item('alone')])
+  const found = correlateItems(items, structuredClone(LINKING))
+  assert.deepEqual(items, [...LINKED, item('alone')])
+  assert.deepEqual([...found.keys()].sort(), ['b', 'c', 'd', 'm', 'x', 'y', 'z'])
+  assert.deepEqual(correlateItems([], []), new Map())
+})
+
+test('AC-4: which bots they are changes no link: any ids in place of the bot ids give the same', () => {
+  const items = [
+    ...LINKED,
+    item('made', { number: 20, botId: 'x', madeByBotId: 'w', createdAt: AT }), item('own', { number: 21, botId: 'w', createdAt: AT }),
+  ]
+  const before = pairsOf(items, LINKING)
+  const kinds = new Set(before.map(([, , confidence]) => confidence))
+  assert.deepEqual([...kinds].sort(), ['high', 'low', 'medium'])
+  for (const name of ['hub', 'lead', 'manager', 'coordinator', 'planner', 'worker', '봇', '7f3a', '__proto__']) {
+    const renamed = (botId: string) => `${name} ${[...botId].reverse().join('')}`
+    const party = (p: Flow['from']) => (p.kind === 'bot' ? bot(renamed(p.botId)) : p)
+    const change = (i: Item) => ({ ...i, botId: renamed(i.botId), madeByBotId: i.madeByBotId && renamed(i.madeByBotId) })
+    assert.deepEqual(pairsOf(items.map(change), LINKING.map((f) => ({ ...f, from: party(f.from), to: party(f.to) }))), before, name)
+  }
+})
