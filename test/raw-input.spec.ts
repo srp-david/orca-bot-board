@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'
 import { build } from '../src/model/snapshot.ts'
 import type { Bot, Flow, Snapshot } from '../src/protocol.ts'
-import { createRawCollector, planInputOf, URGENT_MAIL_MS } from '../src/raw-input.ts'
+import { createRawCollector, createRelationMail, planInputOf, URGENT_MAIL_MS } from '../src/raw-input.ts'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 import { loadFixture } from './snapshot-fixtures.ts'
@@ -163,6 +163,34 @@ test('a read of a bot that has left the list, arriving late, brings nothing back
   collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 5, [BOT_B]: 1 }), at: 5 })
   assert.equal(collector.raw().chats?.[BOT_A], undefined, 'its chats are not read yet')
   assert.deepEqual(collector.chatCountChanged(), [], 'seen for the first time again')
+})
+
+test('mail that waits is kept up to 500, the highest sequences', () => {
+  const collector = createRawCollector()
+  const mail = createRelationMail(collector)
+  const read = (query: Query, result: Result) => {
+    collector.add({ query, result, at: 1 })
+    mail.add({ query, result, at: 1 })
+  }
+  const inbox = (from: number, to: number): Result => ({
+    ok: true,
+    data: {
+      ok: true,
+      result: {
+        messages: Array.from({ length: to - from + 1 }, (_, i) => ({
+          id: `m${from + i}`, sequence: from + i, type: 'handoff', from_handle: 'term-x', to_handle: 'term-y', created_at: '2026-10-01T08:20:00.000Z',
+        })),
+      },
+    },
+  })
+  read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 }))
+  read({ kind: 'bot.chats', bot: BOT_A }, chatsRead())
+  read({ kind: 'orchestration.inbox', limit: 50 }, inbox(1, 499))
+  read({ kind: 'orchestration.inbox', limit: 50 }, inbox(500, 502))
+  assert.equal(mail.input(), null, 'a round first')
+  read({ kind: 'bot.list' }, botList({ [BOT_A]: 1 }))
+  const sequences = mail.input()!.inbox!.data!.messages.map((m) => m.sequence)
+  assert.deepEqual([sequences.length, sequences[0], sequences.at(-1)], [500, 3, 502])
 })
 
 const NOW = 1_790_000_000_000
