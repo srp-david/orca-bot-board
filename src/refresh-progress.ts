@@ -8,7 +8,7 @@ export type Progress = { done: number; total: number }
 export type RefreshProgress = {
   start(botIds: readonly string[]): void
   read(query: Query): void
-  /** A bot list was read: the bots not on it are not read again, so they go out of the total. */
+  /** A bot list was read: bots not on it whose items are still to be read never will be, and go out of the total. */
   listed(botIds: readonly string[]): void
 }
 

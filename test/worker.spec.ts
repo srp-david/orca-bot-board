@@ -847,14 +847,14 @@ test('AC-6: a chat count that moved before the mail came does not hold it back',
     hub.inbox.messages = [hub.mail(50, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
     const m = await mount({ fixture: hub.fixture, relations: 'store' })
     await visibleFor(m, 12 * MINUTE)
-    await m.clock.advance(3 * MINUTE)
     const hidden = (ms: number) => m.clock.advance(ms)
+    await hidden(3 * MINUTE)
     if (movedBefore) hub.everyone.find((b) => b.name === 'bot-c')!.chats.count++
     await untilNext(m, 'bot.list', hidden)
     await untilNext(m, 'bot.list', hidden)
     const before = m.reader.calls.length
     hub.inbox.messages = [hub.mail(51, NOBODY, hub.handleOf('bot-a'))]
-    await m.clock.advance(30 * MINUTE)
+    await hidden(30 * MINUTE)
     assert.ok(m.reader.calls.slice(before).every((c) => c.query.kind !== 'bot.chats'))
     await deactivate()
     outcomes.push((m.host.storage.get('relations.v1') as { lastSequence: number }).lastSequence)
