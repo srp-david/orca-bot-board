@@ -1,9 +1,11 @@
-// README.md's tables against what they describe (docs/design.md 4.3, 5.4, 12.1): a name that is
-// missing, made up or written differently fails here.
+// README.md's tables against what they describe (docs/design.md 4.3, 5.4, 12.1), and its pictures
+// against docs/screenshots/: a name that is missing, made up or written differently fails here.
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { commandArgs, type Query } from '../src/reader/allowlist.ts'
-import { readRepoFile } from './guards.ts'
+import { listFiles, readRepoFile, repoRoot } from './guards.ts'
 
 type Setting = { key: string; default: string | number | boolean; enum?: string[]; minimum?: number; maximum?: number }
 type Manifest = { capabilities: { kind: string }[]; contributes: { settings: Setting[] } }
@@ -108,6 +110,27 @@ function settingProblems(markdown: string): string[] {
   ]
 }
 
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const bytesOf = (file: string): Buffer => readFileSync(join(repoRoot, file))
+
+/** Every local picture is one of docs/screenshots/, each shown once, described, and a PNG with something in it. */
+function pictureProblems(markdown: string, read: (file: string) => Buffer = bytesOf): string[] {
+  const pictures = Array.from(markdown.matchAll(/!\[([^\]]*)\]\(([^)\s]+)\)/g), ([, alt, file]) => ({ alt, file }))
+  const local = pictures.filter(({ file }) => !/^https?:/.test(file))
+  const files = listFiles('docs/screenshots')
+  const isPng = (bytes: Buffer) =>
+    bytes.length > PNG_SIGNATURE.length && bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  return [
+    ...differences(local.map(({ file }) => file), files),
+    ...local.filter(({ alt }) => alt.trim() === '').map(({ file }) => `not described: ${file}`),
+    ...files.filter((file) => !isPng(read(file))).map((file) => `not a PNG: ${file}`),
+  ]
+}
+
+const UNFINISHED = /아직 없|아직 .*(?:그림|측정값)|(?:둘|적을|채울) 자리|초안|TODO|TBD/
+
+const unfinishedLines = (markdown: string): string[] => markdown.split('\n').filter((line) => UNFINISHED.test(line))
+
 /** `markdown` with `from`, which is in it exactly once, replaced. */
 function edited(markdown: string, from: string | RegExp, to: string): string {
   assert.equal(markdown.split(from).length, 2, `${from} is in README.md once`)
@@ -172,4 +195,35 @@ test('a setting left out, made up, not explained or written with another default
   ])
   assert.equal(problemsWith('| 15~120 |', '| 10~120 |').length, 2)
   assert.equal(problemsWith('| `ko`, `en`, `auto` |', '| `ko`, `en` |').length, 2)
+})
+
+test('the README shows every picture of docs/screenshots, and each is a PNG', () => {
+  assert.equal(listFiles('docs/screenshots').length, 4)
+  assert.deepEqual(pictureProblems(readme), [])
+})
+
+test('a picture left out, shown twice, not there, not described or not a PNG is found', () => {
+  const flows = 'docs/screenshots/flows-dark.png'
+  const picture = new RegExp(`!\\[[^\\]]+\\]\\(${flows}\\)`)
+  const problemsWith = (to: string) => pictureProblems(edited(readme, picture, to))
+  assert.deepEqual(problemsWith(''), [`missing: ${flows}`])
+  assert.deepEqual(problemsWith(`![a](${flows}) ![a](${flows})`), [`unknown: ${flows}`])
+  assert.deepEqual(problemsWith('![a](docs/screenshots/gone.png)'), [`missing: ${flows}`, 'unknown: docs/screenshots/gone.png'])
+  assert.deepEqual(problemsWith(`![ ](${flows})`), [`not described: ${flows}`])
+  const problemsOf = (bytes: Buffer) => pictureProblems(readme, (file) => (file === flows ? bytes : bytesOf(file)))
+  const whole = bytesOf(flows)
+  assert.deepEqual(problemsOf(whole), [])
+  const lineEndsChanged = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0a, 0x1a, 0x0a]), whole.subarray(8)])
+  for (const bytes of [Buffer.alloc(0), whole.subarray(0, 8), Buffer.from('GIF89a-and-more'), lineEndsChanged]) {
+    assert.deepEqual(problemsOf(bytes), [`not a PNG: ${flows}`])
+  }
+})
+
+test('the README has no place left to fill in', () => {
+  assert.deepEqual(unfinishedLines(readme), [])
+  const left = [
+    '아직 없음', '아직 그림이 없습니다.', '아직 측정값이 없습니다.', '화면을 둘 자리입니다.', '결과를 적을 자리입니다.',
+    'Orca 플러그인입니다(초안).', 'TODO', 'TBD',
+  ]
+  for (const line of left) assert.deepEqual(unfinishedLines(`앞줄\n${line}\n뒷줄`), [line])
 })
