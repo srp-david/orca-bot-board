@@ -359,6 +359,8 @@ test('#20 AC-2: an older time read late does not replace the time told, so the t
   await n.notifier.check(hub(), settingsOf())
   await n.notifier.idle()
   assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [key]: T0 } })
+  await n.notifier.check(hub(0, 14), settingsOf())
+  assert.equal(n.shown().length, 1, 'held in the same session too')
 
   const again = start(n.host.storage.get('notify.v1'))
   const check = () => again.notifier.check(staleOnly(hub(0, 14), second!.uid), settingsOf())
