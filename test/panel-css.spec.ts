@@ -71,6 +71,56 @@ test('in HTML it reads style elements and style attributes only', () => {
   ])
 })
 
+const STYLE_BODY = 'b { color: #fff; }\nb { border-color: var(--brand); }\n'
+
+/** The body starts right behind `before`, as a string left open ends at a line break. */
+function assertBodyChecked(before: string, after = '</style>\n<p>red</p>\n') {
+  const html = `${before}${STYLE_BODY}${after}`
+  assert.deepEqual(checkCssColors('src/panel/x.html', html), [{ file: 'src/panel/x.html', line: 1, rule: 'hex color' }], html)
+  assert.deepEqual(
+    checkCssVariables('src/panel/x.html', html),
+    [{ file: 'src/panel/x.html', line: 2, rule: 'unknown variable: --brand' }],
+    html,
+  )
+}
+
+test('a > in a quoted attribute does not end the style tag', () => {
+  for (const tag of [
+    '<style>', '<STYLE\tmedia=all >', '<style media="(width > 300px)">', "<style media='(width > 300px)'>",
+    `<style media = "(300px < width) and (width > 1px)" title='a > "b'>`, `<style title="it's >" media="(width>1px)">`,
+    '<style data-x=a"b data-y>', '<style data-x=a="b>', '<style data-x= >',
+  ]) {
+    assertBodyChecked(tag)
+  }
+  assertBodyChecked('<p title="<b>">red #fff</p><style-guide>red</style-guide><style media="(width > 300px)">')
+})
+
+test('each style element is read on its own: what one leaves open hides nothing in the next', () => {
+  for (const open of [
+    '/* never closed', 'a { content: "x', "a { content: 'x", 'a { background: url(x', '@media (width > 1px) { a {', 'a { margin: 0; } \\',
+  ]) {
+    for (const end of ['</style>', '</style >', '</style x>']) {
+      assertBodyChecked(`<style>${open}${end}<style media="(width > 300px)">`)
+    }
+  }
+  assertBodyChecked('<style>a { margin: 0; }</style><p style="margin: 0 /* never closed"></p><style>')
+})
+
+test('a style element that is never closed is read to the end', () => {
+  assertBodyChecked('<style>', '')
+})
+
+test('the lines of several style elements and attributes are those of the document', () => {
+  const html = [
+    '<p>', '<style media="(width > 300px)">', '  a { color: #fff; }', '</style>', '<p style="color: red">', '<style>/* open</style>',
+    '<style', '  media="(width > 1px)"', '>b { color: var(--brand); } /* red', '*/ c { color: tan; }</style>', '',
+  ].join('\n')
+  assert.deepEqual(checkCssColors('src/panel/x.html', html).map((v) => [v.line, v.rule]), [
+    [3, 'hex color'], [5, 'named color'], [10, 'named color'],
+  ])
+  assert.deepEqual(checkCssVariables('src/panel/x.html', html).map((v) => [v.line, v.rule]), [[9, 'unknown variable: --brand']])
+})
+
 const styleFiles = listFiles('src/panel').filter((f) => /\.(css|html)$/.test(f))
 
 test('no colour is written in the panel styles', () => {

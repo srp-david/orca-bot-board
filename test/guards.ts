@@ -240,19 +240,26 @@ function onlyValues(css: string): string {
   return out.join('')
 }
 
-function onlyStyles(html: string): string {
-  let out = blankKeepingOffsets(html)
-  const keep = (start: number, text: string) => {
-    out = out.slice(0, start) + text + out.slice(start + text.length)
-  }
-  for (const m of html.matchAll(/(<style\b[^>]*>)([\s\S]*?)<\/style\s*>/gi)) keep(m.index + m[1].length, m[2])
-  for (const m of html.matchAll(/(\sstyle\s*=\s*["'])([^"']*)/gi)) keep(m.index + m[1].length, m[2])
-  return out
+const ATTRIBUTE_VALUE = /=\s*(?:"[^"]*"|'[^']*'|(?![\s"'])[^\s>]*(?![^\s>]))/
+const STYLE_ELEMENT = new RegExp(
+  `(<style(?=[\\s/>])(?:${ATTRIBUTE_VALUE.source}|[^>=])*>)([\\s\\S]*?)(?:</style(?=[\\s/>])|$)`,
+  'gi',
+)
+const STYLE_ATTRIBUTE = /(\sstyle\s*=\s*["'])([^"']*)/gi
+
+/** Each style of the file on its own, blanks before it so that it keeps its place in the file. */
+function styleSheets(file: string, content: string): string[] {
+  if (!file.endsWith('.html')) return [content]
+  return [STYLE_ELEMENT, STYLE_ATTRIBUTE].flatMap((pattern) =>
+    Array.from(content.matchAll(pattern), (m) => blankKeepingOffsets(content.slice(0, m.index + m[1].length)) + m[2]),
+  )
 }
 
+const checkEachStyle = (file: string, content: string, check: (css: string) => Violation[]) =>
+  styleSheets(file, content).flatMap(check).sort((a, b) => a.line - b.line)
+
 export function checkCssColors(file: string, content: string): Violation[] {
-  const css = file.endsWith('.html') ? onlyStyles(content) : content
-  return findViolations(file, onlyValues(css), CSS_COLOR_RULES)
+  return checkEachStyle(file, content, (css) => findViolations(file, onlyValues(css), CSS_COLOR_RULES))
 }
 
 /** Every `--orca-*` variable Orca gives a frame (orca-plugin-authoring, "Theme variables in frames"). */
@@ -265,10 +272,11 @@ export const ORCA_VARIABLES = new Set([
 const CSS_VARIABLE = /(?:(?<![\w-])var\(\s*|(?<![\w-])(?=--orca-))(--[^\s,:;(){}]*)/gi
 
 export function checkCssVariables(file: string, content: string): Violation[] {
-  const css = maskCss(file.endsWith('.html') ? onlyStyles(content) : content)
-  return [...css.matchAll(CSS_VARIABLE)]
-    .filter(([, name]) => !(name.startsWith('--orca-') && ORCA_VARIABLES.has(name.slice('--orca-'.length))))
-    .map((m) => ({ file, line: lineAt(css, m.index), rule: `unknown variable: ${m[1]}` }))
+  return checkEachStyle(file, content, (css) =>
+    [...maskCss(css).matchAll(CSS_VARIABLE)]
+      .filter(([, name]) => !(name.startsWith('--orca-') && ORCA_VARIABLES.has(name.slice('--orca-'.length))))
+      .map((m) => ({ file, line: lineAt(css, m.index), rule: `unknown variable: ${m[1]}` })),
+  )
 }
 
 export type CssRule = { selector: string; media: string | null; declarations: string }
