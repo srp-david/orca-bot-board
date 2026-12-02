@@ -394,7 +394,7 @@ const withLinks = { correlateItems: true }
 
 type Pair = { a: string; b: string; confidence: string; at: number }
 
-function linksOf(snap: Snapshot): Pair[] {
+function checkedLinksOf(snap: Snapshot): Pair[] {
   const byUid = new Map(snap.items.map((i) => [i.uid, i]))
   return snap.items.flatMap((i) => {
     assert.equal(Object.hasOwn(i, 'relatedConfidence'), i.related.length > 0, 'a confidence key only where there are links')
@@ -443,7 +443,7 @@ test('over the limit, links go first and nothing else is cut when that is enough
       [on.items.length, on.flows, on.agents, on.automations, on.signals, on.score, on.bots],
       [off.items.length, off.flows, off.agents, off.automations, off.signals, off.score, off.bots],
     )
-    const kept = linksOf(on)
+    const kept = checkedLinksOf(on)
     const keptKeys = new Set(kept.map(pairKey))
     const gone = allLinks(input).filter((p) => !keptKeys.has(pairKey(p)))
     assert.ok(gone.some((p) => p.confidence === cutAt) && kept.some((p) => p.confidence === cutAt), `${count} items: cut among the ${cutAt} ones`)
@@ -470,13 +470,13 @@ test('AC-2: a snapshot over the limit without links is the same with correlateIt
       const [on, off] = [built(input), built(input, { correlateItems: false })]
       assert.ok(off.truncated.flows)
       assert.equal(JSON.stringify(on), JSON.stringify(off))
-      assert.deepEqual(linksOf(on), [])
+      assert.deepEqual(checkedLinksOf(on), [])
     }
   }
 })
 
 test('links that fit all stay, and cutting them is deterministic', () => {
   const small = linkedLarge(30)
-  assert.equal(linksOf(built(small)).length, allLinks(small).length)
+  assert.equal(checkedLinksOf(built(small)).length, allLinks(small).length)
   assert.equal(JSON.stringify(built(linkedLarge(270))), JSON.stringify(built(linkedLarge(270))))
 })
