@@ -1,0 +1,140 @@
+// The panel's state without a DOM: ui.v1, the scoreboard's filter and moves (docs/design.md 3.1, 5.4).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { DEFAULT_UI, createUiStorage, initialState, parseUi, reduce, type PanelState, type UiState } from '../src/panel/store.ts'
+
+const stored: UiState = { schema: 1, tab: 'flows', boardView: 'list', collapsed: ['waiting'], showSecondaryEdges: false }
+
+test('ui.v1: the default is the decisions tab, the graph view, nothing folded, secondary lines shown', () => {
+  assert.deepEqual(DEFAULT_UI, { schema: 1, tab: 'decisions', boardView: 'graph', collapsed: [], showSecondaryEdges: true })
+})
+
+test('ui.v1: a stored value is read back, without the keys the panel does not know', () => {
+  assert.deepEqual(parseUi({ ...stored, extra: 1 }), { ui: stored, newer: false })
+})
+
+test('ui.v1: an absent or broken value, or an older schema, starts from the default and may be replaced', () => {
+  const broken: unknown[] = [
+    null, undefined, 'text', 3, [], {},
+    { ...stored, schema: 0 }, { ...stored, schema: '2' }, { ...stored, schema: null },
+    { ...stored, tab: 'settings' }, { ...stored, boardView: 'table' }, { ...stored, collapsed: 'waiting' },
+    { ...stored, collapsed: [1] }, { ...stored, showSecondaryEdges: 'yes' },
+  ]
+  for (const raw of broken) assert.deepEqual(parseUi(raw), { ui: DEFAULT_UI, newer: false }, JSON.stringify(raw))
+})
+
+test('ui.v1: a newer schema starts from the default and must be kept', () => {
+  assert.deepEqual(parseUi({ ...stored, schema: 2 }), { ui: DEFAULT_UI, newer: true })
+})
+
+function fakeStorage(value: unknown) {
+  const sets: unknown[] = []
+  let current = value
+  return {
+    sets,
+    failGet: false,
+    failSet: false,
+    async get(key: string) {
+      assert.equal(key, 'ui.v1')
+      if (this.failGet) throw new Error('get failed')
+      return current
+    },
+    async set(key: string, next: unknown) {
+      assert.equal(key, 'ui.v1')
+      if (this.failSet) throw new Error('set failed')
+      sets.push(next)
+      current = next
+    },
+  }
+}
+
+test('ui.v1 storage: loads what was saved and saves what changed', async () => {
+  const storage = fakeStorage(stored)
+  const ui = createUiStorage(storage)
+  assert.deepEqual(await ui.load(), stored)
+  await ui.save({ ...stored, tab: 'board' })
+  assert.deepEqual(storage.sets, [{ ...stored, tab: 'board' }])
+})
+
+test('ui.v1 storage: a newer schema is never overwritten, even by a save before the load', async () => {
+  const storage = fakeStorage({ schema: 9, tab: 'x' })
+  const ui = createUiStorage(storage)
+  await ui.save(stored)
+  assert.deepEqual(await ui.load(), DEFAULT_UI)
+  await ui.save(stored)
+  assert.deepEqual(storage.sets, [])
+})
+
+test('ui.v1 storage: a failed read or write is silent, and the next save tries again', async () => {
+  const storage = fakeStorage(stored)
+  const ui = createUiStorage(storage)
+  storage.failGet = true
+  assert.deepEqual(await ui.load(), DEFAULT_UI)
+  await ui.save({ ...stored, tab: 'board' })
+  assert.deepEqual(storage.sets, [], 'a value it could not read is not overwritten')
+  storage.failGet = false
+  storage.failSet = true
+  await ui.save({ ...stored, tab: 'board' })
+  storage.failSet = false
+  await ui.save({ ...stored, tab: 'flows' })
+  assert.deepEqual(storage.sets, [{ ...stored, tab: 'flows' }])
+})
+
+test('ui.v1 storage: saves made while one is going on end in the last value', async () => {
+  const storage = fakeStorage(null)
+  const ui = createUiStorage(storage)
+  await Promise.all([
+    ui.save({ ...stored, tab: 'board' }),
+    ui.save({ ...stored, tab: 'flows' }),
+    ui.save({ ...stored, tab: 'decisions' }),
+  ])
+  assert.deepEqual(storage.sets.at(-1), { ...stored, tab: 'decisions' })
+  assert.ok(storage.sets.length < 3, 'saves in between are dropped')
+})
+
+const after = (state: PanelState, ...events: Parameters<typeof reduce>[1][]) => events.reduce(reduce, state)
+
+test('restoring ui.v1 does not undo what the person already chose', () => {
+  assert.deepEqual(after(initialState(), { type: 'ui.restored', ui: stored }).ui, stored)
+  assert.deepEqual(
+    after(initialState(), { type: 'tab.selected', tab: 'board' }, { type: 'ui.restored', ui: stored }).ui,
+    { ...stored, tab: 'board' },
+  )
+})
+
+test('scoreboard: decisions opens the decisions tab and drops the filter', () => {
+  const state = after(
+    initialState(),
+    { type: 'score.picked', target: { kind: 'blocked' } },
+    { type: 'score.picked', target: { kind: 'needsYou' } },
+  )
+  assert.equal(state.ui.tab, 'decisions')
+  assert.equal(state.boardFilter, null)
+})
+
+test('scoreboard: every other number opens the board list, filtered by it', () => {
+  for (const target of [
+    { kind: 'working' }, { kind: 'provider', provider: 'codex' }, { kind: 'blocked' }, { kind: 'failed' },
+  ] as const) {
+    const state = after(initialState(), { type: 'score.picked', target })
+    assert.equal(state.ui.tab, 'board')
+    assert.equal(state.ui.boardView, 'list')
+    assert.deepEqual(state.boardFilter, target)
+  }
+})
+
+test('clearing the filter keeps the tab and the view', () => {
+  const state = after(initialState(), { type: 'score.picked', target: { kind: 'failed' } }, { type: 'filter.cleared' })
+  assert.equal(state.boardFilter, null)
+  assert.deepEqual([state.ui.tab, state.ui.boardView], ['board', 'list'])
+})
+
+test('choosing a tab keeps the filter', () => {
+  const state = after(
+    initialState(),
+    { type: 'score.picked', target: { kind: 'failed' } },
+    { type: 'tab.selected', tab: 'flows' },
+    { type: 'tab.selected', tab: 'board' },
+  )
+  assert.deepEqual(state.boardFilter, { kind: 'failed' })
+})
