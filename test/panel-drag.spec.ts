@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { applyEdit, resolveBoard, type BoardNode, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
+import type { Edge } from '../src/protocol.ts'
 import { STRIP_HEIGHT, createPointerDrag, dropAt, botsRefusingDrop, type DragSource, type DropScene, type Point } from '../src/panel/drag.ts'
 import { outlineOf, stepOp } from '../src/panel/views/board-ops.ts'
 import { inferredGraphOf, layoutBoard } from '../src/shared/auto-layout.ts'
@@ -516,6 +517,70 @@ test('wide, auto: what is dropped beside a bot stands there in the stored order,
     assert.equal(stepped[stepped.indexOf(children.at(-2)!) - 1], last)
   }
 })
+
+/** An automatic board whose children of `r` are stored as a, b, c and, for the relation of `s` to `a`, drawn in the wide layout as b, c, a. */
+function drawnInAnotherOrder(width: number) {
+  const auto: Layout = { schema: 1, rev: 0, updatedAt: 0, mode: 'auto', locked: true, groups: [], bots: {} }
+  const names = ['r', 's', 'a', 'b', 'c', 'x']
+  const bots = names.map((name, i) => ({ ...hub.snapshot.bots[i], name, working: 0, counts: { ...hub.snapshot.bots[i].counts, needsYou: 0 } }))
+  const idOf = (name: string) => bots.find((b) => b.name === name)!.id
+  const edge = (from: string, to: string, primary: boolean): Edge =>
+    ({ from: idOf(from), to: idOf(to), primary, kind: primary ? 'delegates' : 'asks', mutual: false, score: 3, lastAt: 0 })
+  const graph = inferredGraphOf({ bots, graph: { ...hub.snapshot.graph, edges: [edge('r', 'a', true), edge('r', 'b', true), edge('r', 'c', true), edge('s', 'a', false)] } })
+  const view = resolveBoard(graph, auto, 0)
+  const s: DropScene = { result: layoutBoard(view, bots, { width }), view, layout: auto }
+  const outline = outlineOf(s.result)
+  const named = (ids: readonly string[]) => ids.map((botId) => bots.find((b) => b.id === botId)!.name)
+  const childrenIn = (layout: Layout) =>
+    named(Object.keys(layout.bots).filter((botId) => layout.bots[botId].parent === idOf('r')).sort((a, b) => layout.bots[a].order - layout.bots[b].order))
+  const storedBy = (op: LayoutOp | null) => {
+    if (op === null) return null
+    const res = applyEdit(auto, op, { knownBotIds: graph.bots, graph, now: 0 })
+    assert.ok(res.ok)
+    return childrenIn(res.layout)
+  }
+  return {
+    stored: named(view.ungrouped.find((n) => n.botId === idOf('r'))!.children.map((n) => n.botId)),
+    drawn: named(outline.get(idOf('c'))!.siblings),
+    dropped: (name: string, target: string, along: number) => {
+      const n = s.result.nodes.find((one) => one.botId === idOf(target))!
+      return storedBy(opAt(s, { kind: 'bot', botId: idOf(name) }, { x: n.x + n.width * along, y: n.y + n.height / 2 }))
+    },
+    stepped: (name: string, step: -1 | 1) => storedBy(stepOp(idOf(name), step, outline, view, auto)),
+  }
+}
+
+for (const width of [480, 800]) {
+  test(`wide at ${width}px, auto: where the stored order is not the one drawn, a bot goes right beside the one the line was drawn at`, () => {
+    const p = drawnInAnotherOrder(width)
+    assert.deepEqual([p.stored, p.drawn], [['a', 'b', 'c'], ['b', 'c', 'a']])
+    assert.deepEqual(p.dropped('x', 'c', 0.9), ['a', 'b', 'c', 'x'], 'right of c: after c')
+    assert.deepEqual(p.dropped('x', 'b', 0.9), ['a', 'b', 'x', 'c'])
+    assert.deepEqual(p.dropped('x', 'a', 0.9), ['a', 'x', 'b', 'c'])
+    assert.deepEqual(p.dropped('x', 'c', 0.1), ['a', 'b', 'x', 'c'], 'left of c: before c')
+    assert.deepEqual(p.dropped('x', 'a', 0.1), ['x', 'a', 'b', 'c'])
+    assert.deepEqual(p.dropped('b', 'a', 0.9), ['a', 'b', 'c'])
+    assert.deepEqual(p.dropped('a', 'b', 0.1), ['a', 'b', 'c'])
+    assert.deepEqual([p.dropped('c', 'b', 0.9), p.dropped('b', 'c', 0.1), p.dropped('a', 'c', 0.9)], [null, null, null], 'where it is drawn already')
+  })
+
+  test(`wide at ${width}px, auto: where the stored order is not the one drawn, the key moves a bot right past the one drawn next to it`, () => {
+    const p = drawnInAnotherOrder(width)
+    assert.deepEqual(p.stepped('b', 1), ['a', 'c', 'b'], 'after c')
+    assert.deepEqual(p.stepped('c', 1), ['a', 'c', 'b'], 'after a')
+    assert.deepEqual(p.stepped('c', -1), ['a', 'c', 'b'], 'before b')
+    assert.deepEqual(p.stepped('a', -1), ['b', 'a', 'c'], 'before c')
+    assert.deepEqual([p.stepped('a', 1), p.stepped('b', -1)], [null, null])
+  })
+
+  test(`wide at ${width}px, manual: the key moves a bot one place among its siblings, down and up`, () => {
+    const s = scene(manual({ [id('bot-c')]: at(2, { parent: id('hub') }) }), width)
+    const outline = outlineOf(s.result)
+    const step = (name: string, by: -1 | 1) => stepOp(id(name), by, outline, s.view, s.layout)
+    assert.deepEqual(['bot-a', 'bot-b', 'bot-c'].map((name) => step(name, 1)), [under('bot-a', 'hub', 1), under('bot-b', 'hub', 2), null])
+    assert.deepEqual(['bot-a', 'bot-b', 'bot-c'].map((name) => step(name, -1)), [null, under('bot-b', 'hub', 0), under('bot-c', 'hub', 1)])
+  })
+}
 
 type Seen = ['start' | 'tap' | 'end', string] | ['move' | 'drop', string, Point]
 

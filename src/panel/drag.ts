@@ -58,9 +58,9 @@ function botDropAt(
   function drop(slot: Slot, mark: DropMark): Drop | null {
     if (slot.parentId !== null && refused.has(slot.parentId)) return null
     const own = outline.get(botId)
-    if (own !== undefined && slot.before !== undefined && own.parentId === slot.parentId && own.groupId === slot.groupId) {
-      const next = own.siblings[own.siblings.indexOf(botId) + 1] ?? null
-      if (slot.before === botId || slot.before === next) return null
+    if (own !== undefined && slot.beside !== undefined && own.parentId === slot.parentId && own.groupId === slot.groupId) {
+      const { botId: other, side } = slot.beside
+      if (other === botId || other === own.siblings[own.siblings.indexOf(botId) + (side === 'before' ? 1 : -1)]) return null
     }
     return { op: slotOp(botId, slot, view, layout), mark }
   }
@@ -75,26 +75,25 @@ function botDropAt(
     if (section === undefined) return null
     return drop({ parentId: null, groupId: section.kind === 'group' ? section.id : null }, { kind: 'box', ...headOf(section, result) })
   }
-  const place = outline.get(node.botId)
-  if (place === undefined) return null
+  if (!outline.has(node.botId)) return null
   const { x, y, width, height } = node
   const under = () => drop({ parentId: node.botId, groupId: null }, { kind: 'box', x, y, width, height })
-  const nextSibling = place.siblings[place.siblings.indexOf(node.botId) + 1] ?? null
+  const beside = (side: 'before' | 'after', of = node): Slot => ({ ...outline.get(of.botId)!, beside: { botId: of.botId, side } })
   if (result.layout === 'wide') {
     const part = (point.x - x) / width
     if (part >= EDGE_PART && part <= 1 - EDGE_PART) return under()
     const isBefore = part < EDGE_PART
     const gaps = withGaps(node, result)
     const lineX = Math.max(0, (isBefore ? gaps.x : gaps.x + gaps.width) - LINE_THICKNESS / 2)
-    return drop({ ...place, before: isBefore ? node.botId : nextSibling }, { kind: 'line', x: lineX, y, width: LINE_THICKNESS, height })
+    return drop(beside(isBefore ? 'before' : 'after'), { kind: 'line', x: lineX, y, width: LINE_THICKNESS, height })
   }
   const part = (point.y - y) / height
   const line = (lineY: number, of: Box): DropMark => ({ kind: 'line', x: of.x, y: lineY - LINE_THICKNESS / 2, width: of.width, height: LINE_THICKNESS })
-  if (part < EDGE_PART) return drop({ ...place, before: node.botId }, line(y - HALF_GAP, node))
+  if (part < EDGE_PART) return drop(beside('before'), line(y - HALF_GAP, node))
   if (part <= 1 - EDGE_PART) return under()
   const firstChild = result.nodes.find((n) => outline.get(n.botId)?.parentId === node.botId)
-  if (firstChild !== undefined) return drop({ parentId: node.botId, groupId: null, before: firstChild.botId }, line(firstChild.y - HALF_GAP, firstChild))
-  return drop({ ...place, before: nextSibling }, line(y + height + HALF_GAP, node))
+  if (firstChild !== undefined) return drop(beside('before', firstChild), line(firstChild.y - HALF_GAP, firstChild))
+  return drop(beside('after'), line(y + height + HALF_GAP, node))
 }
 
 function withGaps({ x, y, width, height }: LayoutNode, { layout, nodes }: BoardLayoutResult): Box {
