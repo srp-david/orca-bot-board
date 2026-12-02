@@ -92,7 +92,7 @@ export function setLayoutContextProvider(provider: LayoutContextProvider | null)
   layoutContextProvider = provider
 }
 
-const EVENTS: PluginEventName[] = ['agent.status.changed', 'workspace.created', 'workspace.removed']
+const EVENTS = ['agent.status.changed', 'workspace.created', 'workspace.removed'] as const satisfies readonly PluginEventName[]
 
 export default async function activate(orca: OrcaWorkerApi): Promise<void> {
   // The layout store keeps its own timers (#11); close() clears them.
