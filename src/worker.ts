@@ -7,12 +7,13 @@ import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
 import { createRelationsStore } from './model/relations-store.ts'
 import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
+import { createNavigator } from './navigate.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
 import type { Snapshot } from './protocol.ts'
 import { createRawCollector, createRelationMail, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
-import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
+import { handleLayoutGet, handleNavigate, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
@@ -35,6 +36,7 @@ export type WorkerDeps = {
   loadDemo(): Promise<DemoFixture>
   /** The locale `language: auto` follows: the worker cannot read Orca's display language. */
   locale(): string
+  platform: NodeJS.Platform
   /** Left out, each activation makes its own store; null is no relations. */
   relationsSource?: RelationsSource | null
 }
@@ -52,6 +54,7 @@ const realDeps: WorkerDeps = {
   loadDemo: async () =>
     ((await import('../demo/fixtures/hub.json', { with: { type: 'json' } })) as { default: DemoFixture }).default,
   locale: () => Intl.DateTimeFormat().resolvedOptions().locale,
+  platform: process.platform,
 }
 
 let deps: WorkerDeps = realDeps
@@ -109,7 +112,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 }
 
 async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithResolvers<Running | null>): Promise<void> {
-  const { clock, reader: makeReader, loadDemo, locale, relationsSource } = deps
+  const { clock, reader: makeReader, loadDemo, locale, platform, relationsSource } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
   const post = (event: WorkerPost, payload: Record<string, number>) => orca.panels.post(event, toJson(payload))
@@ -160,6 +163,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : relationsSource
   const collector = createRawCollector()
   const mail = createRelationMail(collector)
+  const live = () => !current.stopping && !settings.demoData
+  const navigator = createNavigator({ host: orca.host, platform, raw: () => collector.raw(), live })
   const presence = createPresence(clock)
   const progress = createRefreshProgress((p) => post('refresh.progress', p))
 
@@ -183,7 +188,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
-    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev)
+    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds())
 
   if (settings.demoData) snapshot = (await demoSnapshot(() => null)) ?? snapshot
 
@@ -221,6 +226,24 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       .catch(() => orca.log('the Snapshot could not be shown after a relation update'))
   }
 
+  /** Moves and workspace lists going on: deactivate waits for them. */
+  const navigating = new Set<Promise<unknown>>()
+  async function thenShowHomes<T>(asking: Promise<T>): Promise<T> {
+    navigating.add(asking)
+    const answer = await asking
+    navigating.delete(asking)
+    try {
+      if (live()) publish(liveSnapshot(snapshot))
+    } catch {
+      orca.log('the Snapshot could not be shown after a workspace list')
+    }
+    return answer
+  }
+  const listHomes = () => {
+    if (scheduler === null || !live()) return
+    void thenShowHomes(navigator.listWorkspaces())
+  }
+
   const startReading = () => {
     scheduler = createScheduler({
       clock,
@@ -237,6 +260,10 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       if (read.query.kind === 'bot.list' && bots?.data && bots.error === null) progress.listed(bots.data.bots.map((b) => b.id))
       if (current.stopping || settings.demoData) return
       publish(liveSnapshot(snapshot))
+      const homesMayMove =
+        (read.query.kind === 'bot.list' && bots?.error === null) ||
+        (read.query.kind === 'worktree.ps' && collector.raw().worktrees?.error === null)
+      if (homesMayMove) listHomes()
       const input = relations && mail.input()
       if (relations && input) relate(relations, input, read.at)
     })
@@ -265,11 +292,19 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     if (settings.demoData === before.demoData) void statusBar.show(snapshot) // the language may have changed
     else publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
     if (settings.demoData && (!before.demoData || demo === null)) showDemo()
+    if (!settings.demoData && before.demoData) listHomes()
   }
   if (firstSettings !== null && !current.stopping) startReading()
   watch.follow(applySettings)
 
-  for (const event of EVENTS) own(orca.events.on(event, () => scheduler?.notifyEvent(event)))
+  for (const event of EVENTS) {
+    own(
+      orca.events.on(event, () => {
+        scheduler?.notifyEvent(event)
+        if (event !== 'agent.status.changed') listHomes()
+      }),
+    )
+  }
 
   own(
     orca.panels.handle('presence.report', (input) => {
@@ -293,6 +328,12 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     orca.panels.handle('refresh.now', (input) => {
       refuseWhileStopping()
       return handleRefreshNow(input, { refreshNow })
+    }),
+  )
+  own(
+    orca.panels.handle('navigate', async (input) => {
+      refuseWhileStopping()
+      return await handleNavigate(input, { go: (target) => thenShowHomes(navigator.go(target)) })
     }),
   )
 
@@ -327,6 +368,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await scheduler?.stop()
       await watch.idle()
       await Promise.all(toggles)
+      await Promise.all(navigating)
       await showingDemo
       await relating
       await statusBar.show(snapshot)

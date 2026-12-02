@@ -46,6 +46,8 @@ export type NavigatorDeps = {
   platform: NodeJS.Platform
   /** The latest reads. */
   raw(): RawInput
+  /** False while demo data shows or the worker stops: the host is not asked then. */
+  live(): boolean
 }
 
 export type Navigator = {
@@ -53,18 +55,22 @@ export type Navigator = {
   go(target: NavigateTarget): Promise<{ how: How }>
   /** Asks Orca for its workspaces again; none when they cannot be listed, or not opened. Never rejects. */
   listWorkspaces(): Promise<readonly Workspace[]>
-  /** The bots whose home could be opened, by the workspaces last listed. */
-  homeBotIds(reads: RawInput): Set<string>
+  /** The bots whose home could be opened, by the latest reads and the workspaces last listed. */
+  homeBotIds(): Set<string>
 }
+
+type HostMethod = 'workspace.list' | 'workspace.open' | 'terminal.focus'
 
 type Place = { terminalId: string | null; path: string | null }
 
-export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigator {
+export function createNavigator({ host, platform, raw, live }: NavigatorDeps): Navigator {
+  const offers = (method: HostMethod) => live() && host.has(method)
+
   let latest: { turn: number; workspaces: readonly Workspace[] } = { turn: 0, workspaces: [] }
   let turns = 0
 
   async function readWorkspaces(): Promise<Workspace[]> {
-    if (!host.has('workspace.list') || !host.has('workspace.open')) return []
+    if (!offers('workspace.list') || !offers('workspace.open')) return []
     try {
       return parseWorkspaces(await host.call('workspace.list', undefined))
     } catch {
@@ -80,7 +86,7 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
   }
 
   async function focusTerminal(terminalId: string): Promise<boolean> {
-    if (!host.has('terminal.focus')) return false
+    if (!offers('terminal.focus')) return false
     try {
       const result: unknown = await host.call('terminal.focus', { terminalId })
       return isRecord(result) && result.focused === true
@@ -92,7 +98,7 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
   async function openWorkspace(path: string | null): Promise<How> {
     if (path === null) return 'none'
     const workspace = findHomeWorkspace(path, await listWorkspaces(), platform)
-    if (workspace === null) return 'none'
+    if (workspace === null || !offers('workspace.open')) return 'none'
     try {
       const result: unknown = await host.call('workspace.open', { workspaceId: workspace.id })
       return isRecord(result) && result.opened === true ? 'workspace' : 'none'
@@ -120,11 +126,12 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
 
   return {
     listWorkspaces,
-    homeBotIds(reads) {
+    homeBotIds() {
       const isHome = (path: string | null) => path !== null && findHomeWorkspace(path, latest.workspaces, platform) !== null
-      return new Set([...homePaths(reads)].flatMap(([botId, paths]) => (isHome(onePath(paths)) ? [botId] : [])))
+      return new Set([...homePaths(raw())].flatMap(([botId, paths]) => (isHome(onePath(paths)) ? [botId] : [])))
     },
     async go(target) {
+      if (!live()) return { how: 'none' }
       const { terminalId, path } = place(target)
       if (terminalId !== null && (await focusTerminal(terminalId))) return { how: 'terminal' }
       return { how: await openWorkspace(path) }

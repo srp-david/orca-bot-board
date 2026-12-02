@@ -73,7 +73,7 @@ function navigatorOver(answers: Answers, raw: RawInput, platform: NodeJS.Platfor
       return await answer
     },
   }
-  return { calls, navigator: createNavigator({ host: host as never, platform, raw: () => raw }) }
+  return { calls, navigator: createNavigator({ host: host as never, platform, raw: () => raw, live: () => true }) }
 }
 
 const OFFLINE = new Error('offline')
@@ -311,7 +311,7 @@ test('AC-3: homeBotIds holds the bots whose home is exactly one workspace of the
   const raw = rawOf([homeOfA, homeOfB])
   const answers: Answers = { 'workspace.list': listOf(HOME_A, 'C:/demo', 'C:/demo/BOTS/a'), ...OPENS }
   const { navigator } = navigatorOver(answers, raw)
-  assert.deepEqual(navigator.homeBotIds(raw), new Set(), 'nothing listed yet')
+  assert.deepEqual(navigator.homeBotIds(), new Set(), 'nothing listed yet')
   const cases: [unknown, string[]][] = [
     [listOf(HOME_A, 'C:/demo/bots/b/'), [BOT_A, BOT_B]],
     [listOf(HOME_A, 'C:/demo', 'C:/demo/BOTS/a'), []],
@@ -323,12 +323,11 @@ test('AC-3: homeBotIds holds the bots whose home is exactly one workspace of the
   for (const [list, expected] of cases) {
     answers['workspace.list'] = list
     await navigator.listWorkspaces()
-    assert.deepEqual([...navigator.homeBotIds(raw)], expected)
+    assert.deepEqual([...navigator.homeBotIds()], expected)
   }
   answers['workspace.list'] = listOf(HOME_A)
   await navigator.go({ kind: 'bot', botId: BOT_B })
-  assert.deepEqual([...navigator.homeBotIds(raw)], [BOT_A], 'a move lists them again')
-  assert.deepEqual([...navigator.homeBotIds(rawOf([homeOfB]))], [], 'the homes are those of the reads given')
+  assert.deepEqual([...navigator.homeBotIds()], [BOT_A], 'a move lists them again')
 })
 
 test('AC-3: no bot has a home in an Orca without workspace.list or workspace.open, and it is not asked', async () => {
@@ -336,7 +335,7 @@ test('AC-3: no bot has a home in an Orca without workspace.list or workspace.ope
   for (const answers of [{}, OPENS, { 'workspace.list': listOf(HOME_A) }] as Answers[]) {
     const { calls, navigator } = navigatorOver(answers, raw)
     await navigator.listWorkspaces()
-    assert.deepEqual([[...navigator.homeBotIds(raw)], calls], [[], []])
+    assert.deepEqual([[...navigator.homeBotIds()], calls], [[], []])
   }
 })
 
@@ -353,5 +352,24 @@ test('AC-3: of two lists answered out of order, the one asked for later stays', 
   await newer
   first.resolve(listOf())
   await older
-  assert.deepEqual([...navigator.homeBotIds(raw)], [BOT_A])
+  assert.deepEqual([...navigator.homeBotIds()], [BOT_A])
+})
+
+test('AC-5: once no longer live, a move going on asks the host nothing more', async () => {
+  const raw = rawOf([workspaceOne])
+  const answers: Answers = { 'terminal.focus': { focused: false }, 'workspace.list': LIST['workspace.list'], ...OPENS }
+  const steps = Object.keys(answers)
+  for (const asked of [0, 1, 2]) {
+    const calls: string[] = []
+    const host = {
+      has: () => true,
+      async call(method: string) {
+        calls.push(method)
+        return answers[method]
+      },
+    }
+    const navigator = createNavigator({ host: host as never, platform: 'win32', raw: () => raw, live: () => calls.length < asked })
+    assert.deepEqual(await navigator.go(toAgent('agent', 'pane-1')), { how: 'none' })
+    assert.deepEqual(calls, steps.slice(0, asked))
+  }
 })
