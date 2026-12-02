@@ -8,6 +8,8 @@ export type Correlation = { related: string[]; confidence: Record<string, Correl
 /** How far apart an item made for another bot and the maker's own item may be. */
 const MADE_WITHIN_MS = 120_000
 
+const NAMED_IN_TITLE = /(?:^|[^\w])#(\d+)\b|\bitem\s+(\d+)\b/gi
+
 const RANK: Record<CorrelationConfidence, number> = { high: 0, medium: 1, low: 2 }
 
 type Link = (a: Item, b: Item) => void
@@ -29,6 +31,7 @@ export function correlateItems(items: readonly Item[], flows: readonly Flow[]): 
   linkSameRef(items, 'dispatch', (ref) => ref.trim(), linkAs('high'))
   linkMadeFor(items, linkAs('medium'))
   linkNamedTogether(items, flows, linkAs('medium'))
+  linkNamedInTitle(items, linkAs('low'))
 
   return new Map([...links].map(([uid, others]) => [uid, correlationOf(others)]))
 }
@@ -77,6 +80,17 @@ function linkNamedTogether(items: readonly Item[], flows: readonly Flow[], link:
     })
     for (const [i, those] of named.entries()) {
       for (const a of those) for (const b of named.slice(i + 1).flat()) link(a, b)
+    }
+  }
+}
+
+function linkNamedInTitle(items: readonly Item[], link: Link): void {
+  const itemsOfNumber = byNumber(items)
+  for (const item of items) {
+    for (const [, afterHash, afterWord] of item.title.matchAll(NAMED_IN_TITLE)) {
+      const number = Number(afterHash ?? afterWord)
+      if (number <= 0 || number === item.number) continue
+      for (const named of itemsOfNumber.get(number) ?? []) link(item, named)
     }
   }
 }

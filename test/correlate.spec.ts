@@ -114,3 +114,26 @@ test('AC-3: mail between no bots links items only by numbers that one item alone
   const items = [item('a', { number: 1 }), item('b', { number: 2 }), item('c', { number: 3 }), item('d', { number: 3 })]
   assert.deepEqual(pairsOf(items, [mail([1, 2, 3], unknown, unknown)]), [['a', 'b', 'medium']])
 })
+
+const NAMED = [item('other', { number: 42 }), item('third', { number: 4 })]
+
+for (const [title, linked] of [
+  ['#42', true], ['follow up of #42', true], ['(#42) again', true], ['#1 and #42', true], ['후속#42', true], ['see #42, then', true],
+  ['item 42', true], ['Item  42', true], ['redo ITEM 42.', true], ['#042', true],
+  ['42', false], ['v#42', false], ['_#42', false], ['#42a', false], ['#420', false], ['##x 42', false], ['# 42', false],
+  ['item42', false], ['items 42', false], ['item 420', false], ['myitem 42', false], ['item 42x', false], ['#-42', false],
+] as const) {
+  test(`AC-3: a title "${title}" ${linked ? 'links low to' : 'says nothing of'} item 42`, () => {
+    assert.deepEqual(pairsOf([item('named', { number: 1, title }), ...NAMED]), linked ? [['named', 'other', 'low']] : [])
+  })
+}
+
+test('AC-3: a title links every number it names, but not its own, nor one that no item has', () => {
+  const items = [item('a', { number: 7, title: '#7 #4, item 42 #42 and #99 #0' }), item('zero'), item('same', { number: 7 }), ...NAMED]
+  assert.deepEqual(pairsOf(items), [['a', 'other', 'low'], ['a', 'third', 'low']])
+})
+
+test('AC-3: a title that names a number several bots have links each of them', () => {
+  const items = [item('a', { number: 1, title: 'after #42' }), item('b', { number: 42, botId: 'x' }), item('c', { number: 42, botId: 'y' })]
+  assert.deepEqual(pairsOf(items), [['a', 'b', 'low'], ['a', 'c', 'low']])
+})
