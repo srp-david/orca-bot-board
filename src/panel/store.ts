@@ -2,6 +2,7 @@
 import type { Layout } from '../board/layout.ts'
 import type { Score, Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
 import type { Language } from '../shared/i18n/index.ts'
+import type { Undoable } from './board-edit.ts'
 
 export type Tab = 'decisions' | 'board' | 'flows'
 export const TABS: readonly Tab[] = ['decisions', 'board', 'flows']
@@ -30,6 +31,12 @@ export type PanelSettings = { language: 'ko' | 'en' | 'auto'; animations: 'syste
 
 export const DEFAULT_SETTINGS: PanelSettings = { language: 'ko', animations: 'system', visibleSeconds: 20 }
 
+/** The one menu or form that is open while editing (design 7.2, 7.3). */
+export type EditSheet =
+  | { kind: 'bot' | 'botParent' | 'botGroup' | 'botPlace'; botId: string }
+  | { kind: 'group' | 'groupRename'; groupId: string }
+  | { kind: 'groupCreate' | 'reset' }
+
 export type Connection = 'starting' | 'connected' | 'unreachable'
 
 export type PanelState = {
@@ -44,7 +51,11 @@ export type PanelState = {
   selectedBotId: string | null
   progress: { done: number; total: number } | null
   refreshRefusedAt: number | null
-  /** A layout edit (#15) that could not be saved. */
+  /** Not stored: a panel that opens is locked, whatever `layout.locked` says (design 7.1). */
+  editing: boolean
+  sheet: EditSheet | null
+  undoable: Undoable
+  /** A layout edit that could not be saved. */
   saveFailed: boolean
   firstFailedAt: Partial<Record<SourceKind, number>>
 }
@@ -65,6 +76,10 @@ export type PanelEvent =
   | { type: 'boardView.selected'; view: BoardView }
   | { type: 'secondaryEdges.toggled' }
   | { type: 'bot.selected'; botId: string }
+  | { type: 'editing.toggled' }
+  | { type: 'sheet.opened'; sheet: EditSheet }
+  | { type: 'sheet.closed' }
+  | { type: 'undo.changed'; undoable: Undoable }
 
 export function initialState(): PanelState {
   return {
@@ -78,6 +93,9 @@ export function initialState(): PanelState {
     selectedBotId: null,
     progress: null,
     refreshRefusedAt: null,
+    editing: false,
+    sheet: null,
+    undoable: null,
     saveFailed: false,
     firstFailedAt: {},
   }
@@ -93,13 +111,18 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
       return {
         ...state,
         snapshot: event.snapshot,
-        selectedBotId: event.snapshot.bots.some((b) => b.id === state.selectedBotId) ? state.selectedBotId : null,
+        selectedBotId: hasBot(event.snapshot, state.selectedBotId) ? state.selectedBotId : null,
+        sheet: state.sheet !== null && 'botId' in state.sheet && !hasBot(event.snapshot, state.sheet.botId) ? null : state.sheet,
         firstFailedAt: Object.fromEntries(
           event.snapshot.sources.filter(isFailing).map((s) => [s.source, state.firstFailedAt[s.source] ?? event.at]),
         ),
       }
     case 'layout.received':
-      return { ...state, layout: event.layout }
+      return {
+        ...state,
+        layout: event.layout,
+        sheet: state.sheet !== null && 'groupId' in state.sheet && !hasGroup(event.layout, state.sheet.groupId) ? null : state.sheet,
+      }
     case 'progress':
       return { ...state, progress: event.done < event.total ? { done: event.done, total: event.total } : null }
     case 'refresh.refused':
@@ -124,8 +147,19 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
       return chooseUi(state, { showSecondaryEdges: !state.ui.showSecondaryEdges })
     case 'bot.selected':
       return { ...state, selectedBotId: event.botId === state.selectedBotId ? null : event.botId }
+    case 'editing.toggled':
+      return { ...state, editing: !state.editing, sheet: null }
+    case 'sheet.opened':
+      return { ...state, sheet: event.sheet }
+    case 'sheet.closed':
+      return { ...state, sheet: null }
+    case 'undo.changed':
+      return { ...state, undoable: event.undoable }
   }
 }
+
+const hasBot = ({ bots }: Snapshot, botId: string | null) => bots.some((b) => b.id === botId)
+const hasGroup = ({ groups }: Layout, groupId: string) => groups.some((g) => g.id === groupId)
 
 function sameUnlessChanged(ui: UiState, changes: Partial<UiState>): UiState {
   const same = Object.entries(changes).every(([key, value]) => ui[key as keyof UiState] === value)

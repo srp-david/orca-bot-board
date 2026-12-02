@@ -337,3 +337,40 @@ test('board: a selected bot that is gone from the snapshot is let go', () => {
   const state = after(initialState(), withHub(), { type: 'bot.selected', botId: first }, withHub({ ...hub, rev: 2, bots: hub.bots.slice(1) }))
   assert.equal(state.selectedBotId, null)
 })
+
+const run = (state: PanelState, ...events: Parameters<typeof reduce>[1][]) => events.reduce(reduce, state)
+
+test('editing: every panel starts locked, whatever lock is stored, and only its own toggle changes that', () => {
+  const unlocked = { ...createEmptyLayout(), locked: false }
+  const opened = run(initialState(), { type: 'layout.received', layout: unlocked })
+  assert.equal(opened.editing, false)
+  const editing = run(opened, { type: 'editing.toggled' })
+  assert.equal(editing.editing, true)
+  assert.equal(run(editing, { type: 'layout.received', layout: createEmptyLayout() }).editing, true, 'a lock stored elsewhere is not this panel')
+  assert.equal(run(editing, { type: 'editing.toggled' }).editing, false)
+})
+
+test('editing: an open menu goes when the board is locked, and with its bot or its group', () => {
+  const snapshot = hub
+  const [{ id }] = snapshot.bots
+  const layout = { ...createEmptyLayout(), mode: 'manual' as const, groups: [{ id: 'g-1', name: 'one', collapsed: false }] }
+  const editing = run(
+    initialState(), { type: 'snapshot.received', snapshot, at: 0 }, { type: 'layout.received', layout }, { type: 'editing.toggled' },
+  )
+  const bot = run(editing, { type: 'sheet.opened', sheet: { kind: 'bot', botId: id } })
+  assert.deepEqual(bot.sheet, { kind: 'bot', botId: id })
+  assert.equal(run(bot, { type: 'snapshot.received', snapshot, at: 1 }).sheet, bot.sheet)
+  assert.equal(run(bot, { type: 'snapshot.received', snapshot: { ...snapshot, bots: snapshot.bots.slice(1) }, at: 1 }).sheet, null)
+  assert.equal(run(bot, { type: 'sheet.closed' }).sheet, null)
+  assert.equal(run(bot, { type: 'editing.toggled' }).sheet, null)
+  const group = run(editing, { type: 'sheet.opened', sheet: { kind: 'groupRename', groupId: 'g-1' } })
+  assert.equal(run(group, { type: 'layout.received', layout: { ...layout, rev: 2 } }).sheet, group.sheet)
+  assert.equal(run(group, { type: 'layout.received', layout: { ...layout, groups: [] } }).sheet, null)
+  const create = run(editing, { type: 'sheet.opened', sheet: { kind: 'groupCreate' } })
+  assert.equal(run(create, { type: 'layout.received', layout: { ...layout, groups: [] } }).sheet, create.sheet)
+})
+
+test('editing: what can be undone is what the edits say', () => {
+  assert.equal(initialState().undoable, null)
+  assert.equal(run(initialState(), { type: 'undo.changed', undoable: 'reset' }).undoable, 'reset')
+})
