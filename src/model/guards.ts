@@ -264,6 +264,8 @@ export type RawWorker = {
   terminal: string | null
   terminalState: string | null
   host: string | null
+  /** What each entry says, as words; the CLI may leave the list out. */
+  attention?: string[]
 }
 
 export type RawOrchestrationWorkerList = {
@@ -733,13 +735,18 @@ export function parseOrchestrationInbox(input: unknown): ParseResult<RawOrchestr
   }
 }
 
+function parseAttention(raw: unknown): string[] | null {
+  const words = (isRecord(raw) ? [raw.kind, raw.code, raw.reason, raw.message] : [raw]).filter(nonEmpty)
+  return words.length > 0 ? words : null
+}
+
 export function parseOrchestrationWorkerList(input: unknown): ParseResult<RawOrchestrationWorkerList> {
   const env = unwrapResult(input)
   if (!env.ok) return env
   if (!Array.isArray(env.result.workers)) return fail('result.workers is not an array')
 
   const drops: Drops = { count: 0 }
-  const workers = parseList<RawWorker>(env.result.workers, (raw) => {
+  const workers = parseList<RawWorker>(env.result.workers, (raw, drops) => {
     if (!isRecord(raw) || !nonEmpty(raw.dispatchId) || !nonEmpty(raw.state)) return null
     return {
       dispatchId: raw.dispatchId,
@@ -752,6 +759,7 @@ export function parseOrchestrationWorkerList(input: unknown): ParseResult<RawOrc
       terminal: optNonEmpty(raw.terminal),
       terminalState: optNonEmpty(raw.terminalState),
       host: optNonEmpty(raw.host),
+      attention: parseList(raw.attention, parseAttention, drops).flat(),
     }
   }, drops)
 

@@ -659,3 +659,23 @@ test('reads a waiting item wait as the measured { text, at } shape and drops the
   assert.equal(res.value.items[1].wait, null)
   assert.equal(res.dropped, 1)
 })
+
+function workerWith(attention: unknown) {
+  const res = parseOrchestrationWorkerList({ ok: true, result: { workers: [{ dispatchId: 'ctx_1', state: 'ready', attention }] } })
+  assert.ok(res.ok)
+  return { attention: res.value.workers.map((w) => w.attention), dropped: res.dropped }
+}
+
+test("a worker's attention is read as words or as records, and is empty when there is none", () => {
+  assert.deepEqual(workerWith(undefined), { attention: [[]], dropped: 0 })
+  assert.deepEqual(workerWith(null), { attention: [[]], dropped: 0 })
+  assert.deepEqual(workerWith('failed'), { attention: [[]], dropped: 0 }, 'not a list')
+  assert.deepEqual(workerWith(['worker_failed', 'idle']), { attention: [['worker_failed', 'idle']], dropped: 0 })
+  assert.deepEqual(workerWith([{ kind: 'stop', code: 'E1', reason: 'interrupted', message: 'it ended', other: 'secret' }]), {
+    attention: [['stop', 'E1', 'interrupted', 'it ended']], dropped: 0,
+  })
+})
+
+test('an attention entry with nothing to read is dropped and counted, and the worker stays', () => {
+  assert.deepEqual(workerWith([7, null, {}, { code: 7 }, '', { message: 'timeout' }]), { attention: [['timeout']], dropped: 5 })
+})
