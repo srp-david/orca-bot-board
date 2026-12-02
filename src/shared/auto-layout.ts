@@ -5,7 +5,17 @@ import type { Bot } from '../protocol.ts'
 
 export type Point = { x: number; y: number }
 
-export type LayoutNode = { botId: string; sectionId: string; depth: number; x: number; y: number; width: number; height: number }
+export type LayoutNode = {
+  botId: string
+  sectionId: string
+  depth: number
+  x: number
+  y: number
+  width: number
+  height: number
+  /** The other bot on its row: the two hand work to each other. */
+  partner: string | null
+}
 
 /** `isolated`: bots of an automatic board with no relation at all. */
 export type SectionKind = 'group' | 'ungrouped' | 'isolated' | 'unplaced'
@@ -94,8 +104,6 @@ type Placed = {
   node: LayoutNode
   slot: 'whole' | 'left' | 'right'
   rowX: number
-  /** The other bot on its row. */
-  partner: string | null
   parent: string | null
 }
 
@@ -120,10 +128,9 @@ export function layoutNarrow(
     const slotWidth = pair ? Math.max(0, (rowsRight - x - PAIR_GAP) / 2) : rowsRight - x
     const height = nodeHeight(slotWidth) + extraHeight
     const those = row.map(({ botId }, i): Placed => ({
-      node: { botId, sectionId: section.id, depth, x: x + i * (slotWidth + PAIR_GAP), y, width: slotWidth, height },
+      node: { botId, sectionId: section.id, depth, x: x + i * (slotWidth + PAIR_GAP), y, width: slotWidth, height, partner: pair ? row[1 - i].botId : null },
       slot: !pair ? 'whole' : i === 0 ? 'left' : 'right',
       rowX: x,
-      partner: pair ? row[1 - i].botId : null,
       parent: parent?.node.botId ?? null,
     }))
     for (const one of those) {
@@ -272,7 +279,7 @@ function secondaryLines(edges: readonly Edge[], placed: ReadonlyMap<string, Plac
     secondaryEdgesHiddenCount: all.length - drawn.length,
     secondaryEdges: drawn.map((e, i): SecondaryEdgePath => {
       const [from, to] = [placed.get(e.from)!, placed.get(e.to)!]
-      const inlinePair = from.partner === e.to
+      const inlinePair = from.node.partner === e.to
       const { points, d } = inlinePair ? acrossPair(from, to, e.kind) : arc(from, to, rowsRight, e.kind, i)
       return { from: e.from, to: e.to, kind: e.kind, mutual: e.mutual, inlinePair, clippedByLimit, points, d }
     }),

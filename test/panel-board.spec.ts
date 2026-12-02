@@ -316,3 +316,170 @@ test('in English no Korean is left', () => {
   assert.doesNotMatch(p.el.visibleText(), /[가-힣]/)
   assert.ok(p.el.onlyButton('Relation graph'))
 })
+
+// --- The card of a bot ------------------------------------------------------------------------
+
+const card = (p: ReturnType<typeof openBoard>) => {
+  const shown = p.el.byClass('bot-card').filter((c) => c.shown())
+  assert.ok(shown.length <= 1, 'one card at a time')
+  return shown[0] ?? null
+}
+
+const part = (p: ReturnType<typeof openBoard>, title: string) => {
+  const found = card(p)!.byClass('card-part').filter((s) => s.shown() && s.byClass('card-title')[0].visibleText() === title)
+  assert.equal(found.length, 1, title)
+  return found[0]
+}
+
+test('pressing a bot opens its card under it, pressing another moves it, pressing the same again closes it', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  const expanded = (name: string) => p.node(id(name)).byClass('bot-main')[0].getAttribute('aria-expanded')
+  assert.equal(card(p), null)
+  p.press(id('bot-a'))
+  assert.deepEqual([expanded('bot-a'), expanded('hub')], ['true', 'false'])
+  assert.equal(p.node(id('bot-a')).byClass('bot-main')[0].getAttribute('aria-controls'), card(p)!.id)
+  p.press(id('hub'))
+  assert.deepEqual([expanded('bot-a'), expanded('hub')], ['false', 'true'])
+  assert.match(card(p)!.visibleText(), /주간 점검 총괄/)
+  p.press(id('hub'))
+  assert.deepEqual([card(p), expanded('hub')], [null, 'false'])
+  assert.deepEqual(p.actions, [{ select: id('bot-a') }, { select: id('hub') }, { select: id('hub') }])
+})
+
+for (const width of [300, 420]) {
+  test(`at ${width}px the card has the room it needs: over no bot, inside the panel, also when it grows`, () => {
+    for (const scenario of STRUCTURES) {
+      const { snapshot, view } = demoBoard(scenario)
+      for (const { id } of snapshot.bots) {
+        const p = openBoard(snapshot, { width })
+        for (const height of [120, 260]) {
+          p.document.cardHeight = height
+          p.press(id)
+          if (card(p) === null) p.press(id)
+          const expected = layoutNarrow(view, snapshot.bots, { width, selectedBotId: id, card: { botId: id, height } })
+          const el = card(p)!
+          assert.deepEqual({ x: px(el, 'left'), y: px(el, 'top'), width: px(el, 'width') }, {
+            x: expected.card!.x, y: expected.card!.y, width: expected.card!.width,
+          })
+          assert.deepEqual(p.nodes().map((n) => px(n, 'top')), expected.nodes.map((n) => n.y))
+        }
+      }
+    }
+  })
+}
+
+test('the card says what the bot does now, and its open items by state', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  p.press(id('hub'))
+  const numberOf = (title: string) => snapshot.items.find((i) => i.title === title)!.number
+  assert.deepEqual(part(p, '지금 하는 일').byClass('card-line').map((l) => l.visibleText()), [`#${numberOf('주간 점검 총괄')} 주간 점검 총괄`])
+  const open = part(p, '열린 항목').byClass('card-line').filter((l) => l.shown()).map((l) => l.visibleText())
+  assert.deepEqual(open, ['결정 대기 1', `#${numberOf('배포 창 일정 확정')} 배포 창 일정 확정`, '진행 중 1'])
+  p.press(id('bot-e'))
+  assert.match(part(p, '지금 하는 일').visibleText(), /진행 중인 항목이 없습니다/)
+  assert.match(part(p, '열린 항목').visibleText(), /기다리는 중 1 #\d+ 외부 승인 회신 대기/)
+  const planned = demoBoard('layered')
+  const q = openBoard(planned.snapshot)
+  q.press(planned.snapshot.items.find((i) => i.status === 'planned')!.botId)
+  assert.match(part(q, '열린 항목').visibleText(), /예정 1 #\d+/)
+})
+
+test('a bot with no open item says so', () => {
+  const { snapshot, id } = demoBoard('layered')
+  const p = openBoard(snapshot)
+  p.press(id('hub'))
+  assert.match(part(p, '열린 항목').visibleText(), /열린 항목이 없습니다/)
+})
+
+test('the card lists the workers the bot started, and pressing one goes there', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  p.press(id('hub'))
+  const workers = part(p, '시작한 작업자').all((n) => n.tagName === 'BUTTON')
+  assert.deepEqual(workers.map((w) => w.accessibleName()), ['실행 중 작업자 claude 주간 점검 총괄 hub-1 · 이동'])
+  workers[0].click()
+  assert.deepEqual(p.actions.at(-1), { kind: 'agent', key: 'wk-08e770a6' })
+  p.press(id('bot-a'))
+  assert.match(part(p, '시작한 작업자').visibleText(), /시작한 작업자가 없습니다/)
+})
+
+test('an agent that works in a workspace is not a worker the bot started', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  p.press(id('bot-b'))
+  assert.equal(part(p, '시작한 작업자').all((n) => n.tagName === 'BUTTON').length, 0)
+})
+
+test('the card has the next automation and how soon it runs, and every one that failed', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  const lines = () => part(p, '다음 자동화').byClass('card-line').filter((l) => l.shown()).map((l) => l.visibleText())
+  p.press(id('hub'))
+  assert.deepEqual(lines(), ['auto-1 · 1시간 뒤'])
+  p.at(60 * MINUTE)
+  assert.deepEqual(lines(), ['auto-1 · 30분 뒤'])
+  p.at(91 * MINUTE)
+  assert.deepEqual(lines(), ['auto-1 · 곧'])
+  p.at(0)
+  p.press(id('bot-a'))
+  assert.deepEqual(lines(), ['auto-2 · 1시간 뒤 · 마지막 실행 실패'])
+  p.press(id('bot-e'))
+  assert.deepEqual(lines(), ['예정된 자동화가 없습니다'])
+})
+
+test('of several automations the earliest to run comes, and one that failed is not hidden behind it', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const [auto] = snapshot.automations
+  const p = openBoard({
+    ...snapshot,
+    automations: [
+      { ...auto, id: 'a', name: 'late', nextRunAt: snapshot.builtAt + 5 * HOUR },
+      { ...auto, id: 'b', name: 'soon', nextRunAt: snapshot.builtAt + 2 * HOUR },
+      { ...auto, id: 'c', name: 'off', enabled: false, nextRunAt: snapshot.builtAt + HOUR },
+      { ...auto, id: 'd', name: 'broken', enabled: false, nextRunAt: null, lastRun: 'failed' },
+    ],
+  })
+  p.press(id('hub'))
+  assert.equal(part(p, '다음 자동화').byClass('card-line').map((l) => l.visibleText()).join(' / '), 'soon · 2시간 뒤 / broken · 마지막 실행 실패')
+})
+
+test('the card ends with the first line of what the bot said last', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard({ ...snapshot, bots: snapshot.bots.map((b) => (b.id === id('bot-a') ? { ...b, lastSaid: null } : b)) })
+  p.press(id('hub'))
+  assert.match(part(p, '마지막으로 한 말').visibleText(), /하위 봇 5개에 점검을 분배했습니다\./)
+  p.press(id('bot-a'))
+  assert.match(part(p, '마지막으로 한 말').visibleText(), /아직 한 말이 없습니다/)
+})
+
+test('an open card keeps its buttons while the same is read again, so focus stays', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  p.press(id('hub'))
+  const [worker] = part(p, '시작한 작업자').all((n) => n.tagName === 'BUTTON')
+  p.dispatch({ type: 'snapshot.received', snapshot: structuredClone({ ...snapshot, rev: 2 }), at: 0 })
+  assert.equal(part(p, '시작한 작업자').all((n) => n.tagName === 'BUTTON')[0], worker)
+})
+
+test('two things with the same key are both shown', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const worker = snapshot.agents.find((a) => a.botId === id('hub') && a.kind === 'worker')!
+  const p = openBoard({ ...snapshot, agents: [...snapshot.agents, { ...worker, title: '또 하나' }] })
+  p.press(id('hub'))
+  assert.equal(part(p, '시작한 작업자').all((n) => n.tagName === 'BUTTON').length, 2)
+})
+
+test('a selected bot in a folded group has no card in the graph', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot, { layout: manualLayout(id), events: [{ type: 'bot.selected', botId: id('bot-b') }] })
+  assert.equal(card(p), null)
+})
+
+test('a pair still says its partner while the secondary lines are off', () => {
+  const { snapshot, id } = demoBoard('mesh')
+  const p = openBoard(snapshot)
+  p.el.onlyButton('보조선 보기').click()
+  assert.match(p.node(id('bot-a')).visibleText(), /서로 주고받음: bot-b/)
+})

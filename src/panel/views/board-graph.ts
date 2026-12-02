@@ -5,6 +5,7 @@ import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutOpt
 import { t } from '../../shared/i18n/index.ts'
 import { element, keyed, setAttribute, setChildren, setText, svgElement } from '../dom.ts'
 import type { PanelState } from '../store.ts'
+import { createBotCard } from './board-card.ts'
 import type { BotFacts } from './board-model.ts'
 import { createBotNode, type NodeActions } from './board-node.ts'
 
@@ -32,6 +33,8 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
   const canvas = element(document, 'div', { className: 'graph' })
   const el = element(document, 'div', { className: 'graph-view' }, [limited, canvas])
 
+  const card = createBotCard(document, CARD_ID, actions)
+  let cardHeight = 0
   const nodeOf = keyed((botId) => createBotNode(document, botId, actions))
   const sectionOf = keyed(() => {
     const title = element(document, 'h3', { className: 'section-title' })
@@ -60,9 +63,12 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
       title.style.top = `${section.y}px`
       title.hidden = section.headerHeight === 0
       setAttribute(el, 'aria-labelledby', title.hidden ? null : title.id)
-      setChildren(el, [title, ...section.nodes.map((n) => elOf.get(n.botId)!)])
+      setChildren(el, [title, ...section.nodes.flatMap((n) => [elOf.get(n.botId)!, ...(n.botId === result.card?.botId ? [card.el] : [])])])
     }
     setChildren(canvas, [edges, ...sections.map(({ el }) => el)])
+    if (result.card !== null) {
+      Object.assign(card.el.style, { left: `${result.card.x}px`, top: `${result.card.y}px`, width: `${result.card.width}px` })
+    }
     lines.replaceChildren(
       ...result.primaryEdges.map(({ d }) => svgElement(document, 'path', { class: 'edge edge-primary', d })),
       ...result.secondaryEdges.map(({ d, mutual }) => svgElement(document, 'path', {
@@ -74,15 +80,14 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
   function describe(result: NarrowLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
     const nameOf = (botId: string) => facts.get(botId)?.bot.name ?? ''
     const parentOf = new Map(result.primaryEdges.map((e) => [e.to, e.from]))
-    const partnerOf = new Map(result.secondaryEdges.filter((e) => e.inlinePair && e.mutual).flatMap((e) => [[e.from, e.to], [e.to, e.from]]))
     const nodes = nodeOf(result.nodes.map((n) => n.botId))
-    for (const [i, { botId }] of result.nodes.entries()) {
+    for (const [i, { botId, partner }] of result.nodes.entries()) {
       const its = facts.get(botId)
       if (its === undefined) continue
-      const [parent, partner] = [parentOf.get(botId), partnerOf.get(botId)]
+      const parent = parentOf.get(botId)
       const relation = [
         ...(parent === undefined ? [] : [t('node.parent', { name: nameOf(parent) })]),
-        ...(partner === undefined ? [] : [t('node.partner', { name: nameOf(partner) })]),
+        ...(partner === null ? [] : [t('node.partner', { name: nameOf(partner) })]),
       ].join(', ')
       nodes[i].update(its, { now, itemsReadAt, selected: botId === state.selectedBotId, cardId: CARD_ID, relation, suggestion: suggestionOf(result, botId, nameOf) })
     }
@@ -99,12 +104,25 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
   return {
     el,
     update(input) {
-      const { state, view, bots } = input
+      const { state, now, view, bots, facts } = input
       const width = canvas.clientWidth
       if (width === 0) return
-      const options: NarrowLayoutOptions = { width, selectedBotId: state.selectedBotId, showSecondaryEdges: state.ui.showSecondaryEdges }
-      const result = layout(view, bots, options)
-      place(result)
+      const { selectedBotId } = state
+      const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
+      if (selected !== undefined) card.update(selected, now)
+      const placeWithCard = () => {
+        const result = layout(view, bots, {
+          width, selectedBotId, showSecondaryEdges: state.ui.showSecondaryEdges, card: selected === undefined ? null : { botId: selected.bot.id, height: cardHeight },
+        })
+        place(result)
+        return result
+      }
+      let result = placeWithCard()
+      // Only a card that stands in the page at its width has a height, so it is placed first and measured then.
+      if (result.card !== null && card.el.offsetHeight !== cardHeight) {
+        cardHeight = card.el.offsetHeight
+        result = placeWithCard()
+      }
       describe(result, input)
     },
   }
