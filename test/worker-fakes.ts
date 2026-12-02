@@ -34,6 +34,14 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
   const storage = new Map<string, unknown>()
   let values: Record<string, unknown> = { ...MANIFEST_DEFAULTS, ...settings }
 
+  const answers: Record<string, unknown> = {
+    'commands.run': { ran: true },
+    'workspace.list': { workspaces: [], truncated: false },
+    'workspace.open': { opened: true },
+    'terminal.focus': { focused: true },
+  }
+  const notOffered = new Set<string>()
+
   const disposable = (drop: () => void) => ({ dispose: drop })
 
   const orca = {
@@ -41,10 +49,10 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
     grantedCapabilities: [],
     log: (message: string) => logs.push(message),
     host: {
-      has: () => true,
+      has: (method: string) => !notOffered.has(method),
       async call(method: string, params?: unknown) {
         calls.push({ method, params })
-        return method === 'commands.run' ? { ran: true } : { ok: true }
+        return await (answers[method] ?? { ok: true })
       },
     },
     panels: {
@@ -102,6 +110,9 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
   return {
     orca,
     calls,
+    /** What host calls answer, or resolve to, by method. */
+    answers,
+    notOffered,
     posts,
     logs,
     storage,
@@ -124,6 +135,7 @@ export function createFakeOrca(settings: Record<string, unknown> = {}) {
       for (const key of Object.keys(patch)) for (const listener of [...settingsListeners]) listener({ key })
     },
     registered: () => handlers.size + commands.size + [...events.values()].reduce((n, s) => n + s.size, 0) + settingsListeners.size,
+    callsOf: (...methods: string[]) => calls.filter((c) => methods.includes(c.method)),
     statusUpdates: () => calls.filter((c) => c.method === 'statusBar.update').map((c) => c.params as { text: string; tone: string; tooltip: string }),
     postsOf: (event: string) => posts.filter((p) => p.event === event).map((p) => p.payload),
   }
@@ -149,6 +161,19 @@ function responseFor(fixture: Fixture, query: Query): unknown {
     default: return undefined
   }
 }
+
+type FixtureWorktree = { path: string; botHome: boolean; agents: { paneKey: string }[] }
+
+export function worktreesOf(fixture: Fixture): FixtureWorktree[] {
+  const command = Object.keys(fixture.responses).find((k) => k.startsWith('worktree ps '))!
+  return (fixture.responses[command] as { result: { worktrees: FixtureWorktree[] } }).result.worktrees
+}
+
+/** A `workspace.list` answer with a workspace at each path, `list-0` first. */
+export const workspaceList = (paths: string[]) => ({
+  workspaces: paths.map((path, i) => ({ id: `list-${i}`, kind: 'worktree', name: 'ws', path, branch: null, hostId: null })),
+  truncated: false,
+})
 
 export type ReaderCall = { query: Query; at: number }
 

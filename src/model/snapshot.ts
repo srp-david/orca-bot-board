@@ -407,6 +407,32 @@ function buildAgents(raw: RawInput, index: Index): Agent[] {
   return agents
 }
 
+/** Where an agent or worker is, as Orca's host knows it; never sent to the panel. */
+export type AgentPlace = { sourceId: string; terminalId: string | null; path: string | null }
+
+/** What `key` stands for in these reads, for the Navigator (#13); hashes of other ids can be the same. */
+export function agentPlaces(raw: RawInput, key: string): AgentPlace[] {
+  const index = indexReads(raw)
+  const pathOf = (workspace: string | null) => (workspace === null ? null : (index.worktreeById.get(workspace)?.path ?? null))
+  const agents = index.worktrees.flatMap((worktree) =>
+    worktree.agents.map((a) => ({ sourceId: a.paneKey, terminalId: a.paneKey, path: worktree.path })),
+  )
+  const listed = (data(raw.workers)?.workers ?? []).map((w) => ({
+    sourceId: w.dispatchId,
+    terminalId: w.terminal,
+    path: pathOf(w.workspace),
+  }))
+  const listedIds = new Set(listed.map((w) => w.sourceId))
+  const unlisted = index.botIds
+    .flatMap((botId) => data(raw.work?.[botId])?.items ?? [])
+    .filter((work) => work.dispatchId === null || !listedIds.has(work.dispatchId))
+    .map((work) => ({ sourceId: work.dispatchId ?? work.id, terminalId: null, path: pathOf(work.workspace) }))
+  return [
+    ...agents.filter((a) => agentKey('agent', a.sourceId) === key),
+    ...[...listed, ...unlisted].filter((w) => agentKey('worker', w.sourceId) === key),
+  ]
+}
+
 // --- Automations ----------------------------------------------------------------------------
 
 /** Design 6.5: only part of the status values is known, so anything else is `unknown`. */
@@ -517,10 +543,20 @@ function lastSaidOf(chats: RawBotChat[]): string | null {
   return said ? clean(firstLine(said.lastSaid ?? ''), LIMIT.other) : null
 }
 
-function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[]): Bot[] {
-  const homeBots = new Set(
-    index.worktrees.filter((w) => w.botHome).flatMap((w) => botOfWorktree(w, index) ?? []),
-  )
+function homePathsOf(index: Index): Map<string, string[]> {
+  const paths = new Map<string, string[]>()
+  for (const worktree of index.worktrees) {
+    const botId = worktree.botHome ? botOfWorktree(worktree, index) : null
+    if (botId !== null) paths.set(botId, [...(paths.get(botId) ?? []), worktree.path])
+  }
+  return paths
+}
+
+/** The paths of each bot's home worktrees, by bot id, for the Navigator (#13). */
+export const homePaths = (raw: RawInput): Map<string, string[]> => homePathsOf(indexReads(raw))
+
+function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[], homeBotIds?: ReadonlySet<string>): Bot[] {
+  const homeBots = homeBotIds ?? homePathsOf(index)
   return (data(raw.bots)?.bots ?? []).map((bot) => {
     const id = cleanId(bot.id)
     const counts: Record<string, number> = data(raw.items?.[bot.id])?.counts ?? {}
@@ -767,13 +803,20 @@ function sweep<T>(value: T): T {
 /**
  * The panel's Snapshot from the latest reads. `relations` comes from the relation inference
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
+ * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
  */
-export function build(raw: RawInput, relations: Relations | null, now: number, prev: Snapshot | null): Snapshot {
+export function build(
+  raw: RawInput,
+  relations: Relations | null,
+  now: number,
+  prev: Snapshot | null,
+  homeBotIds?: ReadonlySet<string>,
+): Snapshot {
   const index = indexReads(raw)
   const items = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
-  const bots = buildBots(raw, index, items, agents)
+  const bots = buildBots(raw, index, items, agents, homeBotIds)
   const botIds = new Set(bots.map((b) => b.id))
   const edges = (relations?.edges ?? [])
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))

@@ -3,13 +3,13 @@ import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
 import { rawInputFromFixture, type DemoFixture } from '../src/model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
-import { build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
+import { agentKey, build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
 import { createFakeClock, MINUTE, SECOND, type FakeClock } from './schedule-fakes.ts'
 import { loadFixture } from './snapshot-fixtures.ts'
-import { createFakeOrca, createFixtureReader, type FakeOrca, type Fixture } from './worker-fakes.ts'
+import { createFakeOrca, createFixtureReader, workspaceList, worktreesOf, type FakeOrca, type Fixture } from './worker-fakes.ts'
 
 const hubFixture = loadFixture('hub')
 const T0 = hubFixture.baseTime
@@ -37,9 +37,11 @@ async function mount(options: MountOptions = {}): Promise<Mounted> {
     reader: () => reader,
     loadDemo: options.loadDemo ?? (async () => structuredClone(hubFixture)),
     locale: () => 'ko-KR',
+    platform: 'linux',
     relationsSource: options.relations === 'store' ? undefined : (options.relations ?? null),
   })
   const host = createFakeOrca(options.settings)
+  host.answers['workspace.list'] = workspaceList(worktreesOf(options.fixture ?? hubFixture).map((w) => w.path))
   options.prepare?.(host)
   await activate(host.orca as never)
   await clock.advance(0)
@@ -140,6 +142,10 @@ test('AC-3: rejected requests are invalid_params and leave the worker as it was'
     ['snapshot.get', { haveRev: 1, constructor: 1 }],
     ['refresh.now', { force: true }],
     ['refresh.now', { pad: 'a'.repeat(64 * 1024) }],
+    ['navigate', undefined],
+    ['navigate', { target: { kind: 'bot', botId: 'hub' } }],
+    ['navigate', { target: { kind: 'agent', key: 'ag-1', path: '/demo/hub' } }],
+    ['navigate', JSON.parse('{"target":{"kind":"agent","key":"ag-1","__proto__":{"x":1}}}')],
     ['layout.get', { unused: 1 }],
     ['layout.get', JSON.parse('{"__proto__":{"x":1}}')],
     ['layout.get', { constructor: 1 }],
@@ -560,6 +566,7 @@ test('AC-5: every answer and every post has been through JSON once', async (t) =
   }
   const answers: [string, unknown][] = [
     ['presence.report', { panelId: 'frame-1' }], ['snapshot.get', undefined], ['layout.get', undefined], ['refresh.now', undefined],
+    ['navigate', { target: { kind: 'agent', key: 'ag-none' } }],
     ['layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } }],
   ]
   for (const [name, input] of answers) assert.ok(parsed.has((await m.host.handle(name, input)) as object), name)
@@ -1187,4 +1194,239 @@ test('AC-8: the next activation goes on from the relations deactivate saved', as
   again.host.storage.set('relations.v1', saved)
   await visibleFor(again, 15 * MINUTE)
   assert.deepEqual(primaryNames(await snapshotOf(again)), HUB_PRIMARY)
+})
+
+const HOST_NAVIGATION = ['workspace.list', 'workspace.open', 'terminal.focus']
+const botNamed = (snapshot: Snapshot, name: string) => snapshot.bots.find((b) => b.name === name)!
+const homeNames = (snapshot: Snapshot) => snapshot.bots.flatMap((b) => (b.home ? [b.name] : []))
+const hubPaths = worktreesOf(hubFixture).map((w) => w.path)
+const toBot = (id: string) => ({ target: { kind: 'bot', botId: id } })
+const toAgent = (paneKey: string) => ({ target: { kind: 'agent', key: agentKey('agent', paneKey) } })
+
+test('#13 AC-3: a bot of the live board goes to its home workspace by the id workspace.list gives it', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const snapshot = await snapshotOf(m)
+  assert.equal(homeNames(snapshot).length, 6)
+  m.host.calls.length = 0
+  assert.deepEqual(await m.host.request('navigate', toBot(botNamed(snapshot, 'bot-b').id)), { how: 'workspace' })
+  assert.deepEqual(m.host.callsOf(...HOST_NAVIGATION), [
+    { method: 'workspace.list', params: undefined },
+    { method: 'workspace.open', params: { workspaceId: 'list-2' } },
+  ])
+})
+
+test('#13 AC-2: an agent of the live board goes to its terminal, or to its workspace when that fails', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const { paneKey } = worktreesOf(hubFixture)[2]!.agents[0]!
+  m.host.calls.length = 0
+  assert.deepEqual(await m.host.request('navigate', toAgent(paneKey)), { how: 'terminal' })
+  assert.deepEqual(m.host.callsOf(...HOST_NAVIGATION), [{ method: 'terminal.focus', params: { terminalId: paneKey } }])
+  m.host.answers['terminal.focus'] = { focused: false }
+  assert.deepEqual(await m.host.request('navigate', toAgent(paneKey)), { how: 'workspace' })
+  assert.deepEqual(m.host.callsOf('workspace.open'), [{ method: 'workspace.open', params: { workspaceId: 'list-2' } }])
+  assert.deepEqual(await m.host.request('navigate', toAgent('nobody')), { how: 'none' })
+})
+
+test('#13 AC-3: Bot.home follows workspace.list with each read of the bots or the worktrees', async () => {
+  const m = await mount()
+  m.host.answers['workspace.list'] = workspaceList([...hubPaths.slice(0, 3), hubPaths[2]!])
+  await visibleFor(m, 3 * MINUTE)
+  assert.deepEqual(homeNames(await snapshotOf(m)), ['hub', 'bot-a'])
+  const revs = m.host.postsOf('snapshot.changed').length
+  m.host.answers['workspace.list'] = workspaceList(hubPaths)
+  await visibleFor(m, 2 * MINUTE)
+  assert.equal(homeNames(await snapshotOf(m)).length, 6)
+  assert.ok(m.host.postsOf('snapshot.changed').length > revs, 'the panel heard of it')
+  assert.deepEqual(m.host.callsOf('workspace.open', 'terminal.focus'), [], 'only a person moves')
+})
+
+test('#13 AC-3: no bot has a home while workspace.list fails or the host does not offer what it takes', async () => {
+  for (const method of ['workspace.list', 'workspace.open']) {
+    const without = await mount({ prepare: (host) => void host.notOffered.add(method) })
+    await visibleFor(without, 3 * MINUTE)
+    const snapshot = await snapshotOf(without)
+    assert.deepEqual([snapshot.bots.length, homeNames(snapshot)], [6, []])
+    assert.deepEqual(await without.host.request('navigate', toBot(snapshot.bots[0]!.id)), { how: 'none' })
+    assert.deepEqual(without.host.callsOf(...HOST_NAVIGATION), [])
+    await deactivate()
+  }
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const offline = Promise.reject(new Error('offline at /demo/hub'))
+  offline.catch(() => undefined)
+  m.host.answers['workspace.list'] = offline
+  await visibleFor(m, 2 * MINUTE)
+  assert.deepEqual(homeNames(await snapshotOf(m)), [])
+  assert.ok(m.host.logs.every((l) => !l.includes('offline')))
+})
+
+test('#13 AC-3: a workspace created or removed, or a move, brings Bot.home up to date at once', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const listed = () => m.host.callsOf('workspace.list').length
+  const steps: [string[], () => Promise<unknown>][] = [
+    [hubPaths.slice(1), () => m.host.emit('workspace.removed', WORKSPACE)],
+    [hubPaths, () => m.host.emit('workspace.created', WORKSPACE)],
+    [hubPaths.slice(1), () => m.host.request('navigate', toBot(botNamed(demoSnapshot(), 'hub').id))],
+  ]
+  for (const [paths, step] of steps) {
+    const before = listed()
+    m.host.answers['workspace.list'] = workspaceList(paths)
+    await step()
+    await m.clock.advance(0)
+    assert.equal(homeNames(await snapshotOf(m)).length, paths.length)
+    assert.equal(listed(), before + 1)
+  }
+  const before = listed()
+  await m.host.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'working', receivedAt: T0 })
+  await m.clock.advance(0)
+  assert.equal(listed(), before)
+})
+
+for (const [ac, who, target] of [
+  ['AC-3', 'a bot', (snapshot: Snapshot) => toBot(botNamed(snapshot, 'bot-b').id)],
+  ['AC-2', 'an agent whose terminal is not focused', () => toAgent(worktreesOf(hubFixture)[2]!.agents[0]!.paneKey)],
+] as const) {
+  test(`#13 ${ac}: ${who} is not moved to by a list older than the one Bot.home follows`, async () => {
+    const m = await mount()
+    await visibleFor(m, 3 * MINUTE)
+    m.host.answers['terminal.focus'] = { focused: false }
+    const older = Promise.withResolvers<unknown>()
+    letGo = () => older.resolve(workspaceList([]))
+    m.host.answers['workspace.list'] = older.promise
+    const listed = m.host.callsOf('workspace.list').length
+    const moving = m.host.request('navigate', target(await snapshotOf(m)))
+    await m.clock.advance(0)
+    assert.equal(m.host.callsOf('workspace.list').length, listed + 1)
+
+    m.host.answers['workspace.list'] = workspaceList([...hubPaths, hubPaths[2]!])
+    await m.host.emit('workspace.created', WORKSPACE)
+    await m.clock.advance(0)
+    assert.equal(botNamed(await snapshotOf(m), 'bot-b').home, false)
+
+    older.resolve(workspaceList(hubPaths))
+    assert.deepEqual([await moving, m.host.callsOf('workspace.open')], [{ how: 'none' }, []])
+  })
+}
+
+type HubWorktree = ReturnType<typeof worktreesOf>[number]
+for (const [ac, what, target, remove, left] of [
+  [
+    'AC-3',
+    'a bot that loses its home',
+    (snapshot: Snapshot) => toBot(botNamed(snapshot, 'bot-b').id),
+    (row: HubWorktree) => void (row.botHome = false),
+    { home: false, agent: true },
+  ],
+  [
+    'AC-2',
+    'an agent that goes away, its terminal not focused,',
+    () => toAgent(worktreesOf(hubFixture)[2]!.agents[0]!.paneKey),
+    (row: HubWorktree) => void (row.agents = []),
+    { home: true, agent: false },
+  ],
+] as const) {
+  test(`#13 ${ac}: ${what} while the workspaces are listed is not moved to where it was`, async () => {
+    const fixture = structuredClone(hubFixture)
+    const row = worktreesOf(fixture)[2]!
+    const key = agentKey('agent', row.agents[0]!.paneKey)
+    const shown = (snapshot: Snapshot) => ({
+      home: botNamed(snapshot, 'bot-b').home,
+      agent: snapshot.agents.some((a) => a.key === key),
+    })
+    const m = await mount({ fixture })
+    await visibleFor(m, 3 * MINUTE)
+    assert.deepEqual(shown(await snapshotOf(m)), { home: true, agent: true })
+    m.host.answers['terminal.focus'] = { focused: false }
+    const list = Promise.withResolvers<unknown>()
+    letGo = () => list.resolve(workspaceList([]))
+    m.host.answers['workspace.list'] = list.promise
+    const listed = m.host.callsOf('workspace.list').length
+    const moving = m.host.request('navigate', target(await snapshotOf(m)))
+    await m.clock.advance(0)
+    assert.equal(m.host.callsOf('workspace.list').length, listed + 1)
+
+    remove(row)
+    m.host.answers['workspace.list'] = workspaceList(hubPaths)
+    await visibleFor(m, 2 * MINUTE)
+    assert.deepEqual(shown(await snapshotOf(m)), left)
+
+    list.resolve(workspaceList(hubPaths))
+    assert.deepEqual([await moving, m.host.callsOf('workspace.open')], [{ how: 'none' }, []])
+  })
+}
+
+test('#13 AC-5: in demo mode nothing is asked of the host to navigate, and the demo homes stay', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  m.host.answers['workspace.list'] = workspaceList([])
+  const snapshot = await snapshotOf(m)
+  assert.equal(homeNames(snapshot).length, 6)
+  for (const target of [toBot(snapshot.bots[0]!.id), { target: { kind: 'agent', key: snapshot.agents[0]!.key } }]) {
+    assert.deepEqual(await m.host.request('navigate', target), { how: 'none' })
+  }
+  for (const [event, payload] of EVENTS) await m.host.emit(event, payload)
+  await m.clock.advance(10 * MINUTE)
+  assert.deepEqual(m.host.callsOf(...HOST_NAVIGATION), [])
+  assert.deepEqual(await snapshotOf(m), snapshot)
+})
+
+test('#13 AC-5: turning demoData on stops asking the host; off asks it again at once', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const { paneKey } = worktreesOf(hubFixture)[0]!.agents[0]!
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  m.host.calls.length = 0
+  assert.deepEqual(await m.host.request('navigate', toAgent(paneKey)), { how: 'none' }, 'though it was read before')
+  await m.host.emit('workspace.removed', WORKSPACE)
+  await visibleFor(m, 3 * MINUTE)
+  assert.deepEqual(m.host.callsOf(...HOST_NAVIGATION), [])
+
+  m.host.answers['workspace.list'] = workspaceList(hubPaths.slice(0, 1))
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  assert.deepEqual(homeNames(await snapshotOf(m)), ['hub'])
+})
+
+test('#13 AC-5: a list that comes back while the demo shows leaves the demo as it is', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const list = Promise.withResolvers<unknown>()
+  letGo = () => list.resolve(workspaceList([]))
+  m.host.answers['workspace.list'] = list.promise
+  await m.host.emit('workspace.removed', WORKSPACE)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  const shown = await m.host.request('snapshot.get')
+  list.resolve(workspaceList([]))
+  await m.clock.advance(0)
+  assert.deepEqual(await m.host.request('snapshot.get'), shown)
+})
+
+test('#13 AC-5: deactivate waits for a move and a list going on, then nothing more is asked or posted', async () => {
+  const starts = [
+    (m: Mounted) => m.host.request('navigate', toBot(botNamed(demoSnapshot(), 'hub').id)),
+    (m: Mounted) => m.host.emit('workspace.removed', WORKSPACE),
+  ]
+  for (const start of starts) {
+    const m = await mount()
+    await visibleFor(m, 3 * MINUTE)
+    const list = Promise.withResolvers<unknown>()
+    letGo = () => list.resolve(workspaceList([]))
+    m.host.answers['workspace.list'] = list.promise
+    const started = start(m)
+    const posts = m.host.posts.length
+    let done = false
+    const stopping = deactivate().then(() => (done = true))
+    await assert.rejects(m.host.request('navigate', toAgent('p')), isCode('unavailable'))
+    await m.clock.advance(MINUTE)
+    assert.equal(done, false)
+    list.resolve(workspaceList([]))
+    await Promise.all([started, stopping])
+    const calls = m.host.calls.length
+    await m.clock.advance(MINUTE)
+    assert.deepEqual([m.host.posts.length, m.host.calls.length], [posts, calls])
+  }
 })

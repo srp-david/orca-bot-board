@@ -4,11 +4,12 @@ import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.t
 import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
-import { build, resolveHandles } from './model/snapshot.ts'
+import { agentKey, build, resolveHandles } from './model/snapshot.ts'
 import type { Snapshot } from './protocol.ts'
 import type { Query } from './reader/allowlist.ts'
 import * as main from './worker'
-import { createFakeClock } from '../test/schedule-fakes.ts'
+import { createFakeClock, MINUTE, SECOND } from '../test/schedule-fakes.ts'
+import { createFixtureReader, workspaceList, worktreesOf } from '../test/worker-fakes.ts'
 import hub from '../demo/fixtures/hub.json' with { type: 'json' }
 
 /** No test here runs the real orca CLI: every read fails at once, and is counted. The Scheduler's
@@ -448,5 +449,106 @@ test('the bot context provider belongs to one activation: deactivate releases it
     assert.deepEqual(reactivated.layout.bots, {})
   } finally {
     await second.deactivate()
+  }
+})
+
+const navigationCalls = (host: ReturnType<typeof mockHost>) =>
+  host.calls.filter((c) => ['workspace.list', 'workspace.open', 'terminal.focus'].includes(c.method))
+const isInvalidParams = (err: unknown) => (err as { code?: string }).code === 'invalid_params'
+
+async function readEverything(worker: Awaited<ReturnType<typeof mountWorker>>, clock: ReturnType<typeof createFakeClock>) {
+  for (let at = 0; at < 3 * MINUTE; at += 15 * SECOND) {
+    await worker.request('presence.report', { panelId: 'frame-1' })
+    await clock.advance(15 * SECOND)
+  }
+}
+
+async function mountLive(results: Record<string, unknown>) {
+  const fixture = hub as DemoFixture
+  const worktrees = worktreesOf(fixture)
+  const clock = createFakeClock(fixture.baseTime)
+  const reader = createFixtureReader(clock, fixture)
+  main.setWorkerDeps({ clock, reader: () => reader, platform: 'linux', relationsSource: null })
+  const host = mockHost({ results: { 'workspace.list': workspaceList(worktrees.map((w) => w.path)), ...results } })
+  const worker = await mountWorker(main, { host })
+  await readEverything(worker, clock)
+  const { snapshot } = (await worker.request('snapshot.get')) as { snapshot: Snapshot }
+  const listed = navigationCalls(host).length
+  return { worker, host, snapshot, worktrees, newCalls: () => navigationCalls(host).slice(listed) }
+}
+
+test('#13 AC-3, AC-5: navigate opens the home of a bot through allowed host calls only, refused by none', async () => {
+  const { worker, host, snapshot, newCalls } = await mountLive({ 'workspace.open': { opened: true } })
+  try {
+    assert.deepEqual(snapshot.bots.map((b) => b.home), [true, true, true, true, true, true])
+    assert.deepEqual(await worker.request('navigate', { target: { kind: 'bot', botId: snapshot.bots[1].id } }), { how: 'workspace' })
+    assert.deepEqual(newCalls(), [
+      { method: 'workspace.list', params: undefined },
+      { method: 'workspace.open', params: { workspaceId: 'list-1' } },
+    ])
+    assert.deepEqual([worker.refusals, host.refusals], [[], []])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#13 AC-3: a bot whose home workspace is listed twice has no home and goes nowhere', async () => {
+  const paths = worktreesOf(hub as DemoFixture).map((w) => w.path)
+  const { worker, snapshot, newCalls } = await mountLive({ 'workspace.list': workspaceList([...paths, `${paths[1]}/`]) })
+  try {
+    assert.deepEqual(snapshot.bots.map((b) => b.home), [true, false, true, true, true, true])
+    assert.deepEqual(await worker.request('navigate', { target: { kind: 'bot', botId: snapshot.bots[1].id } }), { how: 'none' })
+    assert.deepEqual(newCalls().map((c) => c.method), ['workspace.list'])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#13 AC-2: navigate focuses the terminal of an agent, and opens its workspace when Orca does not', async () => {
+  let focused: unknown = { focused: true }
+  const { worker, worktrees, newCalls } = await mountLive({
+    'terminal.focus': () => {
+      if (focused instanceof Error) throw focused
+      return focused
+    },
+    'workspace.open': { opened: true },
+  })
+  try {
+    const { paneKey } = worktrees[0].agents[0]
+    const toAgent = { target: { kind: 'agent', key: agentKey('agent', paneKey) } }
+    assert.deepEqual(await worker.request('navigate', toAgent), { how: 'terminal' })
+    assert.deepEqual(newCalls(), [{ method: 'terminal.focus', params: { terminalId: paneKey } }])
+    for (const answer of [{ focused: false }, hostError('action_failed', 'no such terminal')]) {
+      focused = answer
+      assert.deepEqual(await worker.request('navigate', toAgent), { how: 'workspace' })
+    }
+    assert.deepEqual(newCalls().slice(1).map((c) => c.method), [
+      'terminal.focus', 'workspace.list', 'workspace.open', 'terminal.focus', 'workspace.list', 'workspace.open',
+    ])
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#13 AC-1, AC-5: in demo mode navigate answers none and asks the host nothing; a bad target is invalid_params', async () => {
+  fresh()
+  const host = mockHost({ settings: { demoData: true } })
+  const worker = await mountWorker(main, { host })
+  try {
+    const { snapshot } = (await worker.request('snapshot.get')) as { snapshot: Snapshot }
+    for (const target of [{ kind: 'bot', botId: snapshot.bots[0].id }, { kind: 'agent', key: snapshot.agents[0].key }]) {
+      assert.deepEqual(await worker.request('navigate', { target }), { how: 'none' })
+    }
+    const rejected: unknown[] = [
+      {}, { target: { kind: 'bot', botId: 'hub' } }, { target: { kind: 'agent', key: '/demo/hub' } },
+      { target: { kind: 'bot', botId: BOT_1, path: '/demo/hub' } }, { target: { kind: 'terminal', terminalId: 'agent-1' } },
+      JSON.parse(`{"target":{"kind":"bot","botId":"${BOT_1}","__proto__":{"x":1}}}`),
+    ]
+    for (const input of rejected) await assert.rejects(worker.request('navigate', input as never), isInvalidParams)
+    assert.deepEqual(navigationCalls(host), [])
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
   }
 })

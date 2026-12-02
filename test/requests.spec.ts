@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import {
+  handleNavigate,
   handlePresenceReport,
   handleRefreshNow,
   handleSnapshotGet,
@@ -87,4 +88,62 @@ test('an outcome with undefined fields loses them on the way out', () => {
   const answer = handleRefreshNow(undefined, { refreshNow: () => ({ started: false, retryAfterMs: undefined }) })
   assert.deepEqual(Object.keys(answer), ['started'])
   assert.deepEqual(toJson({ a: undefined, b: [undefined, 1], c: { d: undefined } }), { b: [null, 1], c: {} })
+})
+
+const BOT = '00000000-0000-4000-8000-000000000001'
+
+test('navigate takes only a bot by its UUID or an agent by its key, and answers how', async () => {
+  const asked: unknown[] = []
+  const answers = ['workspace', 'terminal', 'none'] as const
+  const deps = {
+    go: async (target: unknown) => {
+      asked.push(target)
+      return { how: answers[asked.length - 1]!, left: undefined, path: '/demo/hub' }
+    },
+  }
+  assert.deepEqual(await handleNavigate({ target: { kind: 'bot', botId: BOT } }, deps), { how: 'workspace' })
+  assert.deepEqual(await handleNavigate({ target: { kind: 'agent', key: 'ag-0123abcd' } }, deps), { how: 'terminal' })
+  assert.deepEqual(await handleNavigate({ target: { kind: 'agent', key: 'x'.repeat(64) } }, deps), { how: 'none' })
+  assert.deepEqual(asked, [
+    { kind: 'bot', botId: BOT },
+    { kind: 'agent', key: 'ag-0123abcd' },
+    { kind: 'agent', key: 'x'.repeat(64) },
+  ])
+})
+
+test('navigate refuses paths, workspace and terminal ids, other keys, wrong types and lengths before going anywhere', async () => {
+  let went = 0
+  const deps = {
+    go: async () => {
+      went++
+      return { how: 'workspace' as const }
+    },
+  }
+  const bot = { kind: 'bot', botId: BOT }
+  const agent = { kind: 'agent', key: 'ag-0123abcd' }
+  const badTargets: unknown[] = [
+    undefined, null, 'bot', 7, [], [bot], {}, new Map([['kind', 'bot']]), Object.create(bot),
+    { kind: 'bot' }, { botId: BOT }, { kind: 'bot', botId: 1 }, { kind: 'bot', botId: null }, { kind: 'bot', botId: 'hub' },
+    { kind: 'bot', botId: '' }, { kind: 'bot', botId: `${BOT}0` }, { kind: 'bot', botId: ` ${BOT}` }, { kind: 'bot', botId: `${BOT}\n` },
+    { kind: 'bot', key: 'ag-0123abcd' }, { ...bot, key: 'ag-0123abcd' }, { kind: 'agent' }, { key: 'ag-0123abcd' },
+    { kind: 'agent', key: '' }, { kind: 'agent', key: 'x'.repeat(65) }, { kind: 'agent', key: 5 }, { kind: 'agent', key: 'a b' },
+    { kind: 'agent', key: '/demo/hub' }, { kind: 'agent', key: 'ag:1' }, { kind: 'agent', key: 'ag-1\n' }, { kind: 'agent', key: ['ag-1'] },
+    { kind: 'agent', botId: BOT }, { ...agent, botId: BOT }, { kind: 'worker', key: 'wk-1' }, { kind: 'BOT', botId: BOT }, { kind: ['bot'], botId: BOT },
+    { kind: 'workspace', workspaceId: 'w' }, { kind: 'terminal', terminalId: 't' }, { kind: 'path', path: '/demo/hub' },
+    ...[bot, agent].flatMap((target) => [
+      { ...target, path: '/demo/hub' }, { ...target, workspaceId: 'w' }, { ...target, terminalId: 't' }, { ...target, [Symbol('x')]: 1 },
+      ...['__proto__', 'constructor', 'prototype'].map((key) => JSON.parse(`{"${key}":{"x":1},${JSON.stringify(target).slice(1)}`)),
+    ]),
+    { kind: 'agent', key: 'ag-1', pad: huge }, { kind: 'bot', botId: huge }, { kind: 'agent', key: huge },
+  ]
+  const rejected: unknown[] = [
+    undefined, null, 1, 'x', [], {}, bot, { target: bot, path: '/demo/hub' }, { target: bot, workspaceId: 'w' }, { target: agent, terminalId: 't' },
+    { target: bot, pad: huge }, { target: bot, [Symbol('x')]: 1 }, ...reserved, ...reserved.map((r) => ({ ...(r as object), target: bot, x: 1 })),
+    JSON.parse(`{"target":${JSON.stringify(bot)},"__proto__":{"x":1}}`),
+    ...badTargets.map((target) => ({ target })),
+  ]
+  for (const input of rejected) {
+    await assert.rejects(handleNavigate(input, deps), isInvalidParams, JSON.stringify(input)?.slice(0, 200))
+  }
+  assert.equal(went, 0)
 })

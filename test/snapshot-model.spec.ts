@@ -106,3 +106,15 @@ for (const [state, liveness, outcome, shown] of WORKER_STATES) {
     assert.equal(agent.state, shown)
   })
 }
+
+test('Bot.home is whether homeBotIds holds the bot; left out, whether it has a home worktree', () => {
+  const { raw, baseTime } = loadRaw('hub')
+  const homes = (homeBotIds?: ReadonlySet<string>) =>
+    build(raw, null, baseTime, null, homeBotIds).bots.flatMap((b) => (b.home ? [b.id] : []))
+  const all = homes()
+  assert.equal(all.length, 6)
+  assert.deepEqual(homes(new Set()), [])
+  assert.deepEqual(homes(new Set([all[2]!])), [all[2]])
+  const withoutWorktrees = build({ ...raw, worktrees: null }, null, baseTime, null)
+  assert.ok(withoutWorktrees.bots.every((b) => !b.home))
+})
