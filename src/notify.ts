@@ -7,6 +7,7 @@ import type { Clock } from './schedule/scheduler.ts'
 import type { WorkerSettings } from './settings.ts'
 import { t } from './shared/i18n/index.ts'
 
+export const NOTIFY_STORAGE_KEY = 'notify.v1'
 const MAX_NAMED_BOTS = 3
 
 export type NotifySettings = Pick<WorkerSettings, 'notifyStaleDecisions' | 'demoData' | 'staleNeedsYouMinutes'>
@@ -26,6 +27,18 @@ export type Notifier = {
 }
 
 type StaleDecision = { item: Item; minutes: number }
+
+/** What was told: a key to when (epoch ms). A new question of an item has a new key. */
+type Sent = Map<string, number>
+
+export const notifyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? 'no-question'}`
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function parseSent(value: unknown): Sent {
+  if (!isRecord(value) || !isRecord(value.sent)) return new Map()
+  return new Map(Object.entries(value.sent) as [string, number][])
+}
 
 export function staleDecisions(snapshot: Snapshot, staleNeedsYouMinutes: number): StaleDecision[] {
   const items = new Map(snapshot.items.map((i) => [i.uid, i]))
@@ -47,13 +60,21 @@ export function notificationOf(decisions: readonly StaleDecision[], bots: Snapsh
   return { title, body: t('notify.many', { count: decisions.length, bots: told, minutes }) }
 }
 
-export function createNotifier({ host }: NotifierDeps): Notifier {
+export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier {
+  let sent: Sent | null = null
+
   return {
     async check(snapshot, settings) {
       if (!settings.notifyStaleDecisions || settings.demoData || !host.has('notifications.show')) return
       const stale = staleDecisions(snapshot, settings.staleNeedsYouMinutes)
       if (stale.length === 0) return
-      await host.call('notifications.show', notificationOf(stale, snapshot.bots))
+      sent ??= parseSent(await storage.get(NOTIFY_STORAGE_KEY))
+      const told = sent
+      const untold = stale.filter(({ item }) => !told.has(notifyKey(item)))
+      if (untold.length === 0) return
+      await host.call('notifications.show', notificationOf(untold, snapshot.bots))
+      for (const { item } of untold) told.set(notifyKey(item), clock.now())
+      await storage.set(NOTIFY_STORAGE_KEY, { schema: 1, sent: Object.fromEntries(told) })
     },
   }
 }

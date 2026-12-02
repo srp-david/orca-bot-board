@@ -19,9 +19,10 @@ const hub = (later = 0, staleNeedsYouMinutes = 30): Snapshot =>
 
 const settingsOf = (patch: Partial<WorkerSettings> = {}): WorkerSettings => ({ ...DEFAULT_SETTINGS, notifyStaleDecisions: true, ...patch })
 
-function start() {
+function start(stored?: unknown) {
   const clock = createFakeClock(T0)
   const host = createFakeOrca()
+  if (stored !== undefined) host.storage.set('notify.v1', stored)
   const reads: string[] = []
   const get = host.orca.storage.get
   host.orca.storage.get = async (key) => {
@@ -132,4 +133,49 @@ test('#20 AC-4: a bot that is not on the board is unknown, named once', async ()
   const m = start()
   await m.notifier.check(snapshot, settingsOf())
   assert.equal(m.shown()[0]!.body, '알 수 없는 봇의 결정이 14분 넘게 기다리고 있습니다')
+})
+
+const keysOf = (n: ReturnType<typeof start>) => Object.keys((n.host.storage.get('notify.v1') as { sent: Record<string, number> }).sent)
+const [first, second] = hub().items
+/** The hub demo with only these of its decisions stale. */
+const staleOnly = (snapshot: Snapshot, ...uids: string[]): Snapshot => ({
+  ...snapshot,
+  signals: snapshot.signals.filter((s) => s.kind === 'stale-needs-you' && uids.includes(s.itemUid!)),
+})
+const asking = (snapshot: Snapshot, uid: string, eventId: string | null): Snapshot => ({
+  ...snapshot,
+  items: snapshot.items.map((i) => (i.uid === uid ? { ...i, question: eventId === null ? null : { ...first!.question!, eventId } } : i)),
+})
+const LATER = 60 * MINUTE
+
+test('#20 AC-3: a question is told of once, in one session and after a restart', async () => {
+  const n = start()
+  await n.notifier.check(hub(), settingsOf())
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(), settingsOf())
+  assert.equal(n.shown().length, 1)
+  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [`${first!.uid}:${first!.question!.eventId}`]: T0 } })
+
+  const again = start(n.host.storage.get('notify.v1'))
+  await again.clock.advance(LATER)
+  await again.notifier.check(hub(), settingsOf())
+  assert.deepEqual(again.shown(), [])
+})
+
+test('#20 AC-3: a new question of the same item is told of again, and so is one that has no question yet', async () => {
+  const n = start()
+  for (const eventId of [null, 'ev_new', null, 'ev_newer', 'ev_new']) {
+    await n.notifier.check(asking(hub(), first!.uid, eventId), settingsOf())
+    await n.clock.advance(LATER)
+  }
+  assert.equal(n.shown().length, 3)
+  assert.deepEqual(keysOf(n), [`${first!.uid}:no-question`, `${first!.uid}:ev_new`, `${first!.uid}:ev_newer`])
+})
+
+test('#20 AC-3: only what was not told yet is counted', async () => {
+  const n = start()
+  await n.notifier.check(hub(), settingsOf())
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(0, 14), settingsOf())
+  assert.equal(n.shown()[1]!.body, 'bot-a의 결정이 14분 넘게 기다리고 있습니다')
 })
