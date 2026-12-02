@@ -28,6 +28,8 @@ type MountOptions = {
 }
 
 let lastClock: FakeClock | undefined
+/** Lets go of whatever a test still holds, so a failed one does not keep deactivate waiting. */
+let letGo: (() => void) | undefined
 
 async function mount(options: MountOptions = {}): Promise<Mounted> {
   const clock = (lastClock = createFakeClock(T0))
@@ -48,6 +50,8 @@ async function mount(options: MountOptions = {}): Promise<Mounted> {
 afterEach(async () => {
   // A test that failed mid-read leaves one waiting on its clock: let it finish, or deactivate never does.
   const stopping = deactivate().catch(() => undefined)
+  letGo?.()
+  letGo = undefined
   await lastClock?.advance(MINUTE)
   await stopping
   setWorkerDeps(null)
@@ -342,6 +346,11 @@ test('AC-6: relation updates run one at a time, each on the reads of its moment,
   list.result.bots = everyone.filter((b) => b.name !== 'bot-e')
   const [from, to] = everyone.map((b) => b.id)
   const gates: (() => void)[] = []
+  let held = true
+  letGo = () => {
+    held = false
+    gates.forEach((open) => open())
+  }
   const given: { raw: RawInput; then: RawInput }[] = []
   let running = 0
   let relations: Relations | null = null
@@ -351,7 +360,7 @@ test('AC-6: relation updates run one at a time, each on the reads of its moment,
       async update(raw, now) {
         given.push({ raw, then: structuredClone(raw) })
         assert.equal(++running, 1, 'one at a time')
-        await new Promise<void>((resolve) => gates.push(resolve))
+        await new Promise<void>((resolve) => (held ? gates.push(resolve) : resolve()))
         running--
         relations = { edges: [{ from, to, kind: 'delegates', score: gates.length, mutual: false, primary: true, lastAt: now }], structure: 'hub' }
       },
@@ -401,6 +410,7 @@ test('AC-6: a relation update that fails is logged and the worker goes on', asyn
 
 test('AC-6: an update that ends while the demo shows leaves the demo as it is', async () => {
   const gate = Promise.withResolvers<void>()
+  letGo = gate.resolve
   let updates = 0
   const m = await mount({
     relations: fakeRelations({
@@ -511,6 +521,7 @@ test('AC-8: deactivate waits for the read going on, stops every timer, saves, th
 test('AC-8: deactivate waits for the relation update going on, then saves the layout and the relations, then disposes', async () => {
   const order: string[] = []
   const gate = Promise.withResolvers<void>()
+  letGo = gate.resolve
   const m = await mount({
     relations: fakeRelations({
       async update() {
@@ -518,6 +529,7 @@ test('AC-8: deactivate waits for the relation update going on, then saves the la
         await gate.promise
         order.push('updated')
       },
+      current: () => ({ relations: { edges: [], structure: order.includes('updated') ? 'mixed' : 'flat' } }),
       flush: async () => void order.push(`flush, handlers ${m.host.registered() > 0 ? 'still there' : 'gone'}`),
       dispose: () => void order.push('dispose'),
     }),
