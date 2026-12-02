@@ -59,6 +59,23 @@ Orca가 설치할 때 물어보는 권한은 여섯 가지입니다.
 
 `src/`에 쓰기 명령이나 `orca-reader.ts` 밖의 프로세스 실행이 들어가면 `test/write-commands.spec.ts`가 실패합니다.
 
+## 설정
+
+아무것도 정하지 않아도 동작합니다.
+
+| 설정 | 기본 | 범위 | 뜻 |
+|---|---|---|---|
+| `language` | `ko` | `ko`, `en`, `auto` | 화면 언어. `auto`는 패널에서 Orca 화면 언어를, 상태바와 알림에서 worker의 로캘을 따름 |
+| `visibleSeconds` | `20` | 15~120 | 패널이 보일 때 읽는 간격(초). 변화가 없으면 60초까지 늘어남 |
+| `backgroundSeconds` | `60` | 0~600 | 패널이 안 보일 때 읽는 간격(초). 0이면 읽지 않고, 1~59는 60으로 봄 |
+| `staleNeedsYouMinutes` | `30` | 5~1440 | 결정 대기를 "오래됨"으로 보는 기준(분) |
+| `notifyStaleDecisions` | `false` | — | 기준을 넘긴 결정을 알림으로 알려 줌 |
+| `correlateItems` | `false` | — | 같은 일로 보이는 항목을 칩으로 이어 보여 줌 |
+| `animations` | `system` | `system`, `off` | `system`은 운영체제의 움직임 줄이기 설정을 따르고, `off`는 늘 끔 |
+| `demoData` | `false` | — | 가짜 데이터만 보여 줌. 데이터를 읽는 `orca` 명령을 부르지 않음 |
+| `orcaCli` | 비움 | — | `orca` 실행 파일의 절대 경로. 특이한 곳에 있을 때만 |
+| `orcaDataDir` | 비움 | — | Windows에서 `APPDATA`로 쓸 절대 경로. 기본 추정이 틀릴 때만 |
+
 ## 구조
 
 - `package.json`이 없습니다. 의존성도, 설치 스크립트도, 빌드 단계도 없습니다.

@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import { commandArgs, type Query } from '../src/reader/allowlist.ts'
 import { readRepoFile } from './guards.ts'
 
-type Manifest = { capabilities: { kind: string }[] }
+type Setting = { key: string; default: string | number | boolean; enum?: string[]; minimum?: number; maximum?: number }
+type Manifest = { capabilities: { kind: string }[]; contributes: { settings: Setting[] } }
 
 const readme = readRepoFile('README.md').replaceAll('\r\n', '\n')
 const manifest = JSON.parse(readRepoFile('orca-plugin.json')) as Manifest
@@ -93,6 +94,20 @@ function commandProblems(markdown: string): string[] {
   return differences(rows.map(([command]) => command), allowedCommands.map(code))
 }
 
+/** The key, default and range cells of a setting. */
+function writtenSetting({ key, default: value, enum: words, minimum, maximum }: Setting): string {
+  const range = words?.map(code).join(', ') ?? (minimum === undefined ? '—' : `${minimum}~${maximum}`)
+  return [code(key), value === '' ? '비움' : code(String(value)), range].join(' | ')
+}
+
+function settingProblems(markdown: string): string[] {
+  const rows = tableRows(markdown, '| 설정 | 기본 | 범위 | 뜻 |')
+  return [
+    ...differences(rows.map((cells) => cells.slice(0, 3).join(' | ')), manifest.contributes.settings.map(writtenSetting)),
+    ...rows.filter((cells) => !cells[3]).map(([key]) => `empty cell: ${key}`),
+  ]
+}
+
 /** `markdown` with `from`, which is in it exactly once, replaced. */
 function edited(markdown: string, from: string | RegExp, to: string): string {
   assert.equal(markdown.split(from).length, 2, `${from} is in README.md once`)
@@ -139,4 +154,22 @@ test('a command left out, made up or written with other arguments is found', () 
     ['worker-list [--limit <1-100>]', 'worker-list [--limit <0-100>]'],
   ]
   for (const [from, to] of changed) assert.equal(problemsWith(from, to).length, 2, `${from} → ${to}`)
+})
+
+test('the README settings table is the manifest settings, with their defaults and ranges', () => {
+  assert.equal(manifest.contributes.settings.length, 10)
+  assert.deepEqual(settingProblems(readme), [])
+})
+
+test('a setting left out, made up, not explained or written with another default or range is found', () => {
+  const problemsWith = (from: string | RegExp, to: string) => settingProblems(edited(readme, from, to))
+  assert.deepEqual(problemsWith(/^\| `demoData` .*\n/m, ''), ['missing: `demoData` | `false` | —'])
+  assert.deepEqual(problemsWith(/^(?=\| `demoData` )/m, '| `demo` | `false` | — | x |\n'), ['unknown: `demo` | `false` | —'])
+  assert.deepEqual(problemsWith(/^\| `demoData` .*\n/m, '| `demoData` | `false` | — | |\n'), ['empty cell: `demoData`'])
+  assert.deepEqual(problemsWith('| `visibleSeconds` | `20` |', '| `visibleSeconds` | `30` |'), [
+    'missing: `visibleSeconds` | `20` | 15~120',
+    'unknown: `visibleSeconds` | `30` | 15~120',
+  ])
+  assert.equal(problemsWith('| 15~120 |', '| 10~120 |').length, 2)
+  assert.equal(problemsWith('| `ko`, `en`, `auto` |', '| `ko`, `en` |').length, 2)
 })
