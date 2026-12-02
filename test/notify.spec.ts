@@ -221,3 +221,69 @@ test('#20 AC-2: the ten minutes go on over a restart, from the latest time that 
   await n.notifier.check(hub(), settingsOf())
   assert.equal(n.shown().length, 1)
 })
+
+/** A snapshot with this many stale decisions, `item-0000` first. */
+function manyStale(count: number): Snapshot {
+  const base = hub()
+  const signal = base.signals.find((s) => s.kind === 'stale-needs-you')!
+  const ids = Array.from({ length: count }, (_, i) => `item-${String(i).padStart(4, '0')}`)
+  return {
+    ...base,
+    items: ids.map((uid) => ({ ...first!, uid })),
+    signals: ids.map((itemUid) => ({ ...signal, itemUid })),
+  }
+}
+
+test('#20 AC-3: notify.v1 keeps 500 keys: the oldest go first, of the same time the first by key', async () => {
+  const stored = Object.fromEntries(Array.from({ length: 499 }, (_, i) => [`old-${String(i).padStart(3, '0')}`, T0 - LATER]))
+  const n = start({ schema: 1, sent: { ...stored, newest: T0 - LATER + 1 } })
+  await n.notifier.check(hub(), settingsOf())
+  const kept = keysOf(n)
+  assert.equal(kept.length, 500)
+  assert.deepEqual([kept.includes('old-000'), kept.includes('old-001'), kept.includes('newest')], [false, true, true])
+  assert.ok(kept.includes(`${first!.uid}:${first!.question!.eventId}`))
+
+  const m = start()
+  await m.notifier.check(manyStale(503), settingsOf())
+  const keys = keysOf(m).sort()
+  assert.deepEqual([keys.length, keys[0]!.split(':')[0]], [500, 'item-0003'])
+  assert.ok(m.shown()[0]!.body.startsWith('결정 503건'))
+})
+
+test('#20 AC-3: more than 500 stale decisions at once are told of once each while the worker runs', async () => {
+  const n = start()
+  await n.notifier.check(manyStale(503), settingsOf())
+  await n.clock.advance(LATER)
+  await n.notifier.check(manyStale(503), settingsOf())
+  assert.equal(n.shown().length, 1)
+
+  const again = start(n.host.storage.get('notify.v1'))
+  await again.clock.advance(LATER)
+  await again.notifier.check(manyStale(503), settingsOf())
+  assert.ok(again.shown()[0]!.body.startsWith('결정 3건'), 'the three that were not kept')
+})
+
+test('#20 AC-3: a stored value that is not one of ours is started over from empty', async () => {
+  const key = `${first!.uid}:${first!.question!.eventId}`
+  const broken: unknown[] = [
+    null, 'x', 7, [], {}, { schema: 1 }, { schema: 1, sent: null }, { schema: 1, sent: [T0] }, { schema: '1', sent: { [key]: T0 - LATER } },
+    { schema: 0, sent: { [key]: T0 - LATER } }, { sent: { [key]: T0 - LATER } }, { schema: 1, sent: { [key]: '1' } },
+    { schema: 1, sent: { [key]: T0 - LATER, other: null } },
+  ]
+  for (const value of broken) {
+    const n = start(value)
+    await n.notifier.check(hub(), settingsOf())
+    assert.equal(n.shown().length, 1, JSON.stringify(value))
+    assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [key]: T0 } }, JSON.stringify(value))
+  }
+})
+
+test('#20 AC-3: a value of a newer schema stays as it is; the session keeps its own', async () => {
+  const newer = { schema: 2, sent: { something: 'else' } }
+  const n = start(newer)
+  await n.notifier.check(hub(), settingsOf())
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(), settingsOf())
+  assert.equal(n.shown().length, 1)
+  assert.deepEqual(n.host.storage.get('notify.v1'), newer)
+})

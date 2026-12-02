@@ -8,6 +8,7 @@ import type { WorkerSettings } from './settings.ts'
 import { t } from './shared/i18n/index.ts'
 
 export const NOTIFY_STORAGE_KEY = 'notify.v1'
+export const MAX_NOTIFY_KEYS = 500
 export const COOLDOWN_MS = 10 * 60_000
 const MAX_NAMED_BOTS = 3
 
@@ -36,9 +37,24 @@ export const notifyKey = (item: Item): string => `${item.uid}:${item.question?.e
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-function parseSent(value: unknown): Sent {
-  if (!isRecord(value) || !isRecord(value.sent)) return new Map()
-  return new Map(Object.entries(value.sent) as [string, number][])
+const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** What is stored; `newer` was written by a later version and must not be written over. */
+type Stored = 'newer' | Sent
+
+function parseStored(value: unknown): Stored {
+  if (!isRecord(value)) return new Map()
+  if (typeof value.schema === 'number' && value.schema > 1) return 'newer'
+  if (value.schema !== 1 || !isRecord(value.sent)) return new Map()
+  const entries = Object.entries(value.sent)
+  return entries.every((e): e is [string, number] => isTime(e[1])) ? new Map(entries) : new Map()
+}
+
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
+
+function toStored(sent: Sent) {
+  const newest = [...sent].sort(([a, atA], [b, atB]) => atA - atB || byText(a, b)).slice(-MAX_NOTIFY_KEYS)
+  return { schema: 1, sent: Object.fromEntries(newest) }
 }
 
 export function staleDecisions(snapshot: Snapshot, staleNeedsYouMinutes: number): StaleDecision[] {
@@ -63,10 +79,13 @@ export function notificationOf(decisions: readonly StaleDecision[], bots: Snapsh
 
 export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier {
   let sent: Sent | null = null
+  let mayWrite = false
   let lastSentAt = -Infinity
 
   async function load(): Promise<Sent> {
-    const stored = parseSent(await storage.get(NOTIFY_STORAGE_KEY))
+    const stored = parseStored(await storage.get(NOTIFY_STORAGE_KEY))
+    if (stored === 'newer') return new Map()
+    mayWrite = true
     const now = clock.now()
     for (const at of stored.values()) if (at <= now) lastSentAt = Math.max(lastSentAt, at)
     return stored
@@ -85,7 +104,7 @@ export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier
       await host.call('notifications.show', notificationOf(untold, snapshot.bots))
       lastSentAt = now
       for (const { item } of untold) told.set(notifyKey(item), now)
-      await storage.set(NOTIFY_STORAGE_KEY, { schema: 1, sent: Object.fromEntries(told) })
+      if (mayWrite) await storage.set(NOTIFY_STORAGE_KEY, toStored(told))
     },
   }
 }
