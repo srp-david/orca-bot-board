@@ -1,5 +1,6 @@
 // Panel requests (docs/design.md 9): each one checks its input at the boundary, does its one thing
 // and answers with plain JSON. A bad input is `invalid_params`, and nothing has happened by then.
+import { isAvatarKey } from './avatars.ts'
 import { isValidBotId, type Layout } from './board/layout.ts'
 import type { How, NavigateTarget } from './navigate.ts'
 import type { Snapshot } from './protocol.ts'
@@ -105,4 +106,39 @@ export async function handleNavigate(input: unknown, deps: NavigateDeps): Promis
   const { target } = fieldsOf(input, ['target'], false)
   const { how } = await deps.go(navigateTargetOf(target))
   return toJson({ how })
+}
+
+const MAX_AVATAR_KEYS = 8
+
+/** Design 9: a request's answer is at most 1 MiB. */
+const MAX_ANSWER_BYTES = 1024 * 1024
+
+export type AvatarGetDeps = { get(keys: readonly string[]): Promise<Record<string, string | null>> }
+
+/**
+ * `avatar.get { keys }` → `{ avatars }`. A picture that cannot fit the answer on its own is null.
+ * From the first key that does not fit beside the ones before it, keys are left out, to be asked for
+ * again; the first key is always answered.
+ */
+export async function handleAvatarGet(input: unknown, deps: AvatarGetDeps): Promise<{ avatars: Record<string, string | null> }> {
+  const { keys } = fieldsOf(input, ['keys'], false)
+  if (!Array.isArray(keys) || keys.length > MAX_AVATAR_KEYS) throw invalid('keys is not a list of at most 8')
+  const asked = [...keys] as unknown[]
+  if (!asked.every(isAvatarKey)) throw invalid('a key is not a mascot or an upload')
+  const pictures = await deps.get(asked)
+
+  const bytesOf = (avatars: Record<string, string | null>) => new TextEncoder().encode(JSON.stringify({ avatars })).length
+  const empty = bytesOf({})
+  const avatars: Record<string, string | null> = {}
+  let size = empty
+  for (const key of new Set(asked)) {
+    let picture = pictures[key] ?? null
+    if (bytesOf({ [key]: picture }) > MAX_ANSWER_BYTES) picture = null
+    const comma = size === empty ? 0 : 1
+    const added = bytesOf({ [key]: picture }) - empty + comma
+    if (size + added > MAX_ANSWER_BYTES) break
+    avatars[key] = picture
+    size += added
+  }
+  return toJson({ avatars })
 }

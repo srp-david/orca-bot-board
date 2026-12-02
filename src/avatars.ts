@@ -91,6 +91,14 @@ function installedMascotDirs(platform: NodeJS.Platform, env: Env, home: string, 
 const MASCOT = /^mascot:([A-Z][0-9])$/
 const UPLOAD = /^upload:([A-Za-z0-9_-]{1,64})$/
 
+const UPLOAD_KEY = /^upload:([^:]+):[A-Za-z0-9_-]{1,64}$/
+
+export function isAvatarKey(key: unknown): key is string {
+  if (typeof key !== 'string') return false
+  const botId = UPLOAD_KEY.exec(key)?.[1]
+  return MASCOT.test(key) || (botId !== undefined && isValidBotId(botId))
+}
+
 const CONTROL = /[\u0000-\u001F\u007F-\u009F]/
 const NOT_DISPLAY_TEXT = /[/\\:<>"']/
 
