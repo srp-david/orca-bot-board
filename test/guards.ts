@@ -207,18 +207,18 @@ const CSS_COLOR_RULES: Rule[] = [
   { rule: 'named color', pattern: new RegExp(`(?<![\\w-])(?:${NAMED_COLORS.replaceAll(' ', '|')})(?![\\w-])`, 'gi') },
 ]
 
-const blank = (text: string) => text.replace(/[^\n]/g, ' ')
+const blankKeepingOffsets = (text: string) => text.replace(/[^\n]/g, ' ')
 
 const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
 const CSS_STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
 
 function cssPieces(css: string): { start: number; text: string; end: string }[] {
-  const masked = css.replace(CSS_COMMENT, blank).replace(CSS_STRING, blank)
+  const masked = css.replace(CSS_COMMENT, blankKeepingOffsets).replace(CSS_STRING, blankKeepingOffsets)
   return Array.from(masked.matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
 }
 
 function onlyValues(css: string): string {
-  const out = [...blank(css)]
+  const out = [...blankKeepingOffsets(css)]
   for (const { start, text, end } of cssPieces(css)) {
     const colon = text.indexOf(':')
     if (end === '{' || colon < 0) continue
@@ -228,7 +228,7 @@ function onlyValues(css: string): string {
 }
 
 function onlyStyles(html: string): string {
-  let out = blank(html)
+  let out = blankKeepingOffsets(html)
   const keep = (start: number, text: string) => {
     out = out.slice(0, start) + text + out.slice(start + text.length)
   }
