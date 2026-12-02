@@ -1,4 +1,5 @@
 // The panel's state and what its views show (docs/design.md 3, 5.4, 11). No DOM here.
+import type { Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
 
 export type Tab = 'decisions' | 'board' | 'flows'
 export const TABS: readonly Tab[] = ['decisions', 'board', 'flows']
@@ -22,23 +23,66 @@ export type BoardFilter =
 
 export type ScoreTarget = { kind: 'needsYou' } | NonNullable<BoardFilter>
 
+export type PanelSettings = { language: 'ko' | 'en' | 'auto'; animations: 'system' | 'off'; visibleSeconds: number }
+
+export const DEFAULT_SETTINGS: PanelSettings = { language: 'ko', animations: 'system', visibleSeconds: 20 }
+
+/** `starting`: no answer yet, and no failure either. `waiting`: the worker could not be reached. */
+export type Connection = 'starting' | 'connected' | 'waiting'
+
 export type PanelState = {
+  connection: Connection
+  snapshot: Snapshot | null
+  settings: PanelSettings
   ui: UiState
   boardFilter: BoardFilter
+  /** A layout edit (#15) that could not be saved. */
+  saveFailed: boolean
+  /** When the panel first saw each source that is failing now fail. */
+  firstFailedAt: Partial<Record<SourceKind, number>>
 }
 
 export type PanelEvent =
+  | { type: 'connected' }
+  | { type: 'lost' }
+  | { type: 'snapshot.received'; snapshot: Snapshot; at: number }
+  | { type: 'settings.changed'; settings: PanelSettings }
+  | { type: 'save.changed'; failed: boolean }
   | { type: 'ui.restored'; ui: UiState }
   | { type: 'tab.selected'; tab: Tab }
   | { type: 'score.picked'; target: ScoreTarget }
   | { type: 'filter.cleared' }
 
 export function initialState(): PanelState {
-  return { ui: DEFAULT_UI, boardFilter: null }
+  return {
+    connection: 'starting',
+    snapshot: null,
+    settings: DEFAULT_SETTINGS,
+    ui: DEFAULT_UI,
+    boardFilter: null,
+    saveFailed: false,
+    firstFailedAt: {},
+  }
 }
 
 export function reduce(state: PanelState, event: PanelEvent): PanelState {
   switch (event.type) {
+    case 'connected':
+      return { ...state, connection: 'connected' }
+    case 'lost':
+      return { ...state, connection: 'waiting' }
+    case 'snapshot.received':
+      return {
+        ...state,
+        snapshot: event.snapshot,
+        firstFailedAt: Object.fromEntries(
+          event.snapshot.sources.filter(isFailing).map((s) => [s.source, state.firstFailedAt[s.source] ?? event.at]),
+        ),
+      }
+    case 'settings.changed':
+      return { ...state, settings: event.settings }
+    case 'save.changed':
+      return { ...state, saveFailed: event.failed }
     case 'ui.restored':
       return { ...state, ui: { ...event.ui, ...changedFromDefault(state.ui) } }
     case 'tab.selected':
@@ -54,6 +98,33 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
 
 function changedFromDefault(ui: UiState): Partial<UiState> {
   return Object.fromEntries(Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState]))
+}
+
+// --- The quiet header line --------------------------------------------------------------------
+
+export type Notice =
+  | { kind: 'waiting' }
+  | { kind: 'cliNotFound' }
+  | { kind: 'runtimeUnavailable' }
+  | { kind: 'saveFailed' }
+  | { kind: 'source'; source: SourceKind; forMs: number }
+
+const isFailing = (s: SourceStatus): boolean => !s.ok && s.error !== null
+
+/** The one line worth showing (design 11), most important first; null keeps the header quiet. */
+export function headerNotice(state: PanelState, now: number): Notice | null {
+  if (state.connection === 'waiting') return { kind: 'waiting' }
+  const failing = (state.snapshot?.sources ?? []).filter(isFailing)
+  const anyWith = (code: string) => failing.some((s) => s.error?.code === code)
+  if (anyWith('not_found')) return { kind: 'cliNotFound' }
+  if (anyWith('runtime_unavailable')) return { kind: 'runtimeUnavailable' }
+  if (state.saveFailed) return { kind: 'saveFailed' }
+  const allowedMs = state.settings.visibleSeconds * 2 * 1000
+  for (const { source, lastOkAt } of failing) {
+    const forMs = now - (lastOkAt ?? state.firstFailedAt[source] ?? now)
+    if (forMs > allowedMs) return { kind: 'source', source, forMs }
+  }
+  return null
 }
 
 // --- ui.v1 ------------------------------------------------------------------------------------
