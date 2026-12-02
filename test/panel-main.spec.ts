@@ -898,6 +898,38 @@ test('#9 AC-6: pictures that could not be fetched are not asked for until the ne
   assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG')[0]!.src, PICTURE)
 })
 
+test('#9 AC-6: pictures of decisions are asked for only while the decisions are shown, and at once when they are again', async () => {
+  const p = await open({
+    snapshot: withAvatars(1, ['mascot:A1']),
+    answers: { 'avatar.get': (input) => ({ avatars: Object.fromEntries((input as { keys: string[] }).keys.map((key) => [key, PICTURE])) }) },
+  })
+  const asked = () => p.named('avatar.get').map((r) => (r.args[0] as { keys: string[] }).keys)
+  const [decisionsTab, ...others] = p.root.byRole('tab')
+  assert.deepEqual(asked(), [['mascot:A1']])
+  for (const [i, tab] of others.entries()) {
+    tab.click()
+    p.worker.snapshot = withAvatars(i + 2, ['mascot:B1'])
+    await p.post('snapshot.changed', { rev: i + 2 })
+    await p.clock.advance(60 * SECOND)
+    assert.deepEqual(asked(), [['mascot:A1']], 'nothing for a tab that is not shown')
+  }
+  decisionsTab.click()
+  await p.clock.advance(0)
+  assert.deepEqual(asked(), [['mascot:A1'], ['mascot:B1']])
+  assert.equal(avatarOf(p).all((el) => el.tagName === 'IMG')[0]!.src, PICTURE)
+  decisionsTab.click()
+  await p.clock.advance(60 * SECOND)
+  assert.equal(asked().length, 2)
+})
+
+test('#9 AC-6: a stored tab other than the decisions asks for no picture of them', async () => {
+  const p = await open({ ui: { ...UI, tab: 'board' }, snapshot: withAvatars(1, ['mascot:A1']) })
+  p.worker.snapshot = withAvatars(2, ['mascot:B1'])
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.shownPanel().id, 'panel-board')
+  assert.deepEqual(p.named('avatar.get'), [])
+})
+
 test('#9: pictures that come back after the panel was closed draw nothing', async () => {
   let answerPictures: (answer: unknown) => void = () => undefined
   const p = await open({

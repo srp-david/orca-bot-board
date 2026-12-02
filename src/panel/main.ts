@@ -80,11 +80,13 @@ export function bootPanel(env: PanelEnv): Panel {
     const asStored = event.type === 'ui.restored' && state.ui === event.ui
     const chosen = state.ui !== before.ui || state.dirtyUiFields !== before.dirtyUiFields
     if (chosen && !asStored) keepUi()
-    if (event.type === 'snapshot.received') void loadAvatars(event.snapshot)
+    if (event.type === 'snapshot.received' || state.ui.tab !== before.ui.tab) void loadAvatars()
     render()
   }
 
-  async function loadAvatars({ bots, items }: Snapshot) {
+  async function loadAvatars() {
+    if (state.ui.tab !== 'decisions' || state.snapshot === null) return
+    const { bots, items } = state.snapshot
     const asking = new Set(items.filter((i) => i.status === 'needs_you').map((i) => i.botId))
     avatars.prune(new Set(bots.flatMap((b) => b.avatarKey ?? [])))
     const changed = await avatars.ensure(bots.filter((b) => asking.has(b.id)).flatMap((b) => b.avatarKey ?? []))
