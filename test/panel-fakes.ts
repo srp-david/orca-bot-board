@@ -1,3 +1,27 @@
+import { readFileSync } from 'node:fs'
+import { createEmptyLayout, resolveBoard, type BoardView } from '../src/board/layout.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { expectedPath, loadRaw, type Scenario } from './snapshot-fixtures.ts'
+
+/** The five structures of docs/design.md 6.1. */
+export const STRUCTURES = ['flat', 'hub', 'layered', 'mesh', 'isolated'] as const satisfies readonly Scenario[]
+
+/** A demo scenario's Snapshot with the relations the worker infers from it, as the automatic layout shows it. */
+export function demoBoard(scenario: Scenario): { snapshot: Snapshot; view: BoardView; id(name: string): string } {
+  const { raw, baseTime } = loadRaw(scenario)
+  const read = JSON.parse(readFileSync(expectedPath(scenario), 'utf8')) as Snapshot
+  const ids = read.bots.map((b) => b.id)
+  const graph = infer(ingest(emptyRelationsState(), evidenceFrom(raw), baseTime), ids, baseTime)
+  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
+  for (const e of graph.edges) if (e.primary) parent[e.to] = e.from
+  return {
+    snapshot: { ...read, graph },
+    view: resolveBoard({ bots: ids, parent, edges: graph.edges }, createEmptyLayout(), baseTime),
+    id: (name) => read.bots.find((b) => b.name === name)!.id,
+  }
+}
+
 type Listener = (event: FakeEvent) => void
 export type FakeEvent = { type: string; key?: string; preventDefault(): void; defaultPrevented: boolean }
 
