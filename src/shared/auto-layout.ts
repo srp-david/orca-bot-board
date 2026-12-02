@@ -93,10 +93,10 @@ const FULL_INDENT_DEPTH = 6
 const DEEP_INDENT = 6
 /** A step in stops where a bot would have less room than this. */
 const MIN_ROW_WIDTH = 140
-/** Below this a bot's line of times takes two lines, so it is taller. */
+/** Below this a bot's badges and its times take two lines each, so it is taller. */
 export const WIDE_NODE_WIDTH = 210
 const WIDE_NODE_HEIGHT = 62
-const TALL_NODE_HEIGHT = 84
+const TALL_NODE_HEIGHT = 102
 
 const nodeHeight = (width: number) => (width >= WIDE_NODE_WIDTH ? WIDE_NODE_HEIGHT : TALL_NODE_HEIGHT)
 

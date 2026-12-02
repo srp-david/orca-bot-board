@@ -23,10 +23,10 @@ export type BotFacts = {
 const COUNTED_SIGNALS: readonly Signal['kind'][] = ['blocked-agent', 'failed-worker', 'failed-automation']
 
 export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
-  const agents = Map.groupBy(snapshot.agents, (a) => a.botId)
-  const items = Map.groupBy(snapshot.items, (i) => i.botId)
-  const automations = Map.groupBy(snapshot.automations, (a) => a.botId)
-  const unusual = Map.groupBy(snapshot.signals.filter((s) => !COUNTED_SIGNALS.includes(s.kind)), (s) => s.botId)
+  const agents = byBot(snapshot.agents)
+  const items = byBot(snapshot.items)
+  const automations = byBot(snapshot.automations)
+  const unusual = byBot(snapshot.signals.filter((s) => !COUNTED_SIGNALS.includes(s.kind)))
   return new Map(
     snapshot.bots.map((bot) => {
       const its = { agents: agents.get(bot.id) ?? [], items: items.get(bot.id) ?? [], automations: automations.get(bot.id) ?? [] }
@@ -38,6 +38,16 @@ export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
       return [bot.id, { bot, state, ...its, blocked, failed, unusual: unusual.get(bot.id)?.length ?? 0 }]
     }),
   )
+}
+
+function byBot<T extends { botId: string | null }>(things: readonly T[]): Map<string | null, T[]> {
+  const found = new Map<string | null, T[]>()
+  for (const thing of things) {
+    const those = found.get(thing.botId)
+    if (those === undefined) found.set(thing.botId, [thing])
+    else those.push(thing)
+  }
+  return found
 }
 
 function stateOf(bot: Bot, stuck: boolean): BotState {

@@ -18,7 +18,8 @@ export type NodeState = {
 
 export type BotNode = { el: HTMLElement; update(facts: BotFacts, state: NodeState): void }
 
-const BADGES = ['working', 'needsYou', 'blocked', 'failed', 'unusual'] as const
+/** What matters most first: a line too narrow for all of them shows the first ones. */
+const BADGES = ['needsYou', 'blocked', 'failed', 'working', 'unusual'] as const
 const GLYPHS: Record<(typeof BADGES)[number], string> = { working: '▶', needsYou: '?', blocked: '!', failed: '✕', unusual: '⚠' }
 
 export function createBotNode(document: Document, botId: string, actions: NodeActions): BotNode {

@@ -73,6 +73,13 @@ for (const scenario of STRUCTURES) {
   }
 }
 
+test('every structure fits at every width a panel may have', () => {
+  for (const scenario of STRUCTURES) {
+    const { view, snapshot } = demoBoard(scenario)
+    for (let width = 200; width <= 640; width += 4) assertFits(layoutNarrow(view, snapshot.bots, { width }), width)
+  }
+})
+
 test('a tree is one bot a row, children right under their parent, one step further in', () => {
   const { view, snapshot, id } = demoBoard('layered')
   const result = layoutNarrow(view, snapshot.bots, { width: 300 })

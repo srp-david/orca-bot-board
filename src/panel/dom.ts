@@ -46,7 +46,7 @@ export function svgElement<K extends keyof SVGElementTagNameMap>(
 /** Makes `children` the children of `parent`. One that stands right is not moved: moving loses its focus. */
 export function setChildren(parent: Element, children: readonly Element[]): void {
   const kept = new Set(children)
-  for (const child of [...parent.children]) if (!kept.has(child)) child.remove()
+  for (const child of Array.from(parent.children)) if (!kept.has(child)) child.remove()
   for (const [i, child] of children.entries()) {
     if (parent.children[i] !== child) parent.insertBefore(child, parent.children[i] ?? null)
   }
