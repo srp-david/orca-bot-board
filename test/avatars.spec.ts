@@ -135,9 +135,7 @@ test('AC-5: a bot.json that is missing, broken, unreadable, too large or not a p
   const padded = (bytes: number) => good + ' '.repeat(bytes - good.length)
   assert.deepEqual(await metaOf(padded(64 * 1024)), { avatarKey: 'mascot:A1' })
   assert.deepEqual(await metaOf(padded(64 * 1024 + 1)), NONE)
-  for (const entry of [{ denied: true }, { dir: true }, { link: `${HOME}/real.json` }] as Entry[]) {
-    assert.deepEqual(await metaOf('', entry), NONE, JSON.stringify(entry))
-  }
+  for (const entry of [{ denied: true }, { dir: true }] as Entry[]) assert.deepEqual(await metaOf('', entry), NONE, JSON.stringify(entry))
   assert.deepEqual(await metaOf('', { text: good, realpath: '/demo/elsewhere/bot.json' }), NONE)
 })
 
@@ -319,6 +317,35 @@ test('AC-2: an avatar.png that is too large, not a PNG, a link, not a plain file
   ]
   for (const entry of bad) assert.equal(await uploadOf({ 'avatar.png': entry }, { '/demo/x.png': { text } }), null, JSON.stringify(entry).slice(0, 80))
   assert.equal(await uploadOf({}), null, 'no avatar.png')
+})
+
+test('AC-2: a link is not read even when it points inside its own folder', async () => {
+  const { fs } = fakeFs('linux', {
+    '/demo/a/bot.json': { link: '/demo/a/real.json' }, '/demo/a/real.json': botJson('mascot:A1'),
+    '/demo/b/bot.json': botJson('upload:v1', OTHER), '/demo/b/avatar.png': { link: '/demo/b/real.png' }, '/demo/b/real.png': { text: png() },
+    [`${DIR}/A1-01234567.svg`]: { link: `${DIR}/real.svg` }, [`${DIR}/real.svg`]: { text: SAFE_SVG },
+  })
+  const store = storeOn('linux', fs, [DIR])
+  await store.sync(rawWith({ [BOT]: ['/demo/a'], [OTHER]: ['/demo/b'] }))
+  const key = upload('v1', OTHER)
+  assert.deepEqual([...store.current()], [[BOT, NONE], [OTHER, { avatarKey: key }]])
+  assert.deepEqual(await store.get(['mascot:A1', key]), { 'mascot:A1': null, [key]: null })
+})
+
+test('AC-2: a file that is too large is not loaded', async () => {
+  const { fs } = fakeFs('linux', {
+    '/demo/a/bot.json': { text: ' '.repeat(64 * 1024 + 1) }, [`${DIR}/A1-01234567.svg`]: { text: ' '.repeat(64 * 1024 + 1) },
+    '/demo/b/bot.json': botJson('upload:v1', OTHER), '/demo/b/avatar.png': { text: png(2 * 1024 * 1024 + 1) },
+  })
+  const loaded: string[] = []
+  const readFile = (p: string) => {
+    loaded.push(p)
+    return fs.readFile(p)
+  }
+  const store = storeOn('linux', { ...fs, readFile }, [DIR])
+  await store.sync(rawWith({ [BOT]: ['/demo/a'], [OTHER]: ['/demo/b'] }))
+  await store.get(['mascot:A1', upload('v1', OTHER)])
+  assert.deepEqual(loaded, ['/demo/b/bot.json'])
 })
 
 test('AC-2: a bot folder that became a link after the sync is not read', async () => {

@@ -1525,10 +1525,12 @@ test('#16 AC-5: turning demo data on drops pictures on their way; turning it off
   await m.clock.advance(5 * MINUTE)
   assert.deepEqual([avatars.synced.length, avatars.asked.length], [syncs, asks])
   assert.ok((await snapshotOf(m)).bots.every((b) => b.avatarKey === null))
+  m.reader.failAll(true)
+  avatars.metas = { [HUB_IDS[0]!]: { avatarKey: 'mascot:B1' } }
   m.host.changeSettings({ demoData: false })
   await m.clock.advance(0)
-  assert.ok(avatars.synced.length > syncs)
-  assert.equal(avatarsOf(await snapshotOf(m))[0]![0], 'mascot:A1')
+  assert.equal(avatars.synced.length, syncs + 1)
+  assert.equal(avatarsOf(await snapshotOf(m))[0]![0], 'mascot:B1')
 })
 
 test('#16 AC-5: avatar.get refuses bad input as invalid_params without reading', async () => {
