@@ -388,7 +388,7 @@ test('when nothing else is left, signals go oldest first; a stale decision keeps
   assert.deepEqual(snap.signals.filter((s) => s.kind === 'stale-needs-you').map((s) => (baseTime - s.since) / MIN), [40, 39, 38, 37, 36, 35, 34, 33, 32, 31])
   const kept = snap.signals.filter((s) => s.kind === 'failed-automation').map((s) => (baseTime - s.since) / MIN)
   assert.ok(kept.length > 0 && kept.length < 6000, `kept ${kept.length}`)
-  assert.deepEqual(kept.toSorted((a, b) => a - b), Array.from(kept, (_, i) => i), 'the newest ones')
+  assert.deepEqual([...kept].sort((a, b) => a - b), Array.from(kept, (_, i) => i), 'the newest ones')
   assert.ok(snap.score.failed >= 6000)
   assert.ok(LIMIT - bytesOf(snap) < 400, 'no more is cut than needed')
 })

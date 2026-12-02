@@ -163,5 +163,5 @@ test('signals go by kind, then the oldest first, then by what they are about, wh
     'failed-worker wk-a', 'failed-worker wk-b', 'blocked-agent ag-a', 'blocked-agent ag-b', 'long-waiting w',
   ]
   assert.deepEqual(order(input), expected)
-  assert.deepEqual(order({ items: input.items.toReversed(), agents: input.agents.toReversed(), automations: input.automations.toReversed() }), expected)
+  assert.deepEqual(order({ items: [...input.items].reverse(), agents: [...input.agents].reverse(), automations: [...input.automations].reverse() }), expected)
 })
