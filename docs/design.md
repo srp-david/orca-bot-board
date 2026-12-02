@@ -317,7 +317,8 @@ type Snapshot = {
   agents: Agent[]             // 작업공간의 에이전트와 감독 작업자
   automations: Automation[]
   flows: Flow[]               // 최근 메일, 최신순
-  graph: { edges: Edge[] }    // 추론한 관계
+  graph: { edges: Edge[]      // 추론한 관계
+           structure: 'flat' | 'hub' | 'layered' | 'mesh' | 'mixed' }   // 구조 이름(6.3)
   signals: Signal[]           // 정체·이상
   score: Score
   truncated: { items: boolean; flows: boolean; agents: boolean; automations: boolean
@@ -388,6 +389,7 @@ type Edge = {
   kind: 'delegates' | 'asks'
   score: number               // 감쇠를 반영한 근거 점수
   mutual: boolean             // 반대 방향 근거도 비슷하게 있음
+  primary: boolean            // 주 계층 관계선(6.2). 나머지는 보조 관계선
   lastAt: number
 }
 
@@ -407,7 +409,15 @@ type SourceStatus = { source: SourceKind; ok: boolean; lastOkAt: number | null
 
 - 패널로 가는 글은 위 길이로 자릅니다. 결정 대기 질문만 전문을 보냅니다(결정에 필요하므로).
 - 프롬프트, 도구 입력, 터미널 미리보기, 자동화 프롬프트·사전 확인 명령, 로컬 경로는 패널로 보내지 않습니다.
-- `Snapshot` 전체가 800 KiB를 넘으면 `flows` → `agents` → `items`(Needs you 제외) 순으로 줄이고 `truncated`에 표시합니다. 패널↔worker 응답 한도는 1 MiB입니다.
+- `Snapshot` 전체가 800 KiB를 넘으면 들어갈 때까지 아래 순서로 줄입니다. `flows`·`agents`·`automations`·`items`·`questions`를 줄인 것은 `truncated`에 표시하고, 연결과 신호는 표시가 없습니다. 패널↔worker 응답 한도는 1 MiB입니다.
+  1. 항목 사이의 연결(6.6): 덜 확실한 것부터, 같으면 오래된 항목의 것부터. 양쪽 항목에서 함께 뺌
+  2. `flows`: 오래된 것부터
+  3. `agents`: 일하지 않는 것부터, 같으면 오래된 것부터
+  4. `automations`: 꺼진 것부터, 같으면 마지막 실행이 오래된 것부터
+  5. `items`(Needs you 제외): 오래된 것부터. 빠진 항목으로 가는 연결도 뺌
+  6. Needs you 질문: 오래된 항목부터 전문을 400자로 줄임. 항목과 선택지는 남김
+  7. 신호(오래된 결정 대기 제외): 오래된 것부터
+- 봇, Needs you 항목, 오래된 결정 대기 신호는 빼지 않습니다. 이것만으로 800 KiB를 넘으면 넘은 채로 보냅니다.
 
 ### 5.2 관계 근거 집계 (저장)
 
@@ -758,7 +768,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 | `layout.get` | — | `Layout`과 선택 필드 `saveState?: { worker: string, seq: number, rev: number, failed: boolean }` |
 | `layout.apply` | `{ baseRev, op }` | `{ layout }` (실패: `conflict`, `invalid_params`) |
 | `avatar.get` | `{ keys: string[] }` (8개까지) | `{ avatars: Record<string, string \| null> }` (data URI) |
-| `item.history` | `{ botId, number }` | `{ events: HistoryEvent[], more: boolean }` |
+| `item.history` | `{ botId, number }` | `{ events: HistoryEvent[], more: boolean, questionEventId?: string, questionText?: string, questionTruncated?: boolean }` |
 | `navigate` | `{ target }` | `{ how: 'terminal' \| 'workspace' \| 'none' }` |
 
 **알림 (worker → 패널)**
@@ -770,6 +780,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 | `refresh.progress` | `{ done, total }` — 새로고침 진행(8.4) |
 
 - `saveState`는 마지막 저장이 어떻게 끝났는지입니다. `failed`는 실패했는지, `rev`는 저장하려던 배치의 rev, `seq`는 나중 저장일수록 큰 수(아직 저장한 적이 없으면 0), `worker`는 답한 worker가 시작할 때 정한 임의 id입니다. `layout.changed`의 `saveFailed`(1이면 실패)·`saveSeq`·`saveWorker`도 같은 값이고, 저장하지 않고 배치만 바뀐 알림에는 없습니다. `seq`는 같은 worker 안에서만 비교합니다.
+- `item.history`의 `questionText`는 그 항목의 가장 새 질문 전문(4000자까지)이고 `questionEventId`는 그 질문의 이벤트 id입니다(`Item.question.eventId`와 같은 값, 스냅숏보다 새 질문일 수 있음). `questionTruncated`는 4000자에서 잘렸을 때만 있고 참입니다. 항목에 질문이 없으면 셋 다 없고, 그대로 보낼 수 없는 이벤트 id(경로가 섞였거나 256바이트 초과)는 뺍니다.
 - 스냅숏을 알림에 싣지 않는 이유는 알림 한도(256 KiB)가 응답 한도(1 MiB)보다 작기 때문입니다.
 - `navigate`의 `target`은 `{ kind: 'bot', botId }`, `{ kind: 'agent', key }` 둘뿐입니다. 패널은 경로나 터미널 id를 보내지 않습니다. worker가 자기가 가진 자료에서 찾습니다.
 - 입력은 worker가 모두 다시 검사합니다(타입, 길이, UUID 모양, 아는 id인지). 요청마다 받는 키 밖의 키(`__proto__`·`constructor`·`prototype` 포함), 틀린 타입, 길이 초과, 64 KiB를 넘는 입력은 `invalid_params`로 거절하고 아무것도 바꾸지 않습니다. `snapshot.get`은 `{ haveRev?: 0 이상 정수 }`만, `refresh.now`와 `layout.get`은 입력 없음이나 빈 객체만 받습니다.
@@ -783,8 +794,8 @@ Orca 플러그인 API로 할 수 있는 이동은 **작업공간 열기**와 **�
 |---|---|
 | 봇 노드, 결정 카드, 흐름의 봇 이름 | 봇의 홈 작업공간을 엶(`workspace.open`) |
 | 에이전트·작업자 줄 | 터미널이 있으면 그 터미널에 포커스(`terminal.focus`), 없거나 실패하면 그 작업공간을 엶 |
-| PR 링크 | 사용자의 확인을 거쳐 기본 브라우저로 엶(`shell.openExternal`, 누를 때만) |
 
+- 항목의 링크(PR·URL 등)는 패널에 보이지 않고 열지도 않습니다. `shell.openExternal`을 부르지 않습니다. 링크는 작업자 없는 In progress(6.5)와 연결 항목(6.6)을 판정하는 데만 씁니다.
 - 홈 작업공간은 `workspace.list`에서 봇 홈 경로와 같은 것을 찾습니다. 경로 비교는 운영체제에 맞게 정규화해서 합니다(Windows는 대소문자 무시, 구분자 통일).
 - 홈 작업공간은 경로가 완전히 같은 것만 씁니다. 같은 경로가 없거나 여럿이면 이동 버튼을 비활성으로 둡니다.
 - id로 맞추지 않습니다. 경로로 맞춘 32개 작업공간에서 `worktree ps`의 `worktreeId`(`<uuid>::<경로>`)는 `workspace.list`의 `id`와 폴더 6개 중 6개, Git worktree 26개 중 0개(`identity:wt2:local:<uuid>`)가 같았습니다. 같은 `worktree ps` 줄의 `address.worktree`는 Git worktree 26개 중 26개, 폴더 6개 중 5개가 같았습니다(ADR 0001 F13). 어느 키도 모든 작업공간에서 맞지 않으므로 경로로 찾고, `workspace.open`에는 `workspace.list`의 `id`를 넘깁니다.
@@ -867,7 +878,7 @@ plugin open <이 플러그인의 키> --panel board --json
 - 속성에 넣는 값은 worker가 만든 id와 고정 문자열뿐입니다.
 - 이미지는 `data:image/(png|svg+xml);base64,…` 모양만 `<img>`에 넣습니다. 그 밖의 URL은 넣지 않습니다.
 - 프레임은 Orca가 네트워크를 막아 둔 격리 프레임입니다. 플러그인 폴더, `data:`, `blob:` 밖의 자원은 받아지지 않습니다.
-- 외부 링크는 사용자가 눌렀을 때만 `shell.openExternal`로 열고, `https:`만 허용합니다.
+- 외부 링크를 열지 않습니다. `shell.openExternal`은 호스트 호출 허용 목록(12.1)에 없습니다.
 
 **아바타**
 

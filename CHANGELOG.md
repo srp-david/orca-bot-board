@@ -2,7 +2,7 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르고, 버전은 [유의적 버전](https://semver.org/lang/ko/)을 씁니다.
 
-## [0.1.0]
+## [0.1.0] - 미배포
 
 첫 버전입니다.
 
