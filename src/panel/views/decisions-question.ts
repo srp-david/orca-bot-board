@@ -15,9 +15,13 @@ export type QuestionText = { text: string; cut: Cut }
 const LONGEST = 4000
 const SHORTENED = 400
 
+/** A hidden path in an id stands for any path: two questions may have the same such id. */
+export const hasOwnId = ({ eventId }: Question): boolean => !eventId.includes('~')
+
 /** `someShortened`: the Snapshot cut some questions short. `answer` is the item's history, once it was read. */
-export function questionText({ eventId, text }: Question, someShortened: boolean, answer: ItemHistoryAnswer | null): QuestionText {
-  const read = answer?.questionEventId === eventId ? answer : null
+export function questionText(question: Question, someShortened: boolean, answer: ItemHistoryAnswer | null): QuestionText {
+  const { eventId, text } = question
+  const read = hasOwnId(question) && answer?.questionEventId === eventId ? answer : null
   const length = text.endsWith(ELLIPSIS) ? [...text].length : 0
   if (someShortened && length === SHORTENED) {
     if (read?.questionText === undefined) return { text, cut: 'shortened' }

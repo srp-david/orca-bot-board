@@ -2,6 +2,7 @@
 import type { HistoryEvent, Item, ItemHistoryAnswer } from '../../protocol.ts'
 import { t, timeAgo, type MessageKey } from '../../shared/i18n/index.ts'
 import { button, element, setText } from '../dom.ts'
+import { hasOwnId } from './decisions-question.ts'
 import { createRows, type Part, type Row } from './decisions-rows.ts'
 
 export type History = { kind: 'reading' } | { kind: 'failed' } | { kind: 'read'; answer: ItemHistoryAnswer }
@@ -16,8 +17,14 @@ export type HistoryCache = {
 
 export type HistoryRequest = (botId: string, number: number) => Promise<ItemHistoryAnswer>
 
-/** A new question of the same item has its own key: what was read for the old one no longer counts. */
-export const historyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? ''}`
+/**
+ * A new question of the same item has its own key: what was read for the old one no longer counts.
+ * One without an id of its own is told by all the Snapshot says of it.
+ */
+export function historyKey({ uid, question, lastActivityAt }: Item): string {
+  if (question !== null && !hasOwnId(question)) return JSON.stringify([uid, question, lastActivityAt])
+  return `${uid}:${question?.eventId ?? ''}`
+}
 
 export function createHistoryCache(request: HistoryRequest, changed: () => void): HistoryCache {
   type Kept = { key: string; history: History }

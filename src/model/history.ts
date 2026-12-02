@@ -7,6 +7,7 @@ import type { RawBotItemShow, RawItem, RawItemEvent, RawItemEventActor, RawItemE
 const MAX_TEXT = 4000
 const MAX_LABEL = 160
 const MAX_EVENTS = 50
+const MAX_EVENT_ID_BYTES = 256
 
 // The path rules of snapshot.ts, which keeps them to itself; what each part means is written there.
 // test/item-history.spec.ts holds both to the same output.
@@ -51,6 +52,10 @@ const sweep = (text: string): string => text.replace(SWEEP, (match, url: string 
 
 const clean = (text: string, max: number): string => sweep(truncate(hidePaths(text), max))
 
+/** An id that hidden paths could make the same as another one's, or too long to send whole, names no question. */
+const namesQuestion = (eventId: string): boolean =>
+  !eventId.includes('~') && hidePaths(eventId) === eventId && new TextEncoder().encode(eventId).length <= MAX_EVENT_ID_BYTES
+
 const isTooLong = (text: string): boolean => [...text].length > MAX_TEXT
 
 const filled = (text: string | null): text is string => text !== null && text.trim() !== ''
@@ -88,10 +93,11 @@ export function itemHistoryOf(show: RawBotItemShow, botNames: ReadonlyMap<string
     }
   })
   const question = item.question?.text ?? ''
+  const eventId = item.question?.eventId
   return {
     events,
     more: nextCursor !== null || events.length < show.events.length,
-    ...(item.question === null ? {} : { questionEventId: hidePaths(item.question.eventId) }),
+    ...(eventId !== undefined && namesQuestion(eventId) ? { questionEventId: eventId } : {}),
     ...(question === '' ? {} : { questionText: clean(question, MAX_TEXT) }),
     ...(isTooLong(question) ? { questionTruncated: true } : {}),
   }

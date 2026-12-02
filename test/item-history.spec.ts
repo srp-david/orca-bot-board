@@ -89,6 +89,15 @@ test('the question is named by its event, also when it has no text, and an item 
   assert.ok(!('questionEventId' in itemHistoryOf(show([]), NAMES)))
 })
 
+test('a question whose id a path may stand for, or that is past 256 bytes, is not named: another one could have the same name', () => {
+  const named = (eventId: string) => itemHistoryOf(show([], { question: 'q', eventId }), NAMES)
+  const path = 'C:\\demo-drive\\draft'
+  for (const eventId of ['~/draft-a', '~/draft-b', '/home/example/a', path, `ev ${path}`, '~', 'ev~1', 'x'.repeat(257), '가'.repeat(86)]) {
+    assert.deepEqual(named(eventId), { events: [], more: false, questionText: 'q' }, eventId)
+  }
+  for (const eventId of ['ev_1_2', 'x'.repeat(256), `${'가'.repeat(85)}x`]) assert.equal(named(eventId).questionEventId, eventId)
+})
+
 test('the latest 50 events are answered, oldest first whatever the order they came in', () => {
   const events = Array.from({ length: 51 }, (_, i) => event(i)).reverse()
   const all = itemHistoryOf(show(events.slice(0, 50)), NAMES)
@@ -145,7 +154,7 @@ test('paths are hidden and texts cut exactly as build() does for the Snapshot', 
       const answer = itemHistoryOf(show([], { question: text, eventId: text }), NAMES)
       const built = asBuildShows(text, text)
       assert.equal(answer.questionText, built.text, JSON.stringify(text))
-      assert.equal(answer.questionEventId, built.eventId, JSON.stringify(text))
+      assert.equal(answer.questionEventId, built.eventId === text && !text.includes('~') ? text : undefined, JSON.stringify(text))
     }
   }
   for (const text of ['/home/example/x '.repeat(900), `${'가'.repeat(3990)} C:\\demo-drive\\long\\path`, `${'x'.repeat(3998)}"C:\\a b" tail`]) {

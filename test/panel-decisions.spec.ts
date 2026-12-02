@@ -2,6 +2,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
+import type { RawBotItemShow } from '../src/model/guards.ts'
+import { itemHistoryOf } from '../src/model/history.ts'
+import { build } from '../src/model/snapshot.ts'
 import { initialState, reduce } from '../src/panel/store.ts'
 import { createDecisions } from '../src/panel/views/decisions.ts'
 import type { Bot, Item, ItemHistoryAnswer, NavigateTarget, Snapshot } from '../src/protocol.ts'
@@ -9,7 +12,7 @@ import { setLanguage } from '../src/shared/i18n/index.ts'
 import { cssRules, readRepoFile } from './guards.ts'
 import { FakeDocument, asDocument, asFake, type FakeElement } from './panel-fakes.ts'
 import { HOUR, MINUTE } from './schedule-fakes.ts'
-import { expectedPath } from './snapshot-fixtures.ts'
+import { expectedPath, loadRaw } from './snapshot-fixtures.ts'
 
 afterEach(() => setLanguage('ko'))
 
@@ -634,6 +637,100 @@ for (const questionEventId of ['ev_b', undefined]) {
     assert.deepEqual(fullNote(view.card()), [])
   })
 }
+
+type Asked = { eventId: string; text: string }
+
+/** One question of the CLI, as build() puts it in the Snapshot and as its history answers it. */
+function readAsCli({ eventId, text }: Asked): { shown: Item; answer: ItemHistoryAnswer } {
+  const { raw, baseTime } = loadRaw('hub')
+  const rawItem = Object.values(raw.items!).flatMap((read) => read!.data!.items).find((i) => i.status === 'needs_you')!
+  Object.assign(rawItem.question!, { eventId, text })
+  const shown = build(raw, null, baseTime, null).items.find((i) => i.uid === rawItem.uid)!
+  const data = { text: `said about ${text.slice(0, 1)}`, note: null, status: null, from: null, to: null, answers: null, ask: null }
+  const show: RawBotItemShow = { item: rawItem, events: [{ id: 'e1', kind: 'comment', at: AT, actor: null, data }], nextCursor: null }
+  return { shown, answer: itemHistoryOf(show, new Map()) }
+}
+
+const withAsked = (shown: Item, change: Partial<Question>): Item => ({ ...shown, question: { ...shown.question!, ...change } })
+const shortened = (shown: Item): Item => withAsked(shown, { text: `${shown.question!.text.slice(0, 399)}…` })
+const DRAFT_A: Asked = { eventId: '~/draft-a', text: 'A'.repeat(1000) }
+const DRAFT_B: Asked = { eventId: '~/draft-b', text: 'B'.repeat(1000) }
+
+test('AC-5: two questions whose ids became the same hidden path do not complete each other', async () => {
+  const [a, b] = [readAsCli(DRAFT_A), readAsCli(DRAFT_B)]
+  assert.deepEqual([a.shown.question!.eventId, b.shown.question!.eventId], ['~', '~'])
+  for (const answer of [b.answer, { ...b.answer, questionEventId: '~' }]) {
+    const view = decisions()
+    view.show({ truncated: { ...NOTHING_CUT, questions: true }, items: [shortened(a.shown)] })
+    view.card().onlyButton('전문 보기').click()
+    view.card().onlyButton(PAST).click()
+    await view.asked[0]!.answer(answer)
+    assert.equal(view.card().byClass('question-text')[0]!.visibleText(), `${'A'.repeat(399)}…`)
+    assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+    assert.deepEqual(fullNote(view.card()), ['자료가 커서 400자로 줄였습니다. 지난 대화 보기를 누르면 전문을 읽습니다.'])
+  }
+})
+
+test('AC-4: another question under the same hidden path drops what was read of the one before, and starts closed', async () => {
+  const [a, b] = [readAsCli(DRAFT_A), readAsCli(DRAFT_B)]
+  const nexts: Item[] = [
+    b.shown, { ...a.shown, lastActivityAt: a.shown.lastActivityAt + 1 }, withAsked(a.shown, { gist: 'another gist' }), withAsked(a.shown, { decisions: [] }),
+  ]
+  for (const next of nexts) {
+    const view = decisions()
+    view.show({ items: [a.shown] })
+    view.card().onlyButton(PAST).click()
+    await view.asked[0]!.answer(a.answer)
+    assert.match(pastOf(view.card()).visibleText(), /said about A/)
+    view.show({ items: [next] })
+    assert.equal(isOpen(view.card()), false)
+    assert.doesNotMatch(view.card().visibleText(), /said about A/)
+    assert.equal(view.asked.length, 1)
+    view.show({ items: [a.shown] })
+    assert.equal(isOpen(view.card()), false)
+    view.card().onlyButton(PAST).click()
+    assert.equal(view.asked.length, 2)
+  }
+})
+
+test('AC-4: an answer about the question before that comes late does not show under the same hidden path', async () => {
+  const [a, b] = [readAsCli(DRAFT_A), readAsCli(DRAFT_B)]
+  const view = decisions()
+  view.show({ items: [a.shown] })
+  view.card().onlyButton(PAST).click()
+  view.show({ items: [b.shown] })
+  await view.asked[0]!.answer(a.answer)
+  view.card().onlyButton(PAST).click()
+  assert.doesNotMatch(view.card().visibleText(), /said about A/)
+  assert.equal(view.asked.length, 2)
+})
+
+test('AC-4: a question under a hidden path is read once while nothing of it changes', async () => {
+  const { shown, answer } = readAsCli(DRAFT_A)
+  const view = decisions()
+  view.show({ items: [shown] })
+  const toggle = view.card().onlyButton(PAST)
+  toggle.click()
+  await view.asked[0]!.answer(answer)
+  view.show({ items: [structuredClone(shown)] }, AT + MINUTE)
+  assert.equal(isOpen(view.card()), true)
+  toggle.click()
+  toggle.click()
+  assert.match(pastOf(view.card()).visibleText(), /said about A/)
+  assert.equal(view.asked.length, 1)
+})
+
+test('AC-4: a question with an id of its own stays read and open when its item changes', async () => {
+  const { shown, answer } = readAsCli({ ...DRAFT_A, eventId: 'ev_1' })
+  const view = decisions()
+  view.show({ items: [shown] })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer(answer)
+  view.show({ items: [{ ...shortened(shown), lastActivityAt: shown.lastActivityAt + 1 }] })
+  assert.equal(isOpen(view.card()), true)
+  assert.match(pastOf(view.card()).visibleText(), /said about A/)
+  assert.equal(view.asked.length, 1)
+})
 
 const MOVE = '봇으로 이동'
 const COPY = '항목 번호 복사'
