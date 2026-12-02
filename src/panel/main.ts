@@ -178,10 +178,12 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   })
 
   let connecting = false
+  let retryAfterConnecting = false
   let retry: unknown = null
   let retryMs = RETRY_FIRST_MS
 
   function retryLater() {
+    if (connecting) retryAfterConnecting = true
     if (disposed || connecting || retry !== null) return
     retry = env.setTimeout(() => void connect(), retryMs)
     retryMs = Math.min(RETRY_MAX_MS, retryMs * 2)
@@ -192,12 +194,13 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     if (retry !== null) env.clearTimeout(retry)
     retry = null
     connecting = true
+    retryAfterConnecting = false
     haveRev = null
     const [snapshot, layout, settings] = await Promise.allSettled([pullSnapshot(), pullLayout(), ensureSettings()])
     connecting = false
     const lost = snapshot.status === 'rejected' || (layout.status === 'rejected' && isUnreachable(layout.reason))
     dispatch({ type: lost ? 'lost' : 'connected' })
-    if ([snapshot, layout, settings].some((r) => r.status === 'rejected')) retryLater()
+    if (retryAfterConnecting || [snapshot, layout, settings].some((r) => r.status === 'rejected')) retryLater()
     else retryMs = RETRY_FIRST_MS
   }
 
@@ -209,7 +212,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
 
   async function pullOrReconnect(pull: () => Promise<void>, failed: (error: unknown) => void) {
     if (state().connection === 'unreachable' && !connecting) return await connect()
-    await pull().catch(failed)
+    await pull().catch((error: unknown) => (connecting ? retryLater() : failed(error)))
   }
 
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))

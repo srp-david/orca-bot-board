@@ -602,3 +602,88 @@ test('a change heard of while connecting again is not missed', async () => {
   assert.equal(p.notice(), '')
   assert.equal(p.panel.state().snapshot?.rev, 5)
 })
+
+/** Boots with `slow` unanswered, so that the panel is still connecting; call `answer` to finish. */
+async function openConnecting(slow: 'snapshot.get' | 'layout.get', value: unknown) {
+  let answer: (value: unknown) => void = () => undefined
+  const p = await open({ answers: { [slow]: () => new Promise((resolve) => (answer = resolve)) } })
+  return {
+    ...p,
+    finish: async () => {
+      answer(value)
+      await p.clock.advance(0)
+    },
+  }
+}
+
+for (const code of ['timeout', 'action_failed']) {
+  test(`a snapshot change whose read fails (${code}) while the panel is connecting is read again later`, async () => {
+    const p = await openConnecting('layout.get', LAYOUT)
+    const get = p.worker.answers['snapshot.get']
+    p.worker.snapshot = { ...hub, rev: 2, score: { ...hub.score, needsYou: 9 } }
+    p.worker.answers['snapshot.get'] = () => {
+      throw refused(code)
+    }
+    await p.post('snapshot.changed', { rev: 2 })
+    p.worker.answers['snapshot.get'] = get
+    p.worker.answers['layout.get'] = () => LAYOUT
+    await p.finish()
+    assert.equal(p.notice(), '')
+    assert.equal(p.panel.state().connection, 'connected')
+    assert.equal(p.named('snapshot.get').length, 2)
+    assert.equal(p.panel.state().snapshot?.rev, 1)
+    await p.clock.advance(5 * SECOND)
+    assert.equal(p.named('snapshot.get').length, 3)
+    assert.equal(p.panel.state().snapshot?.rev, 2)
+    assert.equal(p.root.byClass('score-needsYou')[0].accessibleName(), '결정 대기 9건')
+    await p.clock.advance(120 * SECOND)
+    assert.equal(p.named('snapshot.get').length, 3, 'once it is read, nothing is tried again')
+  })
+}
+
+test('a layout change whose read fails while the panel is connecting is read again later', async () => {
+  for (const code of ['timeout', 'action_failed']) {
+    const p = await openConnecting('snapshot.get', { rev: hub.rev, snapshot: hub })
+    p.worker.answers['layout.get'] = () => {
+      throw refused(code)
+    }
+    await p.post('layout.changed', { rev: 4 })
+    p.worker.answers['layout.get'] = () => ({ ...LAYOUT, rev: 4 })
+    p.worker.answers['snapshot.get'] = () => ({ rev: hub.rev, snapshot: hub })
+    await p.finish()
+    assert.equal(p.notice(), '')
+    assert.equal(p.panel.state().layout?.rev, 3)
+    await p.clock.advance(5 * SECOND)
+    assert.equal(p.panel.state().layout?.rev, 4, code)
+  }
+})
+
+test('a settings change whose read fails while the panel is connecting is read again later', async () => {
+  const p = await openConnecting('layout.get', LAYOUT)
+  const get = p.orca.settings.get
+  p.orca.settings.get = async () => {
+    throw refused('action_failed')
+  }
+  await p.changeSettings({ language: 'en' })
+  p.orca.settings.get = get
+  p.worker.answers['layout.get'] = () => LAYOUT
+  await p.finish()
+  await p.clock.advance(5 * SECOND)
+  assert.equal(p.document.documentElement.getAttribute('lang'), 'en')
+})
+
+test('reads that fail while connecting again and again wait longer each time', async () => {
+  let answerLayout: (layout: unknown) => void = () => undefined
+  const p = await open({ answers: { 'layout.get': () => new Promise((resolve) => (answerLayout = resolve)) } })
+  const get = p.worker.answers['snapshot.get']
+  for (let round = 0; round < 3; round++) {
+    p.worker.answers['snapshot.get'] = () => {
+      throw refused('timeout')
+    }
+    await p.post('snapshot.changed', { rev: 2 })
+    p.worker.answers['snapshot.get'] = get
+    answerLayout(LAYOUT)
+    await p.clock.advance([5, 10, 20][round] * SECOND)
+  }
+  assert.deepEqual(connectTimes(p), [0, 5, 15, 35])
+})
