@@ -55,3 +55,33 @@ test('AC-3: items with the same dispatch link are linked high; letter case tells
   ]
   assert.deepEqual(pairsOf(items), [['a', 'b', 'high']])
 })
+
+const MADE_AT = AT - 60 * 60_000
+const WITHIN = 120_000
+
+const madeFor = (change: Partial<Item> = {}) => item('made', { botId: 'other', madeByBotId: 'maker', createdAt: MADE_AT, ...change })
+const makers = (change: Partial<Item> = {}) => item('source', { botId: 'maker', ...change })
+
+test('AC-3: an item made for another bot is linked medium to what the maker had made or touched within two minutes', () => {
+  for (const gap of [0, 1, WITHIN, -WITHIN]) {
+    assert.deepEqual(pairsOf([madeFor(), makers({ createdAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `made ${gap}ms apart`)
+    assert.deepEqual(pairsOf([madeFor(), makers({ lastActivityAt: MADE_AT + gap })]), [['made', 'source', 'medium']], `touched ${gap}ms apart`)
+  }
+  for (const gap of [WITHIN + 1, -WITHIN - 1]) {
+    assert.deepEqual(pairsOf([madeFor(), makers({ createdAt: MADE_AT + gap, lastActivityAt: MADE_AT + gap })]), [], `${gap}ms apart`)
+  }
+})
+
+test('AC-3: made for itself, by nobody, by a bot that has no such item, or in no chat, an item is not linked', () => {
+  const near = { createdAt: MADE_AT, lastActivityAt: MADE_AT }
+  assert.deepEqual(pairsOf([madeFor({ botId: 'maker' }), makers(near)]), [])
+  assert.deepEqual(pairsOf([madeFor({ madeByBotId: null }), makers(near)]), [])
+  assert.deepEqual(pairsOf([madeFor(), makers({ ...near, botId: 'third' })]), [])
+  assert.deepEqual(pairsOf([madeFor(), makers({ ...near, chat: { id: '', kind: 'chat', title: '' } })]), [])
+})
+
+test('AC-3: a time that is not known is near nothing', () => {
+  assert.deepEqual(pairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
+  assert.deepEqual(pairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 60_000, lastActivityAt: 60_000 })]), [])
+  assert.deepEqual(pairsOf([madeFor({ createdAt: 60_000 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
+})

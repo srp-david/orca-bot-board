@@ -5,6 +5,9 @@ import type { CorrelationConfidence, Flow, Item } from '../protocol.ts'
 /** An item's links, the surest first; `confidence` has every uid in `related`. */
 export type Correlation = { related: string[]; confidence: Record<string, CorrelationConfidence> }
 
+/** How far apart an item made for another bot and the maker's own item may be. */
+const MADE_WITHIN_MS = 120_000
+
 const RANK: Record<CorrelationConfidence, number> = { high: 0, medium: 1, low: 2 }
 
 type Link = (a: Item, b: Item) => void
@@ -24,6 +27,7 @@ export function correlateItems(items: readonly Item[], flows: readonly Flow[]): 
 
   linkSameRef(items, 'pr', (ref) => ref.trim().toLowerCase(), linkAs('high'))
   linkSameRef(items, 'dispatch', (ref) => ref.trim(), linkAs('high'))
+  linkMadeFor(items, linkAs('medium'))
 
   return new Map([...links].map(([uid, others]) => [uid, correlationOf(others)]))
 }
@@ -43,6 +47,24 @@ function linkSameRef(items: readonly Item[], kind: Item['links'][number]['kind']
   for (const those of itemsOfRef.values()) {
     for (const [i, a] of those.entries()) for (const b of those.slice(i + 1)) link(a, b)
   }
+}
+
+/** A bot that makes an item for another one does so in the course of an item of its own chats. */
+function linkMadeFor(items: readonly Item[], link: Link): void {
+  const inChats = byBot(items.filter((i) => i.chat.id !== ''))
+  for (const made of items) {
+    if (made.madeByBotId === null || made.madeByBotId === made.botId || made.createdAt <= 0) continue
+    const isNear = (at: number) => at > 0 && Math.abs(made.createdAt - at) <= MADE_WITHIN_MS
+    for (const own of inChats.get(made.madeByBotId) ?? []) {
+      if (isNear(own.createdAt) || isNear(own.lastActivityAt)) link(made, own)
+    }
+  }
+}
+
+function byBot(items: readonly Item[]): Map<string, Item[]> {
+  const groups = new Map<string, Item[]>()
+  for (const item of items) addTo(groups, item.botId, item)
+  return groups
 }
 
 function addTo<K>(groups: Map<K, Item[]>, key: K, item: Item): void {
