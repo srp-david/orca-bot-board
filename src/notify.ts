@@ -33,7 +33,6 @@ export type Notifier = {
 /** A decision by what a notification may say of it (nothing of the item) and its key. `bot` is null when not on the board. */
 type StaleDecision = { key: string; bot: string | null; minutes: number }
 
-/** What was told: a key to when (epoch ms). A new question of an item has a new key. */
 type Sent = Map<string, number>
 
 export const notifyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? 'no-question'}`
@@ -87,7 +86,6 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
   let unsaved = false
   let lastSentAt = -Infinity
   let latest: { snapshot: Snapshot; settings: NotifySettings } | null = null
-  /** Checks run one after another, each on the latest snapshot and settings. */
   let checking: Promise<void> = Promise.resolve()
 
   /** Until a read succeeds nothing is written: it would lose the keys stored before. */

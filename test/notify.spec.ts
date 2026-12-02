@@ -144,7 +144,6 @@ test('#20 AC-4: a bot that is not on the board is unknown, named once', async ()
 
 const keysOf = (n: ReturnType<typeof start>) => Object.keys((n.host.storage.get('notify.v1') as { sent: Record<string, number> }).sent)
 const [first, second] = hub().items
-/** The hub demo with only these of its decisions stale. */
 const staleOnly = (snapshot: Snapshot, ...uids: string[]): Snapshot => ({
   ...snapshot,
   signals: snapshot.signals.filter((s) => s.kind === 'stale-needs-you' && uids.includes(s.itemUid!)),
@@ -229,7 +228,6 @@ test('#20 AC-2: the ten minutes go on over a restart, from the latest time that 
   assert.equal(n.shown().length, 1)
 })
 
-/** A snapshot with this many stale decisions, `item-0000` first. */
 function manyStale(count: number): Snapshot {
   const base = hub()
   const signal = base.signals.find((s) => s.kind === 'stale-needs-you')!
@@ -345,7 +343,6 @@ test('#20: what cannot be saved is not told of again in the session, and is save
   assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [`${first!.uid}:${first!.question!.eventId}`]: T0 } })
 })
 
-/** Holds the answers of a host call or a storage read until they are let go of. */
 function held<T>(answer: T) {
   const gate = Promise.withResolvers<T>()
   return { ask: () => gate.promise, open: () => gate.resolve(answer) }
