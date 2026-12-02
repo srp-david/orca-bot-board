@@ -121,6 +121,60 @@ test('the lines of several style elements and attributes are those of the docume
   assert.deepEqual(checkCssVariables('src/panel/x.html', html).map((v) => [v.line, v.rule]), [[9, 'unknown variable: --brand']])
 })
 
+/** Each style violation in the HTML lines as [line, rule], colours first. */
+const inHtml = (...lines: string[]) =>
+  [checkCssColors, checkCssVariables].flatMap((check) =>
+    check('src/panel/x.html', lines.join('\n')).map((v) => [v.line, v.rule]),
+  )
+
+test('an HTML comment neither hides the style after it nor has styles of its own', () => {
+  for (const comment of [
+    '<!-- Example of a stylesheet opening: <style>/* theme -->', '<!-- <p title="> -->', `<!-- it's <p style="/* -->`,
+    '<!-->', '<!--->', '<!-- <style>/* --!>',
+  ]) {
+    assert.deepEqual(
+      inHtml(comment, '<style media="(width > 300px)">', 'b { color: #fff; }', 'p { border-color: var(--brand); }', '</style>'),
+      [[3, 'hex color'], [4, 'unknown variable: --brand']],
+      comment,
+    )
+  }
+  const inactive = ['<!--', '<style>b { color: #fff; border-color: var(--brand); }</style>', '<div style="color: #fff">']
+  assert.deepEqual(inHtml(...inactive, '-->', '<style>b { color: var(--orca-foreground); }</style>'), [])
+  assert.deepEqual(inHtml('<style>b { color: var(--orca-foreground); }</style>', ...inactive), [], 'never closed')
+})
+
+test('what looks like a comment or a tag inside a style or an attribute is not one', () => {
+  assert.deepEqual(inHtml('<style>/* <!-- */', 'b { color: #fff; }', '</style>'), [[2, 'hex color']])
+  assert.deepEqual(inHtml('<p title="<!--" data-x=<style>', '<b style="color: red">'), [[2, 'named color']])
+  assert.deepEqual(inHtml('a < b <1 </ <style>/*>', '<!bogus "> <?x "> <b style="color: red">'), [[2, 'named color']])
+})
+
+test('text of script, textarea and title elements is not markup', () => {
+  for (const before of [
+    `<script>const s = '<style>/*';</script>`, '<SCRIPT type="a>b">"<!--"</script >', '<textarea><style>/*</textarea>',
+    '<title><!-- </titles> <p title="</title>', `<script>'<p style="color: red">'</script>`,
+  ]) {
+    assert.deepEqual(inHtml(before, '<style>b { color: #fff; }</style>'), [[2, 'hex color']], before)
+  }
+  assert.deepEqual(inHtml('<script>', `'<style>b { color: #fff; }</style><p style="color: red">'`), [], 'never closed')
+})
+
+test('a style attribute is read in any quoting and letter case, and only as an attribute of a start tag', () => {
+  for (const tag of [
+    '<p style="color: red">', "<p STYLE = 'color: red'>", '<p style=color:red>', '<p title=">"style="color: red"/>',
+    '<p/style="color: red">', '<script style="color: red"></script>', `<p style='font-family: "x"; color: red'>`,
+  ]) {
+    assert.deepEqual(inHtml('', tag), [[2, 'named color']], tag)
+  }
+  assert.deepEqual(inHtml('<p', '  title="x"', '  style="margin: 0;', '    color: red">'), [[4, 'named color']])
+  for (const tag of [
+    `<p title=' style="color: red"'>`, '<p data-style="color: red">', '<p style>color: red</p>', 'a style="color: red"',
+    '</p style="color: red">', '<p style="margin: 0" style="color: red">', '<p style="color: red',
+  ]) {
+    assert.deepEqual(inHtml(tag), [], tag)
+  }
+})
+
 const styleFiles = listFiles('src/panel').filter((f) => /\.(css|html)$/.test(f))
 
 test('no colour is written in the panel styles', () => {

@@ -240,18 +240,46 @@ function onlyValues(css: string): string {
   return out.join('')
 }
 
-const ATTRIBUTE_VALUE = /=\s*(?:"[^"]*"|'[^']*'|(?![\s"'])[^\s>]*(?![^\s>]))/
-const STYLE_ELEMENT = new RegExp(
-  `(<style(?=[\\s/>])(?:${ATTRIBUTE_VALUE.source}|[^>=])*>)([\\s\\S]*?)(?:</style(?=[\\s/>])|$)`,
-  'gi',
-)
-const STYLE_ATTRIBUTE = /(\sstyle\s*=\s*["'])([^"']*)/gi
+const HTML_MARKUP = /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(?:[!?]|\/(?![a-z]))[^>]*>?|<(\/?[a-z][^\s/>]*)/gi
+const HTML_ATTRIBUTE = /[\s/]*([^\s/>][^\s/>=]*)(?:\s*=\s*("[^"]*(?:"|$)|'[^']*(?:'|$)|[^\s>]*))?/y
+const HTML_TAG_END = /[\s/]*>/y
+const HTML_TEXT_ONLY = new Set(['style', 'script', 'textarea', 'title', 'xmp', 'iframe', 'noembed', 'noframes'])
+
+function matchAt(pattern: RegExp, text: string, at: number): RegExpExecArray | null {
+  pattern.lastIndex = at
+  return pattern.exec(text)
+}
+
+function htmlStyleRanges(html: string): { start: number; end: number }[] {
+  const ranges: { start: number; end: number }[] = []
+  let at = 0
+  for (let markup; (markup = matchAt(HTML_MARKUP, html, at)); ) {
+    at = HTML_MARKUP.lastIndex
+    if (markup[1] === undefined) continue
+    const name = markup[1].toLowerCase()
+    let style: { start: number; end: number } | undefined
+    for (let attribute; (attribute = matchAt(HTML_ATTRIBUTE, html, at)); ) {
+      at = HTML_ATTRIBUTE.lastIndex
+      const [, key, value] = attribute
+      if (style || value === undefined || key.toLowerCase() !== 'style') continue
+      const quote = /^["']/.test(value) ? 1 : 0
+      style = { start: at - value.length + quote, end: at - quote }
+    }
+    if (!matchAt(HTML_TAG_END, html, at)) break
+    at = HTML_TAG_END.lastIndex
+    if (style && !name.startsWith('/')) ranges.push(style)
+    if (!HTML_TEXT_ONLY.has(name)) continue
+    const close = matchAt(new RegExp(`</${name}(?=[\\s/>])`, 'gi'), html, at)
+    const end = close ? close.index : html.length
+    if (name === 'style') ranges.push({ start: at, end })
+    at = end
+  }
+  return ranges
+}
 
 function stylesAtTheirOffsets(file: string, content: string): string[] {
   if (!file.endsWith('.html')) return [content]
-  return [STYLE_ELEMENT, STYLE_ATTRIBUTE].flatMap((pattern) =>
-    Array.from(content.matchAll(pattern), (m) => blankKeepingOffsets(content.slice(0, m.index + m[1].length)) + m[2]),
-  )
+  return htmlStyleRanges(content).map(({ start, end }) => blankKeepingOffsets(content.slice(0, start)) + content.slice(start, end))
 }
 
 const checkEachStyle = (file: string, content: string, check: (css: string) => Violation[]) =>
