@@ -9,7 +9,7 @@ import { createRelationsStore } from './model/relations-store.ts'
 import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
 import type { Snapshot } from './protocol.ts'
-import { createRawCollector, planInputOf } from './raw-input.ts'
+import { createRawCollector, createRelationMail, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
 import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
@@ -159,6 +159,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const relations: RelationsSource | null =
     relationsSource === undefined ? createRelationsStore({ storage: orca.storage, clock }) : relationsSource
   const collector = createRawCollector()
+  const mail = createRelationMail(collector)
   const presence = createPresence(clock)
   const progress = createRefreshProgress((p) => post('refresh.progress', p))
 
@@ -207,18 +208,12 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   /** Null until the settings were read once: they may say to read nothing. */
   let scheduler: Scheduler | null = null
 
-  /**
-   * Every known bot's chats were tried once, well or not. Mail counts once by sequence, so an update
-   * before that would use up mail whose chats it cannot yet tell a bot by.
-   */
-  const readOnce = (raw: RawInput) =>
-    raw.bots?.data != null && raw.bots.data.bots.every((bot) => Object.hasOwn(raw.chats ?? {}, bot.id))
-
   /** Relation updates run one after another; each one's result is shown when it is done. */
   let relating: Promise<void> = Promise.resolve()
-  const relate = (source: RelationsSource, raw: RawInput, now: number) => {
+  const relate = (source: RelationsSource, input: RawInput, now: number) => {
     relating = relating
-      .then(() => source.update(raw, now))
+      .then(() => source.update(input, now))
+      .then(() => mail.counted(input))
       .catch(() => orca.log('relations could not be read or saved; a later update tries again'))
       .then(() => {
         if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
@@ -237,10 +232,11 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     scheduler.onRaw((read) => {
       progress.read(read.query)
       if (!collector.add(read)) return
+      mail.add(read)
       if (current.stopping || settings.demoData) return
       publish(liveSnapshot(snapshot))
-      const raw = collector.raw()
-      if (relations && readOnce(raw)) relate(relations, raw, read.at)
+      const input = relations && mail.input()
+      if (relations && input) relate(relations, input, read.at)
     })
   }
 

@@ -658,6 +658,169 @@ test('AC-6: a bot that joins holds relations back until its chats were read; its
   assert.deepEqual(primaryNames(await snapshotOf(m)), HUB_PRIMARY)
 })
 
+type Mail = { id: string; sequence: number; type: string; from_handle: string; to_handle: string }
+
+/** The hub demo, with a bot list, mail and chats the test changes as it goes. */
+function movingHub() {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string; chats: { count: number } }[] } }
+  const inbox = Object.entries(fixture.responses).find(([k]) => k.startsWith('orchestration inbox '))![1] as { result: { messages: Mail[] } }
+  const everyone = list.result.bots
+  const messages = inbox.result.messages
+  const chatsOf = (name: string) => {
+    const id = everyone.find((b) => b.name === name)!.id
+    return (fixture.responses[`bot chats --bot ${id} --json`] as { result: { chats: { id: string }[] } }).result.chats
+  }
+  const handleOf = (name: string) => `orca_session_id:${chatsOf(name)[0]!.id}`
+  const mail = (sequence: number, from: string, to: string, type = 'handoff'): Mail => ({
+    ...structuredClone(messages[0]!), id: `msg-${sequence}`, sequence, type, from_handle: from, to_handle: to,
+  })
+  return { fixture, list: list.result, inbox: inbox.result, everyone, messages, chatsOf, handleOf, mail }
+}
+
+const NOBODYS_CHAT = '00000000-0000-4000-8000-0000000fffff'
+const NOBODY = `orca_session_id:${NOBODYS_CHAT}`
+
+/** Runs until `kind` is read once more. */
+async function untilNext(m: Mounted, kind: string) {
+  const count = () => m.reader.calls.filter((c) => c.query.kind === kind).length
+  for (const before = count(); count() === before; ) await visibleFor(m, SECOND)
+}
+
+const givenSequences = (raw: RawInput) => (raw.inbox?.data?.messages ?? []).map((m) => m.sequence)
+
+test('AC-6: a bot and its mail that come together are counted as when the bot came first', async () => {
+  const outcomes = []
+  for (const mailFirst of [false, true]) {
+    const hub = movingHub()
+    hub.list.bots = hub.everyone.filter((b) => b.name !== 'bot-e')
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 10 * MINUTE)
+    hub.list.bots = hub.everyone
+    if (mailFirst) {
+      hub.inbox.messages = hub.messages
+      const changedAt = m.reader.calls.length
+      await untilNext(m, 'bot.list')
+      const kinds = m.reader.calls.slice(changedAt).map((c) => c.query.kind)
+      assert.ok(kinds.indexOf('orchestration.inbox') < kinds.indexOf('bot.list'), 'the mail came before the list')
+    } else {
+      while ((await snapshotOf(m)).bots.length < 6) await visibleFor(m, 5 * SECOND)
+      hub.inbox.messages = hub.messages
+    }
+    await visibleFor(m, 15 * MINUTE)
+    const names = primaryNames(await snapshotOf(m))
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    outcomes.push({ names, lastSequence, pairs: Object.keys(pairs).sort() })
+  }
+  assert.deepEqual(outcomes[0]!.names, HUB_PRIMARY)
+  assert.equal(outcomes[0]!.lastSequence, 9)
+  assert.deepEqual(outcomes[1], outcomes[0])
+})
+
+test('AC-6: mail with an address nobody has waits for the bot list after it, then goes with what came meanwhile', async () => {
+  for (const panel of ['visible', 'hidden']) {
+    const hub = movingHub()
+    const given: RawInput[] = []
+    const m = await mount({ fixture: hub.fixture, relations: fakeRelations({ update: async (raw) => void given.push(raw) }) })
+    const later = (ms: number) => (panel === 'visible' ? visibleFor(m, ms) : m.clock.advance(ms))
+    await visibleFor(m, 15 * MINUTE)
+    assert.ok(givenSequences(given.at(-1)!).includes(9), 'nothing to wait for')
+    await later(2 * MINUTE)
+
+    const before = given.length
+    const changedAt = m.reader.calls.length
+    const since = () => m.reader.calls.slice(changedAt).map((c) => c.query.kind)
+    hub.inbox.messages = [hub.mail(10, NOBODY, hub.handleOf('hub')), hub.mail(11, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    while (!since().includes('orchestration.inbox')) await later(100)
+    hub.inbox.messages = [hub.mail(12, hub.handleOf('bot-c'), hub.handleOf('bot-d'))]
+    const listedAfter = () => since().indexOf('bot.list', since().indexOf('orchestration.inbox'))
+    for (let i = 0; i < 3000 && listedAfter() < 0; i++) {
+      assert.deepEqual(given.slice(before).filter((raw) => givenSequences(raw).some((n) => n > 9)), [], panel)
+      await later(100)
+    }
+    assert.ok(listedAfter() >= 0)
+    await later(MINUTE)
+    const counted = given.slice(before).map((raw) => givenSequences(raw).filter((n) => n > 9)).filter((ns) => ns.length > 0)
+    assert.deepEqual(counted[0]!.slice(0, 2), [10, 11], `${panel}: kept, though the mailbox has moved on`)
+    assert.ok(counted.flat().includes(12))
+    await deactivate()
+  }
+})
+
+test('AC-6: mail after the one that waits goes with it, each once, and known mail goes at once again', async () => {
+  const hub = movingHub()
+  const given: RawInput[] = []
+  const m = await mount({ fixture: hub.fixture, relations: fakeRelations({ update: async (raw) => void given.push(raw) }) })
+  await visibleFor(m, 15 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, NOBODY, hub.handleOf('hub'), 'question')]
+  await visibleFor(m, 5 * MINUTE)
+  assert.deepEqual(givenSequences(given.at(-1)!), [10])
+  hub.inbox.messages = [hub.mail(11, hub.handleOf('bot-a'), hub.handleOf('bot-b')), hub.mail(12, NOBODY, NOBODY, 'worker_done')]
+  const after = given.length
+  await untilNext(m, 'orchestration.inbox')
+  assert.deepEqual(givenSequences(given[after]!), [11, 12], 'mail that is no evidence does not wait')
+})
+
+test('AC-6: with mail from nobody always coming in, relations still move on and a new bot is still counted', async () => {
+  const hub = movingHub()
+  hub.list.bots = hub.everyone.filter((b) => b.name !== 'bot-e')
+  hub.inbox.messages = hub.messages.slice(0, 4)
+  const m = await mount({ fixture: hub.fixture, relations: 'store' })
+  let sequence = 9
+  let movedOnAt: number | undefined
+  for (let i = 0; i < 60; i++) {
+    hub.inbox.messages = [hub.mail(++sequence, NOBODY, hub.handleOf('hub'), 'status')]
+    if (i === 30) hub.inbox.messages.push(hub.mail(++sequence, hub.handleOf('hub'), hub.handleOf('bot-e')))
+    if (i === 30) await untilNext(m, 'orchestration.inbox')
+    if (i === 30) hub.list.bots = hub.everyone
+    await untilNext(m, 'orchestration.inbox')
+    const stored = m.host.storage.get('relations.v1') as { lastSequence: number } | undefined
+    if (stored && stored.lastSequence > 9) movedOnAt ??= i
+  }
+  assert.ok(movedOnAt !== undefined, 'before the mail stopped')
+  hub.inbox.messages = []
+  await visibleFor(m, 15 * MINUTE)
+  assert.ok(primaryNames(await snapshotOf(m)).includes('hub->bot-e'))
+  await deactivate()
+  assert.equal((m.host.storage.get('relations.v1') as { lastSequence: number }).lastSequence, sequence)
+})
+
+test('AC-6: mail of a new chat of a known bot waits until that chat is read', async () => {
+  const hub = movingHub()
+  hub.inbox.messages = []
+  const m = await mount({ fixture: hub.fixture, relations: 'store' })
+  await visibleFor(m, 10 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, hub.handleOf('hub'), NOBODY)]
+  const chats = hub.chatsOf('bot-e')
+  chats.push({ ...structuredClone(chats[0]!), id: NOBODYS_CHAT })
+  hub.everyone.find((b) => b.name === 'bot-e')!.chats.count++
+  await visibleFor(m, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(m)), ['hub->bot-e'])
+})
+
+test('AC-6: mail the mailbox no longer shows is kept for the next update when one fails', async () => {
+  const hub = movingHub()
+  let failing = true
+  const given: RawInput[] = []
+  const m = await mount({
+    fixture: hub.fixture,
+    relations: fakeRelations({
+      async update(raw) {
+        if (failing) throw new Error('storage offline')
+        given.push(raw)
+      },
+    }),
+  })
+  await visibleFor(m, 15 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+  await untilNext(m, 'orchestration.inbox')
+  failing = false
+  await untilNext(m, 'orchestration.inbox')
+  assert.deepEqual(givenSequences(given[0]!), [1, 2, 3, 4, 5, 6, 7, 8, 10])
+})
+
 test('AC-6: relation updates run one at a time, each on the reads of its moment, and each result is shown', async () => {
   const fixture = structuredClone(hubFixture)
   const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
