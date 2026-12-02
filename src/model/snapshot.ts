@@ -1,5 +1,6 @@
 // SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
 // Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
+import type { BotAvatarMeta } from '../avatars.ts'
 import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
 import type {
   RawAutomationsList,
@@ -555,7 +556,14 @@ function homePathsOf(index: Index): Map<string, string[]> {
 /** The paths of each bot's home worktrees, by bot id, for the Navigator (#13). */
 export const homePaths = (raw: RawInput): Map<string, string[]> => homePathsOf(indexReads(raw))
 
-function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[], homeBotIds?: ReadonlySet<string>): Bot[] {
+function buildBots(
+  raw: RawInput,
+  index: Index,
+  items: Item[],
+  agents: Agent[],
+  homeBotIds?: ReadonlySet<string>,
+  avatars?: ReadonlyMap<string, BotAvatarMeta>,
+): Bot[] {
   const homeBots = homeBotIds ?? homePathsOf(index)
   return (data(raw.bots)?.bots ?? []).map((bot) => {
     const id = cleanId(bot.id)
@@ -566,14 +574,15 @@ function buildBots(raw: RawInput, index: Index, items: Item[], agents: Agent[], 
       ...items.filter((i) => i.botId === id).map((i) => i.lastActivityAt),
     ]
     const name = clean(bot.name, LIMIT.other)
+    const avatar = avatars?.get(bot.id)
     return {
       id,
       name,
       provider: clean(bot.agent ?? 'unknown', LIMIT.other),
       paused: bot.paused,
       specialty: clean(bot.specialty, LIMIT.specialty),
-      avatarKey: null,
-      fallback: fallbackOf(name),
+      avatarKey: avatar?.avatarKey ?? null,
+      fallback: avatar?.fallback ?? fallbackOf(name),
       home: homeBots.has(bot.id),
       counts: {
         needsYou: counts.needs_you ?? 0,
@@ -804,6 +813,7 @@ function sweep<T>(value: T): T {
  * The panel's Snapshot from the latest reads. `relations` comes from the relation inference
  * (#10) and is passed through; `prev` is the last Snapshot, so `rev` only moves on new content.
  * `homeBotIds` are the bots with a home to open (#13); left out, those with a home worktree.
+ * `avatars` are the bots' pictures by key, never the pictures (#16); left out, every bot shows a letter.
  */
 export function build(
   raw: RawInput,
@@ -811,12 +821,13 @@ export function build(
   now: number,
   prev: Snapshot | null,
   homeBotIds?: ReadonlySet<string>,
+  avatars?: ReadonlyMap<string, BotAvatarMeta>,
 ): Snapshot {
   const index = indexReads(raw)
   const items = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
-  const bots = buildBots(raw, index, items, agents, homeBotIds)
+  const bots = buildBots(raw, index, items, agents, homeBotIds, avatars)
   const botIds = new Set(bots.map((b) => b.id))
   const edges = (relations?.edges ?? [])
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))

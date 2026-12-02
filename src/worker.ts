@@ -1,6 +1,7 @@
 // The plugin's worker. Orca calls activate(orca) once when the worker starts.
 // It only wires modules together (docs/design.md 4.1).
 import type { Disposable, OrcaWorkerApi, PluginEventName } from 'orca/worker'
+import { createAvatarsStore, type AvatarsStore } from './avatars.ts'
 import { parseLayoutApplyInput } from './board/layout.ts'
 import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
@@ -13,7 +14,7 @@ import type { Snapshot } from './protocol.ts'
 import { createRawCollector, createRelationMail, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
-import { handleLayoutGet, handleNavigate, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
+import { handleAvatarGet, handleLayoutGet, handleNavigate, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
@@ -39,6 +40,7 @@ export type WorkerDeps = {
   platform: NodeJS.Platform
   /** Left out, each activation makes its own store; null is no relations. */
   relationsSource?: RelationsSource | null
+  avatars?: (input: { platform: NodeJS.Platform }) => AvatarsStore
 }
 
 const realClock: Clock = {
@@ -112,7 +114,7 @@ export default async function activate(orca: OrcaWorkerApi): Promise<void> {
 }
 
 async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithResolvers<Running | null>): Promise<void> {
-  const { clock, reader: makeReader, loadDemo, locale, platform, relationsSource } = deps
+  const { clock, reader: makeReader, loadDemo, locale, platform, relationsSource, avatars: makeAvatars = createAvatarsStore } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
   const post = (event: WorkerPost, payload: Record<string, number>) => orca.panels.post(event, toJson(payload))
@@ -164,6 +166,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const collector = createRawCollector()
   const mail = createRelationMail(collector)
   const live = () => !current.stopping && !settings.demoData
+  const avatars = makeAvatars({ platform })
   const navigator = createNavigator({ host: orca.host, platform, raw: () => collector.raw(), live })
   const presence = createPresence(clock)
   const progress = createRefreshProgress((p) => post('refresh.progress', p))
@@ -188,7 +191,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
-    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds())
+    build(collector.raw(), relations?.current().relations ?? null, clock.now(), prev, navigator.homeBotIds(), avatars.current())
 
   if (settings.demoData) snapshot = (await demoSnapshot(() => null)) ?? snapshot
 
@@ -244,6 +247,30 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     void thenShowHomes(navigator.listWorkspaces())
   }
 
+  const mayReadDisk = () => scheduler !== null && live()
+
+  let syncing: Promise<void> = Promise.resolve()
+  const syncAvatars = () => {
+    syncing = syncing
+      .then(async () => {
+        if (!mayReadDisk()) return
+        await avatars.sync(collector.raw())
+        if (live()) publish(liveSnapshot(snapshot))
+      })
+      .catch(() => orca.log('avatars could not be read; a later list tries again'))
+  }
+
+  const picturesOnTheirWay = new Set<Promise<unknown>>()
+  const picturesOf = async (keys: readonly string[]): Promise<Record<string, string | null>> => {
+    if (mayReadDisk()) {
+      const asking = avatars.get(keys)
+      picturesOnTheirWay.add(asking)
+      const pictures = await asking.finally(() => picturesOnTheirWay.delete(asking))
+      if (live()) return pictures
+    }
+    return Object.fromEntries(keys.map((key) => [key, null]))
+  }
+
   const startReading = () => {
     scheduler = createScheduler({
       clock,
@@ -263,7 +290,10 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       const homesMayMove =
         (read.query.kind === 'bot.list' && bots?.error === null) ||
         (read.query.kind === 'worktree.ps' && collector.raw().worktrees?.error === null)
-      if (homesMayMove) listHomes()
+      if (homesMayMove) {
+        listHomes()
+        syncAvatars()
+      }
       const input = relations && mail.input()
       if (relations && input) relate(relations, input, read.at)
     })
@@ -292,7 +322,10 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     if (settings.demoData === before.demoData) void statusBar.show(snapshot) // the language may have changed
     else publish(settings.demoData ? build({}, null, clock.now(), snapshot) : liveSnapshot(snapshot))
     if (settings.demoData && (!before.demoData || demo === null)) showDemo()
-    if (!settings.demoData && before.demoData) listHomes()
+    if (!settings.demoData && before.demoData) {
+      listHomes()
+      syncAvatars()
+    }
   }
   if (firstSettings !== null && !current.stopping) startReading()
   watch.follow(applySettings)
@@ -336,6 +369,12 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       return await handleNavigate(input, { go: (target) => thenShowHomes(navigator.go(target)) })
     }),
   )
+  own(
+    orca.panels.handle('avatar.get', async (input) => {
+      refuseWhileStopping()
+      return await handleAvatarGet(input, { get: picturesOf })
+    }),
+  )
 
   const panel: PanelToggle = createPanelToggle({
     visible: () => presence.state() === 'visible',
@@ -371,6 +410,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await Promise.all(navigating)
       await showingDemo
       await relating
+      await syncing
+      await Promise.allSettled(picturesOnTheirWay)
       await statusBar.show(snapshot)
     },
   })

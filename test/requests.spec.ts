@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { build } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import {
+  handleAvatarGet,
   handleNavigate,
   handlePresenceReport,
   handleRefreshNow,
@@ -146,4 +147,72 @@ test('navigate refuses paths, workspace and terminal ids, other keys, wrong type
     await assert.rejects(handleNavigate(input, deps), isInvalidParams, JSON.stringify(input)?.slice(0, 200))
   }
   assert.equal(went, 0)
+})
+
+const UPLOAD_KEY = `upload:${BOT}:v1`
+const numbered = (count: number) => Array.from({ length: count }, (_, i) => `mascot:A${i}`)
+
+test('avatar.get takes up to 8 mascot or upload keys and answers each with a data URI or null', async () => {
+  const asked: (readonly string[])[] = []
+  const deps = {
+    get: async (keys: readonly string[]) => {
+      asked.push(keys)
+      return Object.fromEntries(keys.map((key) => [key, key === UPLOAD_KEY ? null : `data:${key}`]))
+    },
+  }
+  assert.deepEqual(await handleAvatarGet({ keys: ['mascot:A1', UPLOAD_KEY] }, deps), { avatars: { 'mascot:A1': 'data:mascot:A1', [UPLOAD_KEY]: null } })
+  assert.deepEqual(await handleAvatarGet({ keys: [] }, deps), { avatars: {} })
+  const eight = await handleAvatarGet({ keys: numbered(8) }, deps)
+  assert.deepEqual(Object.keys(eight.avatars), numbered(8))
+  assert.deepEqual(asked, [['mascot:A1', UPLOAD_KEY], [], numbered(8)])
+})
+
+test('avatar.get refuses other inputs, more than 8 keys and keys of any other shape before reading anything', async () => {
+  let reads = 0
+  const deps = {
+    get: async () => {
+      reads++
+      return {}
+    },
+  }
+  const badKeys: unknown[] = [
+    '', 'A1', 'mascot:', 'mascot:a1', 'mascot:A', 'mascot:A12', 'mascot:AA', 'mascot:../A1', 'mascot:A1\n', ' mascot:A1', 'MASCOT:A1',
+    'upload:v1', `upload:${BOT}`, `upload:${BOT}:`, `upload:${BOT}:a/b`, `upload:${BOT}:..`, `upload:${BOT}:a.png`, `upload:${BOT}:v1\n`,
+    `upload:${BOT}:${'x'.repeat(65)}`, `upload:${BOT}:v1:v2`, 'upload:hub:v1', `upload:${BOT}0:v1`, 'upload:../../x:v1',
+    '/demo/hub/avatar.png', 'D:\\demo\\hub\\avatar.png', '../avatar.png', '__proto__', 'data:image/png;base64,AAAA', 'https://example.com/a.png',
+    1, null, undefined, {}, ['mascot:A1'], new String('mascot:A1'),
+  ]
+  const rejected: unknown[] = [
+    undefined, null, 1, 'mascot:A1', [], ['mascot:A1'], {}, { key: 'mascot:A1' }, { keys: undefined }, { keys: null }, { keys: 'mascot:A1' },
+    { keys: { 0: 'mascot:A1', length: 1 } }, { keys: new Set(['mascot:A1']) }, { keys: numbered(9) }, { keys: Array(9).fill('mascot:A1') }, { keys: Array(1) },
+    { keys: ['mascot:A1'], path: '/demo' }, { keys: ['mascot:A1'], [Symbol('x')]: 1 }, { keys: [], pad: huge }, { keys: [huge] },
+    ...reserved, ...reserved.map((r) => ({ ...(r as object), keys: [], x: 1 })), JSON.parse('{"keys":[],"__proto__":{"x":1}}'),
+    ...badKeys.map((key) => ({ keys: [key] })), ...badKeys.map((key) => ({ keys: ['mascot:A1', key] })),
+  ]
+  for (const input of rejected) await assert.rejects(handleAvatarGet(input, deps), isInvalidParams, JSON.stringify(input)?.slice(0, 200))
+  assert.equal(reads, 0)
+})
+
+test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does not fit this time is left out', async () => {
+  const MIB = 1_048_576
+  const AROUND_FIRST = '{"avatars":{"mascot:A0":""}}'.length
+  const AROUND_NEXT = ',"mascot:A1":""'.length
+  const answerOf = async (pictures: Record<string, string | null>) => {
+    const keys = Object.keys(pictures)
+    const { avatars } = await handleAvatarGet({ keys }, { get: async () => pictures })
+    assert.ok(Buffer.byteLength(JSON.stringify({ avatars })) <= MIB)
+    return avatars
+  }
+  const largest = 'x'.repeat(MIB - AROUND_FIRST)
+  assert.equal((await answerOf({ 'mascot:A0': largest }))['mascot:A0'], largest)
+  assert.equal((await answerOf({ 'mascot:A0': `${largest}x` }))['mascot:A0'], null)
+  const two = await answerOf({ 'mascot:A0': `${largest}x`, 'mascot:A1': 'small' })
+  assert.deepEqual(two, { 'mascot:A0': null, 'mascot:A1': 'small' })
+
+  const half = 'x'.repeat(MIB / 2)
+  assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': half, 'mascot:A2': null })), ['mascot:A0'])
+  assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': largest, 'mascot:A1': 'small' })), ['mascot:A0'], 'the first key is always answered')
+  const rest = 'y'.repeat(MIB - AROUND_FIRST - half.length - AROUND_NEXT)
+  assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': rest })), ['mascot:A0', 'mascot:A1'])
+  assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': `${rest}y` })), ['mascot:A0'])
 })

@@ -9,7 +9,7 @@ import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
 import { createFakeClock, MINUTE, SECOND, type FakeClock } from './schedule-fakes.ts'
 import { loadFixture } from './snapshot-fixtures.ts'
-import { createFakeOrca, createFixtureReader, workspaceList, worktreesOf, type FakeOrca, type Fixture } from './worker-fakes.ts'
+import { createFakeAvatars, createFakeOrca, createFixtureReader, workspaceList, worktreesOf, type FakeAvatars, type FakeOrca, type Fixture } from './worker-fakes.ts'
 
 const hubFixture = loadFixture('hub')
 const T0 = hubFixture.baseTime
@@ -21,6 +21,7 @@ type MountOptions = {
   delayMs?: number
   fixture?: Fixture
   relations?: RelationsSource | 'store'
+  avatars?: FakeAvatars
   loadDemo?: () => Promise<DemoFixture>
   prepare?: (host: FakeOrca) => void
 }
@@ -38,6 +39,7 @@ async function mount(options: MountOptions = {}): Promise<Mounted> {
     loadDemo: options.loadDemo ?? (async () => structuredClone(hubFixture)),
     locale: () => 'ko-KR',
     platform: 'linux',
+    avatars: () => options.avatars ?? createFakeAvatars(),
     relationsSource: options.relations === 'store' ? undefined : (options.relations ?? null),
   })
   const host = createFakeOrca(options.settings)
@@ -1430,3 +1432,134 @@ test('#13 AC-5: deactivate waits for a move and a list going on, then nothing mo
     assert.deepEqual([m.host.posts.length, m.host.calls.length], [posts, calls])
   }
 })
+
+const MASCOT_URI = 'data:image/svg+xml;base64,PHN2Zy8+'
+const HUB_IDS = rawInputFromFixture(hubFixture).bots!.data!.bots.map((b) => b.id)
+const avatarsOf = (snapshot: Snapshot) => snapshot.bots.map((b) => [b.avatarKey, b.fallback])
+const hubAvatars = () =>
+  createFakeAvatars({ [HUB_IDS[0]!]: { avatarKey: 'mascot:A1' }, [HUB_IDS[1]!]: { avatarKey: null, fallback: '🦊' } }, { 'mascot:A1': MASCOT_URI })
+const askedKeys = ['mascot:A1', `upload:${HUB_IDS[0]}:v1`]
+
+test('#16 AC-4: the Snapshot has avatar keys and texts but no picture; avatar.get answers the pictures', async () => {
+  const avatars = hubAvatars()
+  const m = await mount({ avatars })
+  const snapshot = await snapshotOf(m)
+  assert.deepEqual(avatarsOf(snapshot).slice(0, 3), [['mascot:A1', 'H'], [null, '🦊'], [null, 'B']])
+  assert.deepEqual(await m.host.request('avatar.get', { keys: askedKeys }), { avatars: { [askedKeys[0]!]: MASCOT_URI, [askedKeys[1]!]: null } })
+  await visibleFor(m, 2 * MINUTE)
+  assert.ok(!JSON.stringify(await m.host.request('snapshot.get')).includes('data:image/'))
+  assert.ok(!JSON.stringify(m.host.posts).includes('data:image/'))
+  assert.ok(m.host.postsOf('snapshot.changed').length > 0)
+})
+
+test('#16 AC-5: avatars are synced on each good bot list and worktree list, with what was read then', async () => {
+  const avatars = hubAvatars()
+  const m = await mount({ avatars })
+  await visibleFor(m, MINUTE)
+  const lists = m.reader.calls.filter((c) => ['bot.list', 'worktree.ps'].includes(c.query.kind))
+  assert.ok(lists.length > 1)
+  assert.equal(avatars.synced.length, lists.length)
+  assert.deepEqual(avatars.synced.at(-1)!.bots!.data!.bots.map((b) => b.id), HUB_IDS)
+  const { rev } = await snapshotOf(m)
+  avatars.metas = { [HUB_IDS[0]!]: { avatarKey: 'mascot:B1' } }
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(avatarsOf(await snapshotOf(m)).slice(0, 2), [['mascot:B1', 'H'], [null, 'B']])
+  assert.ok((await snapshotOf(m)).rev > rev)
+
+  const syncs = avatars.synced.length
+  m.reader.failAll(true)
+  await visibleFor(m, 2 * MINUTE)
+  assert.equal(avatars.synced.length, syncs, 'a failed read is nothing new')
+  assert.equal(avatarsOf(await snapshotOf(m))[0]![0], 'mascot:B1')
+})
+
+test('#16: syncs run one after another, and a failed one is logged and leaves the next to run', async () => {
+  const avatars = hubAvatars()
+  const first = Promise.withResolvers<void>()
+  letGo = () => first.resolve()
+  avatars.waitsFor = first.promise
+  const m = await mount({ avatars })
+  await visibleFor(m, MINUTE)
+  assert.equal(avatars.synced.length, 1)
+  assert.deepEqual(avatarsOf(await snapshotOf(m))[0], [null, 'H'])
+  avatars.waitsFor = null
+  first.reject(new Error('/demo/hub is broken'))
+  await m.clock.advance(0)
+  assert.ok(avatars.synced.length > 1)
+  assert.deepEqual(avatarsOf(await snapshotOf(m))[0], ['mascot:A1', 'H'])
+  assert.equal(m.host.logs.filter((l) => l.includes('avatar')).length, 1)
+  assert.ok(m.host.logs.every((l) => !l.includes('/demo/hub')))
+})
+
+test('#16 AC-5: in demo mode, or before the settings were read, avatar.get answers null and the disk is not read', async () => {
+  const none = { avatars: { [askedKeys[0]!]: null, [askedKeys[1]!]: null } }
+  const demo = hubAvatars()
+  const m = await mount({ settings: { demoData: true }, avatars: demo })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(await m.host.request('avatar.get', { keys: askedKeys }), none)
+  assert.ok((await snapshotOf(m)).bots.every((b) => b.avatarKey === null))
+  await assert.rejects(m.host.request('avatar.get', { keys: ['x'] }), isCode('invalid_params'))
+  assert.deepEqual([demo.synced, demo.asked], [[], []])
+  await deactivate()
+
+  const unread = hubAvatars()
+  const { prepare } = failingSettings()
+  const n = await mount({ avatars: unread, prepare })
+  assert.deepEqual(await n.host.request('avatar.get', { keys: askedKeys }), none)
+  assert.deepEqual([unread.synced, unread.asked], [[], []])
+})
+
+test('#16 AC-5: turning demo data on drops pictures on their way; turning it off syncs again', async () => {
+  const avatars = hubAvatars()
+  const m = await mount({ avatars })
+  const held = Promise.withResolvers<void>()
+  letGo = () => held.resolve()
+  avatars.waitsFor = held.promise
+  const asking = m.host.request('avatar.get', { keys: ['mascot:A1'] })
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  avatars.waitsFor = null
+  held.resolve()
+  assert.deepEqual(await asking, { avatars: { 'mascot:A1': null } })
+  const [syncs, asks] = [avatars.synced.length, avatars.asked.length]
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual([avatars.synced.length, avatars.asked.length], [syncs, asks])
+  assert.ok((await snapshotOf(m)).bots.every((b) => b.avatarKey === null))
+  m.reader.failAll(true)
+  avatars.metas = { [HUB_IDS[0]!]: { avatarKey: 'mascot:B1' } }
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  assert.equal(avatars.synced.length, syncs + 1)
+  assert.equal(avatarsOf(await snapshotOf(m))[0]![0], 'mascot:B1')
+})
+
+test('#16 AC-5: avatar.get refuses bad input as invalid_params without reading', async () => {
+  const avatars = hubAvatars()
+  const m = await mount({ avatars })
+  const bad: unknown[] = [undefined, {}, { keys: 'mascot:A1' }, { keys: Array(9).fill('mascot:A1') }, { keys: ['../avatar.png'] }, { keys: [], path: '/demo' }]
+  for (const input of bad) await assert.rejects(m.host.request('avatar.get', input), isCode('invalid_params'), JSON.stringify(input))
+  assert.deepEqual(avatars.asked, [])
+})
+
+for (const what of ['sync', 'get'] as const) {
+  test(`#16: deactivate waits for a ${what} on its way, shows nothing after, and refuses new asks`, async () => {
+    const avatars = hubAvatars()
+    const held = Promise.withResolvers<void>()
+    letGo = () => held.resolve()
+    if (what === 'sync') avatars.waitsFor = held.promise
+    const m = await mount({ avatars })
+    avatars.waitsFor = held.promise
+    const asking = what === 'get' ? m.host.request('avatar.get', { keys: ['mascot:A1'] }) : null
+    const posts = m.host.posts.length
+    let stopped = false
+    const stopping = deactivate().then(() => (stopped = true))
+    await m.clock.advance(MINUTE)
+    assert.equal(stopped, false)
+    await assert.rejects(m.host.request('avatar.get', { keys: [] }), isCode('unavailable'))
+    held.resolve()
+    await stopping
+    await asking
+    assert.equal(m.host.posts.length, posts)
+    assert.equal(m.host.registered(), 0)
+  })
+}
