@@ -134,3 +134,21 @@ export type SourceStatus = {
   error: null | { code: string; message: string } // message up to 160 characters, paths hidden
   coverage?: { done: number; total: number } // how far a per-bot (or per-item) read has got
 }
+
+export type HistoryEvent = {
+  id: string
+  at: number
+  kind: string
+  actor: string // a bot's name, or the kind of actor ('user', 'owner', ...; 'bot' or 'unknown' without a name)
+  text: string // up to 4000 characters; may be empty
+  truncated?: boolean
+}
+
+export type ItemHistoryAnswer = {
+  events: HistoryEvent[] // oldest first
+  more: boolean // there are older events than these
+  /** When the item's latest question text is present in `bot item show`, cleaned up to 4000 code points. */
+  questionText?: string
+  /** True when the original question text exceeded 4000 code points. */
+  questionTruncated?: boolean
+}

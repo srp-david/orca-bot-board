@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from '../src/model/snapshot.ts'
-import type { Snapshot } from '../src/protocol.ts'
+import type { HistoryEvent, ItemHistoryAnswer, Snapshot } from '../src/protocol.ts'
 import {
   handleAvatarGet,
+  handleItemHistory,
   handleNavigate,
   handlePresenceReport,
   handleRefreshNow,
@@ -215,4 +216,67 @@ test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does
   const rest = 'y'.repeat(MIB - AROUND_FIRST - half.length - AROUND_NEXT)
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': rest })), ['mascot:A0', 'mascot:A1'])
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': `${rest}y` })), ['mascot:A0'])
+})
+
+test('item.history takes a bot id and an item number, and answers what it gets', async () => {
+  const asked: unknown[] = []
+  const answer: ItemHistoryAnswer = { events: [{ id: 'ev-1', at: 1, kind: 'made', actor: 'hub', text: '' }], more: true, questionText: 'all of it' }
+  const deps = {
+    history: async (botId: string, number: number) => {
+      asked.push([botId, number])
+      return answer
+    },
+  }
+  assert.deepEqual(await handleItemHistory({ botId: BOT, number: 1 }, deps), answer)
+  assert.deepEqual(await handleItemHistory({ botId: BOT, number: 999_999_999 }, deps), answer)
+  assert.deepEqual(asked, [[BOT, 1], [BOT, 999_999_999]])
+})
+
+test('item.history refuses any other input before reading anything', async () => {
+  let reads = 0
+  const deps = {
+    history: async () => {
+      reads++
+      return { events: [], more: false }
+    },
+  }
+  const badNumbers: unknown[] = [0, -1, 1.5, 1_000_000_000, NaN, Infinity, 2 ** 53, '1', null, undefined, true, [1], new Number(1)]
+  const badBots: unknown[] = ['', 'hub', `${BOT}0`, `${BOT}\n`, ` ${BOT}`, '../hub', '/demo/hub', 1, null, undefined, [BOT], huge]
+  const rejected: unknown[] = [
+    undefined, null, 1, BOT, [], [BOT, 1], {}, { botId: BOT }, { number: 1 },
+    { botId: BOT, number: 1, cursor: 'c' }, { botId: BOT, number: 1, pad: huge }, { botId: BOT, number: 1, [Symbol('x')]: 1 },
+    Object.assign(Object.create({ inherited: 1 }), { botId: BOT, number: 1 }),
+    ...reserved, JSON.parse(`{"botId":"${BOT}","number":1,"__proto__":{"x":1}}`),
+    ...badNumbers.map((number) => ({ botId: BOT, number })), ...badBots.map((botId) => ({ botId, number: 1 })),
+  ]
+  for (const input of rejected) await assert.rejects(handleItemHistory(input, deps), isInvalidParams, JSON.stringify(input)?.slice(0, 200))
+  assert.equal(reads, 0)
+})
+
+test('item.history fits its answer in 1 MiB: the oldest events are left out, and it says there is more', async () => {
+  const MIB = 1_048_576
+  const event = (at: number, text: string): HistoryEvent => ({ id: `ev-${at}`, at, kind: 'comment', actor: 'user', text })
+  const answerOf = async (given: ItemHistoryAnswer) => {
+    const answer = await handleItemHistory({ botId: BOT, number: 1 }, { history: async () => given })
+    assert.ok(Buffer.byteLength(JSON.stringify(answer)) <= MIB)
+    return answer
+  }
+  const control = '\u0001'.repeat(4000)
+  const events = Array.from({ length: 50 }, (_, i) => event(i, control))
+  const cut = await answerOf({ events, more: false, questionText: control })
+  assert.equal(cut.more, true)
+  assert.equal(cut.questionText, control)
+  assert.ok(cut.events.length > 40 && cut.events.length < 50, String(cut.events.length))
+  assert.deepEqual(cut.events, events.slice(-cut.events.length))
+
+  const around = Buffer.byteLength(JSON.stringify({ events: [event(1, ''), event(2, '')], more: false }))
+  const exact = { events: [event(1, ''), event(2, 'x'.repeat(MIB - around))], more: false }
+  assert.deepEqual(await answerOf(exact), exact)
+  const over = { events: [event(1, 'y'), exact.events[1]!], more: false }
+  assert.deepEqual(await answerOf(over), { events: [over.events[1]], more: true })
+})
+
+test('what item.history throws is passed on', async () => {
+  const unavailable = Object.assign(new Error('unavailable'), { code: 'unavailable' })
+  await assert.rejects(handleItemHistory({ botId: BOT, number: 1 }, { history: () => Promise.reject(unavailable) }), unavailable)
 })
