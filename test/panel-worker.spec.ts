@@ -1,13 +1,15 @@
 // The panel against the real worker over the fake host: both sides keep the same promise
 // (docs/design.md 9).
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+import { afterEach, test, type TestContext } from 'node:test'
+import { SAVE_DEBOUNCE_MS } from '../src/board/layout-store.ts'
+import type { Layout } from '../src/board/layout.ts'
 import { bootPanel, type Panel, type PanelEnv } from '../src/panel/main.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps } from '../src/worker.ts'
 import { FakeDocument, asDocument } from './panel-fakes.ts'
 import { MINUTE, SECOND, createFakeClock, type FakeClock } from './schedule-fakes.ts'
-import { loadFixture } from './snapshot-fixtures.ts'
+import { loadFixture, type Fixture } from './snapshot-fixtures.ts'
 import { createFakeOrca, createFixtureReader } from './worker-fakes.ts'
 
 const hub = loadFixture('hub')
@@ -24,10 +26,10 @@ afterEach(async () => {
   setLanguage('ko')
 })
 
-async function startWorker(settings: Record<string, unknown>) {
+async function startWorker(settings: Record<string, unknown>, demo: Fixture = hub) {
   clock = createFakeClock(hub.baseTime)
   const reader = createFixtureReader(clock, hub)
-  setWorkerDeps({ clock, reader: () => reader, loadDemo: async () => structuredClone(hub), locale: () => 'ko-KR', relationsSource: null })
+  setWorkerDeps({ clock, reader: () => reader, loadDemo: async () => structuredClone(demo), locale: () => 'ko-KR', relationsSource: null })
   const host = createFakeOrca(settings)
   const listeners = new Set<(event: string, payload: unknown) => void>()
   const { post } = host.orca.panels
@@ -121,6 +123,7 @@ async function openEditing(worker: Awaited<ReturnType<typeof startWorker>>) {
   p.root.byRole('tab')[1].click()
   p.root.onlyButton('편집 🔒').click()
   const shown = (className: string) => p.root.byClass(className).filter((n) => n.shown())
+  const node = (name: string) => shown('bot-node').find((n) => n.byClass('bot-name')[0].textContent === name)!
   const press = async (...names: string[]) => {
     for (const name of names) {
       p.root.onlyButton(name).click()
@@ -140,17 +143,18 @@ async function openEditing(worker: Awaited<ReturnType<typeof startWorker>>) {
       shown('sheet-input')[0].value = name
       await press('만들기')
     },
-    drag: async (from: string, to: string) => {
-      const node = (name: string) => shown('bot-node').find((n) => n.byClass('bot-name')[0].textContent === name)!
-      const middle = (name: string) => {
+    names: () => shown('bot-node').map((n) => n.byClass('bot-name')[0].textContent),
+    node,
+    drag: async (from: string, to: string, down = 0.5) => {
+      const at = (name: string, part: number) => {
         const { left, top, width, height } = node(name).style
         const [x, y, w, h] = [left, top, width, height].map((v) => Number(v.replace('px', '')))
-        return { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + w / 2, clientY: y + h / 2 }
+        return { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + w / 2, clientY: y + h * part }
       }
       const [handle] = node(from).byClass('edit-handle')
-      handle.fire('pointerdown', middle(from))
-      handle.fire('pointermove', middle(to))
-      handle.fire('pointerup', middle(to))
+      handle.fire('pointerdown', at(from, 0.5))
+      handle.fire('pointermove', at(to, down))
+      handle.fire('pointerup', at(to, down))
       await clock.advance(0)
     },
   }
@@ -183,6 +187,51 @@ test('what one panel edits, the other shows: groups, moves, reset and restore', 
   both(before)
   assert.equal(two.offers('되돌리기'), false)
 })
+
+/** The layout store of the worker has timers of its own, not those of the fake clock. */
+function layoutTimers(t: TestContext) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  return async () => {
+    await clock.advance(0)
+    t.mock.timers.tick(SAVE_DEBOUNCE_MS)
+    await clock.advance(0)
+  }
+}
+
+/** The bots of the flat demo, all idle, in a list that is not by name. */
+function idleBots(...names: string[]): Fixture {
+  const { baseTime, responses } = loadFixture('flat')
+  const list = responses['bot list --json'] as { result: { bots: { name: string }[] } }
+  const bots = names.map((name) => list.result.bots.find((bot) => bot.name === name)!)
+  return { baseTime, responses: { 'bot list --json': { ...list, result: { ...list.result, bots } } } }
+}
+
+type Editing = Awaited<ReturnType<typeof openEditing>>
+
+for (const [how, move] of [
+  ['a drop in the gap between B and C, at B', (p: Editing) => p.drag('bot-a', 'bot-b', 0.95)],
+  ['a drop in the gap between B and C, at C', (p: Editing) => p.drag('bot-a', 'bot-c', 0.05)],
+  ['down in its menu', (p: Editing) => p.press('bot-a 편집 메뉴', '아래로')],
+  ['Alt with down', (p: Editing) => void p.node('bot-a').fire('keydown', { key: 'ArrowDown', altKey: true })],
+] as const) {
+  test(`the first move on an automatic board starts from the order that was drawn: ${how}`, async (t) => {
+    const saveDue = layoutTimers(t)
+    const worker = await startWorker({ demoData: true }, idleBots('bot-c', 'bot-b', 'bot-a'))
+    const p = await openEditing(worker)
+    const other = await openEditing(worker)
+    assert.deepEqual(p.panel.state().snapshot!.bots.map((b) => b.name), ['bot-c', 'bot-b', 'bot-a'])
+    assert.deepEqual(p.names(), ['bot-a', 'bot-b', 'bot-c'])
+    await move(p)
+    await saveDue()
+    assert.deepEqual([p.names(), other.names()], [['bot-b', 'bot-a', 'bot-c'], ['bot-b', 'bot-a', 'bot-c']])
+    const stored = worker.host.storage.get('layout.v1') as Layout
+    assert.equal(stored.rev, 1)
+    const { bots } = p.panel.state().snapshot!
+    const placeOf = (name: string) => stored.bots[bots.find((b) => b.name === name)!.id].order
+    assert.deepEqual(['bot-b', 'bot-a', 'bot-c'].map(placeOf), [0, 1, 2])
+    assert.deepEqual([...p.failures, ...other.failures], [])
+  })
+}
 
 test('an edit made over an older layout gives way to the other panel', async () => {
   const worker = await startWorker({ demoData: true })

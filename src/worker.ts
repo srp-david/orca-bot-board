@@ -20,6 +20,7 @@ import { handleAvatarGet, handleItemHistory, handleLayoutGet, handleNavigate, ha
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
+import { inferredGraphOf } from './shared/auto-layout.ts'
 import { setLanguage } from './shared/i18n/index.ts'
 import { createStatusBar } from './status-bar.ts'
 
@@ -68,11 +69,8 @@ export function setWorkerDeps(next: Partial<WorkerDeps> | null): void {
 }
 
 const snapshotLayoutContext = (snapshot: Snapshot): StoreContext => {
-  const { edges } = snapshot.graph
-  const ids = snapshot.bots.map((b) => b.id)
-  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
-  for (const e of edges) if (e.primary) parent[e.to] = e.from
-  return { knownBotIds: ids, graph: { bots: ids, parent, edges } }
+  const graph = inferredGraphOf(snapshot)
+  return { knownBotIds: graph.bots, graph }
 }
 
 /** What one activation owns; deactivate closes it. */

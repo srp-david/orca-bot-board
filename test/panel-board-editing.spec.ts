@@ -2,13 +2,14 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { applyEdit, createEmptyLayout, type Layout, type LayoutBot, type LayoutOp } from '../src/board/layout.ts'
+import type { Snapshot } from '../src/protocol.ts'
 import { STRIP_HEIGHT } from '../src/panel/drag.ts'
 import { initialState, reduce, type PanelEvent, type PanelState } from '../src/panel/store.ts'
 import { boardViewOf, editContextOf } from '../src/panel/views/board-model.ts'
 import { createTabPanels } from '../src/panel/views/tab-panels.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
-import { FakeDocument, asDocument, asFake, demoBoard, type FakeElement } from './panel-fakes.ts'
+import { FakeDocument, asDocument, asFake, STRUCTURES, demoBoard, type FakeElement } from './panel-fakes.ts'
 
 afterEach(() => setLanguage('ko'))
 
@@ -472,6 +473,21 @@ test('a group can be made on an automatic board, and is drawn while it is empty'
   p.input().value = '운영'
   p.item('만들기').click()
   assert.ok(p.headings().includes('운영 (0)'))
+})
+
+test('the first edit of an automatic board leaves every bot where it was drawn: hierarchies, pairs, and bots with no relation', () => {
+  const shuffles: ((bots: Snapshot['bots']) => Snapshot['bots'])[] = [(bots) => bots, (bots) => bots.toReversed()]
+  for (const structure of STRUCTURES) {
+    for (const shuffle of shuffles) {
+      const { snapshot: read } = demoBoard(structure)
+      const bots = shuffle(read.bots)
+      const shuffled = { ...read, bots }
+      const drawn = (layout: Layout) => layoutNarrow(boardViewOf(shuffled, layout), bots, { width: 300 }).nodes.map((n) => n.botId)
+      const res = applyEdit(createEmptyLayout(), { kind: 'groupCreate', name: 'x' }, editContextOf(shuffled, 0))
+      assert.ok(res.ok)
+      assert.deepEqual(drawn(res.layout), drawn(createEmptyLayout()), structure)
+    }
+  }
 })
 
 test('a reset is asked for in the panel, and can be left', () => {

@@ -1,7 +1,9 @@
 // Where each bot and line of the board goes, for a panel of a given width (docs/design.md 6.4).
 // Pure: no DOM and no Node modules, so the panel draws it and Node tests it.
-import type { BoardNode, BoardView, Edge, UnplacedBot } from '../board/layout.ts'
-import type { Bot } from '../protocol.ts'
+import {
+  createEmptyLayout, resolveBoard, type BoardNode, type BoardView, type Edge, type InferredGraph, type UnplacedBot,
+} from '../board/layout.ts'
+import type { Bot, Snapshot } from '../protocol.ts'
 
 export type Point = { x: number; y: number }
 
@@ -144,7 +146,7 @@ export function layoutNarrow(
   }
 
   function placeAll(section: LayoutSection, siblings: readonly BoardNode[], depth = 0, parent: Placed | null = null) {
-    const rows = board.mode === 'auto' ? pairAnywhere(inAutoOrder(siblings, byId), partners) : pairNeighbours(siblings, partners)
+    const rows = board.mode === 'auto' ? autoRows(siblings, byId, partners) : pairNeighbours(siblings, partners)
     for (const row of rows) {
       const those = placeRow(section, row, depth, parent)
       for (const [i, node] of row.entries()) placeAll(section, node.children, depth + 1, those[i])
@@ -166,9 +168,7 @@ export function layoutNarrow(
   for (const { id, name, collapsed, roots } of board.groups) {
     addSection({ kind: 'group', id, title: name, collapsed }, countBots(roots), (section) => placeAll(section, roots))
   }
-  const isIsolated = board.mode === 'auto' ? isolatedIn(board) : () => false
-  const body = board.ungrouped.filter((node) => !isIsolated(node))
-  const isolated = board.ungrouped.filter(isIsolated)
+  const { body, isolated } = board.mode === 'auto' ? autoParts(board) : { body: board.ungrouped, isolated: [] }
   if (body.length > 0) {
     const headerHeight = board.mode === 'auto' ? 0 : SECTION_HEADER_HEIGHT
     addSection({ kind: 'ungrouped', headerHeight }, countBots(body), (section) => placeAll(section, body))
@@ -191,9 +191,23 @@ export function layoutNarrow(
 
 const countBots = (nodes: readonly BoardNode[]): number => nodes.reduce((sum, node) => sum + 1 + countBots(node.children), 0)
 
-function isolatedIn(board: BoardView): (root: BoardNode) => boolean {
-  const related = new Set(board.edges.flatMap((e) => [e.from, e.to]))
-  return (root) => root.children.length === 0 && !related.has(root.botId)
+/** The first edit stores an automatic board's order, so both sides of it count in the order drawn (design 5.3). */
+export function inferredGraphOf({ bots, graph: { edges } }: Pick<Snapshot, 'bots' | 'graph'>): InferredGraph {
+  const parent: Record<string, string | null> = Object.fromEntries(bots.map(({ id }) => [id, null]))
+  for (const e of edges) if (e.primary) parent[e.to] = e.from
+  const board = resolveBoard({ bots: bots.map(({ id }) => id), parent, edges }, createEmptyLayout(), 0)
+  const byId = new Map(bots.map((b) => [b.id, b]))
+  const partners = mutualPartners(edges)
+  const asDrawn = (siblings: readonly BoardNode[]): string[] =>
+    autoRows(siblings, byId, partners).flat().flatMap(({ botId, children }) => [botId, ...asDrawn(children)])
+  const { body, isolated } = autoParts(board)
+  return { bots: [...asDrawn(body), ...asDrawn(isolated)], parent, edges }
+}
+
+function autoParts({ ungrouped, edges }: BoardView): { body: BoardNode[]; isolated: BoardNode[] } {
+  const related = new Set(edges.flatMap((e) => [e.from, e.to]))
+  const isIsolated = (root: BoardNode) => root.children.length === 0 && !related.has(root.botId)
+  return { body: ungrouped.filter((root) => !isIsolated(root)), isolated: ungrouped.filter(isIsolated) }
 }
 
 const indent = (depth: number) =>
@@ -209,6 +223,9 @@ function inAutoOrder(siblings: readonly BoardNode[], bots: ReadonlyMap<string, B
     .sort((a, b) => a.rank - b.rank || byText(a.name, b.name) || byText(a.node.botId, b.node.botId))
     .map(({ node }) => node)
 }
+
+const autoRows = (siblings: readonly BoardNode[], bots: ReadonlyMap<string, Bot>, partners: Partners): BoardNode[][] =>
+  pairAnywhere(inAutoOrder(siblings, bots), partners)
 
 type Partners = ReadonlyMap<string, ReadonlySet<string>>
 
