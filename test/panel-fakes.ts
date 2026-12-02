@@ -31,9 +31,7 @@ export type FakeEvent = FakeEventInit & { type: string; target: FakeElement; pre
 
 export class FakeElement {
   readonly tagName: string
-  readonly ownerDocument: FakeDocument
   readonly children: FakeElement[] = []
-  parent: FakeElement | null = null
   className = ''
   id = ''
   type = ''
@@ -50,10 +48,23 @@ export class FakeElement {
   readonly #attributes = new Map<string, string>()
   readonly #listeners = new Map<string, Listener[]>()
   readonly capturedPointers = new Set<number>()
+  // Private, so that an assertion that fails on an element prints its subtree, not the whole document.
+  #parent: FakeElement | null = null
+  readonly #document: FakeDocument
 
   constructor(tagName: string, ownerDocument: FakeDocument, exactTagName = tagName.toUpperCase()) {
     this.tagName = exactTagName
-    this.ownerDocument = ownerDocument
+    this.#document = ownerDocument
+  }
+
+  get ownerDocument(): FakeDocument {
+    return this.#document
+  }
+  get parent(): FakeElement | null {
+    return this.#parent
+  }
+  set parent(parent: FakeElement | null) {
+    this.#parent = parent
   }
 
   get textContent(): string {
