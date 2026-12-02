@@ -137,7 +137,7 @@ export function bootPanel(env: PanelEnv): Panel {
   }
 
   async function changed(pull: () => Promise<void>, failed: (error: unknown) => void) {
-    if (state.connection === 'waiting') return await connect()
+    if (state.connection === 'waiting' && !connecting) return await connect()
     await pull().catch(failed)
   }
 

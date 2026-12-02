@@ -518,3 +518,19 @@ test('a refresh the worker was lost in the middle of does not stay on the screen
   await p.post('snapshot.changed', { rev: 2 })
   assert.equal(p.updated(), '지금')
 })
+
+test('a change heard of while connecting again is not missed', async () => {
+  const p = await open()
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  p.worker.down = null
+  let answerLayout: (layout: unknown) => void = () => undefined
+  p.worker.answers['layout.get'] = () => new Promise((resolve) => (answerLayout = resolve))
+  await p.clock.advance(5 * SECOND)
+  p.worker.snapshot = { ...hub, rev: 5 }
+  await p.post('snapshot.changed', { rev: 5 })
+  answerLayout(LAYOUT)
+  await p.clock.advance(0)
+  assert.equal(p.notice(), '')
+  assert.equal(p.panel.state().snapshot?.rev, 5)
+})
