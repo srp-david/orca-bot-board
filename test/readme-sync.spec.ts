@@ -4,13 +4,14 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { commandArgs, type Query } from '../src/reader/allowlist.ts'
+import { commandArgs, type Query, type QueryKind } from '../src/reader/allowlist.ts'
 import { listFiles, readRepoFile, repoRoot } from './guards.ts'
 
 type Setting = { key: string; default: string | number | boolean; enum?: string[]; minimum?: number; maximum?: number }
 type Manifest = { capabilities: { kind: string }[]; contributes: { settings: Setting[] } }
 
 const readme = readRepoFile('README.md').replaceAll('\r\n', '\n')
+const allowlistSource = readRepoFile('src/reader/allowlist.ts').replaceAll('\r\n', '\n')
 const manifest = JSON.parse(readRepoFile('orca-plugin.json')) as Manifest
 
 /** The body rows, as cells, of the one table whose header row is `header`. */
@@ -48,17 +49,37 @@ function permissionProblems(markdown: string): string[] {
   ]
 }
 
-/** A value each query field takes, and how README.md writes it; null is a number, written as its range. */
-const FIELDS: Record<string, { value: string | number; written: string | null }> = {
-  bot: { value: '00000000-0000-4000-8000-000000000001', written: '<UUID>' },
-  status: { value: 'needs-you', written: '<상태>' },
-  limit: { value: 7, written: null },
-  cursor: { value: 'c:42', written: '<커서>' },
-  item: { value: '42', written: '<항목 번호>' },
-  key: { value: 'local.bot-board', written: '<이 플러그인의 키>' },
+type QueryOf<K extends QueryKind> = Extract<Query, { kind: K }>
+type QueryField = { [K in QueryKind]: Exclude<keyof QueryOf<K>, 'kind'> }[QueryKind]
+
+const BOT = '00000000-0000-4000-8000-000000000001'
+
+/** One query of each kind with every field it takes set: strict TypeScript refuses a kind or a field left out. */
+const QUERIES: { [K in QueryKind]: Required<QueryOf<K>> } = {
+  'bot.list': { kind: 'bot.list' },
+  'bot.item.list': { kind: 'bot.item.list', bot: BOT, status: 'needs-you', limit: 7, cursor: 'c:42' },
+  'bot.item.show': { kind: 'bot.item.show', item: '42' },
+  'bot.work.list': { kind: 'bot.work.list', bot: BOT },
+  'bot.chats': { kind: 'bot.chats', bot: BOT },
+  'worktree.ps': { kind: 'worktree.ps', limit: 7 },
+  'automations.list': { kind: 'automations.list' },
+  'orchestration.inbox': { kind: 'orchestration.inbox', limit: 7 },
+  'orchestration.workerList': { kind: 'orchestration.workerList', limit: 7 },
+  'plugin.list': { kind: 'plugin.list' },
+  'plugin.open': { kind: 'plugin.open', key: 'local.bot-board' },
 }
 
-/** Untyped on purpose: the fields come from the text of allowlist.ts. */
+/** How README.md writes a field; null is a number, written as the range it takes. */
+const WRITTEN: Record<QueryField, string | null> = {
+  bot: '<UUID>',
+  status: '<상태>',
+  limit: null,
+  cursor: '<커서>',
+  item: '<항목 번호>',
+  key: '<이 플러그인의 키>',
+}
+
+/** Untyped on purpose: it is also asked about queries with a field left out or out of range. */
 const argsOf = (query: object) => {
   const result = commandArgs(query as Query)
   return result.ok ? result.args : null
@@ -72,24 +93,59 @@ function writtenRange(query: object, field: string): string {
 }
 
 /** A command as README.md writes it, from what commandArgs makes of a query with every field set. */
-function writtenCommand(kind: string, fields: readonly string[]): string {
-  const query = { kind, ...Object.fromEntries(fields.map((f) => [f, FIELDS[f].value])) }
+function writtenCommand(query: Required<Query>): string {
   const args = argsOf(query)
-  assert.ok(args, `${kind} takes ${fields.join(', ')}`)
+  assert.ok(args, `${query.kind} is allowed`)
   const words = [...args]
-  for (const field of fields) {
-    const at = words.indexOf(String(FIELDS[field].value))
-    const written = FIELDS[field].written ?? writtenRange(query, field)
+  for (const [field, value] of Object.entries(query)) {
+    if (field === 'kind') continue
+    const at = words.indexOf(String(value))
+    const written = WRITTEN[field as QueryField] ?? writtenRange(query, field)
     const isOptional = argsOf({ ...query, [field]: undefined }) !== null
     words.splice(isOptional ? at - 1 : at, isOptional ? 2 : 1, isOptional ? `[${words[at - 1]} ${written}]` : written)
   }
   return words.join(' ')
 }
 
-const queryTypes = [...readRepoFile('src/reader/allowlist.ts').matchAll(/\| \{\s*kind: '([\w.]+)'([^}]*)\}/g)]
-const allowedCommands = queryTypes.map(([, kind, rest]) =>
-  writtenCommand(kind, Array.from(rest.matchAll(/(\w+)\??:/g), ([, field]) => field)),
-)
+const allowedCommands = Object.values(QUERIES).map(writtenCommand)
+
+const signature = (kind: string, fields: readonly string[]) => `${kind}(${[...fields].sort().join(', ')})`
+
+/** The text of `source` from `start` to the first `end` after it. */
+function between(source: string, start: string, end: string): string {
+  const at = source.indexOf(start)
+  const to = source.indexOf(end, at)
+  assert.ok(at >= 0 && to >= 0, `${start} is in allowlist.ts`)
+  return source.slice(at + start.length, to)
+}
+
+/** QUERIES against the Query type and the SHAPES table as allowlist.ts writes them; what it cannot read is a problem too. */
+function queryProblems(source: string): string[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '')
+  const notRead: string[] = []
+  const inType: string[] = []
+  for (const [branch] of between(text, 'export type Query =', '\nexport ').matchAll(/\{[^}]*\}|[^\s|{][^|{]*/g)) {
+    const kind = /\bkind\s*:\s*(['"`])([\w.]+)\1/.exec(branch)?.[2]
+    const fields = Array.from(branch.matchAll(/[{;,\n]\s*(?:readonly\s+)?['"]?(\w+)['"]?\??\s*:/g), ([, field]) => field)
+    if (kind === undefined) notRead.push(`not read: ${branch.trim()}`)
+    else inType.push(signature(kind, fields.filter((field) => field !== 'kind')))
+  }
+  const table = between(text, 'const SHAPES', '\n}\n')
+  const inShapes: string[] = []
+  for (const [, entry] of table.matchAll(/^ {2}([^\s}].*)$/gm)) {
+    const kind = /^(['"]?)([\w.]+)\1\s*:/.exec(entry)?.[2]
+    if (kind === undefined) notRead.push(`not read: ${entry}`)
+    else inShapes.push(kind)
+  }
+  const inTable = Object.entries(QUERIES).map(([kind, query]) =>
+    signature(kind, Object.keys(query).filter((field) => field !== 'kind')),
+  )
+  return [
+    ...notRead,
+    ...differences(inTable, inType),
+    ...differences(Object.keys(QUERIES).map((kind) => `shape ${kind}`), inShapes.map((kind) => `shape ${kind}`)),
+  ]
+}
 
 function commandProblems(markdown: string): string[] {
   const rows = tableRows(markdown, '| 명령 | 읽는 것과 쓰는 때 |')
@@ -131,10 +187,10 @@ const UNFINISHED = /아직 없|아직 .*(?:그림|측정값)|(?:둘|적을|채�
 
 const unfinishedLines = (markdown: string): string[] => markdown.split('\n').filter((line) => UNFINISHED.test(line))
 
-/** `markdown` with `from`, which is in it exactly once, replaced. */
-function edited(markdown: string, from: string | RegExp, to: string): string {
-  assert.equal(markdown.split(from).length, 2, `${from} is in README.md once`)
-  return markdown.replace(from, () => to)
+/** `text` with `from`, which is in it exactly once, replaced. */
+function edited(text: string, from: string | RegExp, to: string): string {
+  assert.equal(text.split(from).length, 2, `${from} is in the text once`)
+  return text.replace(from, () => to)
 }
 
 test('the README permission table is the manifest capabilities, each with what it is used for and not used for', () => {
@@ -154,7 +210,7 @@ test('a permission left out, made up, written twice or not explained is found', 
 })
 
 test('the README command table is the commands allowlist.ts makes, argument by argument', () => {
-  assert.equal(allowedCommands.length, 11)
+  assert.deepEqual(queryProblems(allowlistSource), [])
   assert.deepEqual(commandProblems(readme), [])
 })
 
@@ -177,6 +233,41 @@ test('a command left out, made up or written with other arguments is found', () 
     ['worker-list [--limit <1-100>]', 'worker-list [--limit <0-100>]'],
   ]
   for (const [from, to] of changed) assert.equal(problemsWith(from, to).length, 2, `${from} → ${to}`)
+})
+
+test('a command that only allowlist.ts has is found, however it is written there', () => {
+  const problemsWith = (from: string, to: string) => queryProblems(edited(allowlistSource, from, to))
+  const list = "  | { kind: 'plugin.list' }\n"
+  const added: [string, string][] = [
+    ["  | { kind: 'bot.extra' }\n", 'bot.extra()'],
+    ['  | { kind: "bot.extra" }\n', 'bot.extra()'],
+    ['  | { kind: `bot.extra` }\n', 'bot.extra()'],
+    ['  | {\n      kind: "bot.extra"\n      bot: string\n      limit?: number\n    }\n', 'bot.extra(bot, limit)'],
+    ['  | {readonly bot: string, kind: "bot.extra"}\n', 'bot.extra(bot)'],
+    ['  | { kind: "bot.extra"; "bot": string; status: \'a\' | "b" }\n', 'bot.extra(bot, status)'],
+  ]
+  for (const [type, missing] of added) assert.deepEqual(problemsWith(list, list + type), [`missing: ${missing}`], type)
+  assert.deepEqual(problemsWith(list, `${list}  | ExtraQuery\n`), ['not read: ExtraQuery'])
+  assert.deepEqual(problemsWith(list, `${list}  | { kind: Extra }\n`), ['not read: { kind: Extra }'])
+  assert.deepEqual(problemsWith(list, ''), ['unknown: plugin.list()'])
+  assert.deepEqual(problemsWith("kind: 'plugin.open'; key: string", "kind: 'plugin.open'; key: string; panel?: string"), [
+    'missing: plugin.open(key, panel)',
+    'unknown: plugin.open(key)',
+  ])
+  const shapes = "  'plugin.list': {"
+  assert.deepEqual(problemsWith(shapes, `  ...EXTRA,\n${shapes}`), ['not read: ...EXTRA,'])
+  for (const key of ["'bot.extra'", '"bot.extra"', 'extra', "'bot.extra' "]) {
+    const shape = `  ${key}: { fields: {}, args: () => ['bot', 'extra', '--json'] },\n`
+    assert.deepEqual(problemsWith(shapes, shape + shapes), [`missing: shape ${key.replace(/['" ]/g, '')}`])
+  }
+})
+
+test('quotes, spaces and comments in allowlist.ts that change no command are no problem', () => {
+  const problemsWith = (from: string, to: string) => queryProblems(edited(allowlistSource, from, to))
+  assert.deepEqual(problemsWith("  | { kind: 'bot.list' }\n", '  | { kind: "bot.list" }\n'), [])
+  assert.deepEqual(problemsWith("  | { kind: 'bot.list' }\n", "  | {kind:'bot.list'} // the bots | { kind: 'x' }\n"), [])
+  assert.deepEqual(problemsWith("  'bot.list': {", '  "bot.list": {'), [])
+  assert.deepEqual(queryProblems(allowlistSource.replaceAll("'", '"')), [])
 })
 
 test('the README settings table is the manifest settings, with their defaults and ranges', () => {
