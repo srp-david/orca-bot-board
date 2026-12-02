@@ -208,7 +208,9 @@ type WorkerLink = Disposable & {
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
 
-const NOT_TOLD = { rev: -1, failed: false }
+type Write = { rev: number; failed: boolean }
+
+const NOT_TOLD: Write = { rev: -1, failed: false }
 
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
 
@@ -223,6 +225,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   let refused = false
   /** The newest write of the layout that the worker told of. An edit is taken before it is written (design 11). */
   let lastWrite = NOT_TOLD
+  let toldSinceAsked: Write[] = []
 
   const pullSnapshot = coalesced(async () => {
     const snapshot = snapshotIn(await plugin.request('snapshot.get', haveRev === null ? {} : { haveRev }))
@@ -232,11 +235,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   })
 
   const edits = createBoardEdit({
-    async get() {
-      const layout = (await plugin.request('layout.get')) as unknown as Layout
-      if (layout.rev < lastWrite.rev) forgetWrites()
-      return layout
-    },
+    get: readLayout,
     apply: async (baseRev, op) => layoutIn(await plugin.request('layout.apply', { baseRev, op })),
     context() {
       const { snapshot } = state()
@@ -264,16 +263,32 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     if (failed !== state().saveFailed) dispatch({ type: 'save.changed', failed })
   }
 
-  function heardOfWrite(rev: number, failed: boolean) {
-    if (rev < lastWrite.rev) return
-    lastWrite = { rev, failed }
+  function keepNewest(write: Write) {
+    if (write.rev >= lastWrite.rev) lastWrite = write
+  }
+
+  function heardOfWrite(write: Write) {
+    toldSinceAsked.push(write)
+    keepNewest(write)
     tellSaveFailed()
   }
 
-  /** A worker that started again goes on from the rev it wrote last, and tells of a failed write when asked for the layout. */
-  function forgetWrites() {
-    lastWrite = NOT_TOLD
-    tellSaveFailed()
+  /**
+   * A worker tells of a failed write again before it answers. One that started again goes on from the
+   * rev it wrote last, so a rev below the last write told is of such a worker: only what it told counts.
+   */
+  async function readLayout(): Promise<Layout> {
+    for (;;) {
+      const told: Write[] = (toldSinceAsked = [])
+      const layout = (await plugin.request('layout.get')) as unknown as Layout
+      // Which worker told of a newer rev than the answer has, only a new answer says.
+      if (told.some(({ rev }) => rev > layout.rev)) continue
+      if (layout.rev < lastWrite.rev) lastWrite = NOT_TOLD
+      else if (connecting) lastWrite = { ...lastWrite, failed: false }
+      told.forEach(keepNewest)
+      tellSaveFailed()
+      return layout
+    }
   }
 
   function layoutUnread(error: unknown) {
@@ -300,15 +315,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     connecting = true
     retryAfterConnecting = false
     haveRev = null
-    // A failed write stays told until the answers say otherwise, so that the header does not flicker.
-    const told = lastWrite
-    const unheard = { ...NOT_TOLD, failed: told.failed }
-    lastWrite = unheard
     const [snapshot, layout, settings] = await Promise.allSettled([pullSnapshot(), pullLayout(), ensureSettings()])
-    if (lastWrite === unheard) {
-      lastWrite = told
-      if (layout.status === 'fulfilled') forgetWrites()
-    }
     connecting = false
     const lost = snapshot.status === 'rejected' || (layout.status === 'rejected' && isUnreachable(layout.reason))
     dispatch({ type: lost ? 'lost' : 'connected' })
@@ -331,7 +338,7 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
   onPost('layout.changed', (payload) => {
     const { rev, saveFailed } = (payload ?? {}) as Record<string, unknown>
-    if (typeof rev === 'number' && typeof saveFailed === 'number') heardOfWrite(rev, saveFailed !== 0)
+    if (typeof rev === 'number' && typeof saveFailed === 'number') heardOfWrite({ rev, failed: saveFailed !== 0 })
     else void pullOrReconnect(pullLayout, layoutUnread)
   })
   onPost('refresh.progress', (payload) => {
