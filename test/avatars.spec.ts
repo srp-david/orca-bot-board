@@ -7,7 +7,9 @@ import { test } from 'node:test'
 import { createAvatarsStore, isInsideDir, type AvatarFs, type AvatarsStore } from '../src/avatars.ts'
 import type { RawBotList, RawWorktreePs } from '../src/model/guards.ts'
 import type { RawInput } from '../src/model/snapshot.ts'
+import { avatarDisplayOf, createPanelAvatarCache, isSafeAvatarDataUri } from '../src/panel/avatars.ts'
 import type { Env } from '../src/reader/child-env.ts'
+import { readRepoFile, repoFiles } from './guards.ts'
 
 const BOT = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'
@@ -586,4 +588,195 @@ test('AC-2: on the real file system a linked avatar.png, bot.json or mascot is n
     await store.sync(rawWith({ [BOT]: [home] }))
     assert.deepEqual([store.current().get(BOT), await store.get([upload('v1')])], [{ avatarKey: upload('v1') }, { [upload('v1')]: null }])
   })
+})
+
+// --- The panel's side (src/panel/avatars.ts) --------------------------------------------------
+
+const SVG_URI = 'data:image/svg+xml;base64,PHN2Zy8+'
+const mascots = (count: number) => Array.from({ length: count }, (_, i) => `mascot:${'ABCDEFGHIJ'[Math.floor(i / 10)]}${i % 10}`)
+
+/** A panel cache whose worker answers as `answer` says. */
+function panelCache(answer: (keys: readonly string[]) => unknown, options: { maxEntries?: number } = {}) {
+  const calls: (readonly string[])[] = []
+  const cache = createPanelAvatarCache({
+    ...options,
+    async fetchAvatars(keys) {
+      calls.push(keys)
+      return (await answer(keys)) as { avatars: Record<string, string | null> }
+    },
+  })
+  return { cache, calls }
+}
+const allAs = (picture: unknown) => (keys: readonly string[]) => ({ avatars: Object.fromEntries(keys.map((key) => [key, picture])) })
+
+test('AC-6: only data:image/png or svg+xml with whole standard base64 is safe', () => {
+  for (const uri of [SVG_URI, 'data:image/png;base64,iVBORw0KGgo=', 'data:image/png;base64,AA==', 'data:image/png;base64,AAA=', 'data:image/png;base64,AAAA', 'data:image/png;base64,ab+/']) {
+    assert.equal(isSafeAvatarDataUri(uri), true, uri)
+  }
+  const bad: unknown[] = [
+    '', 'data:', 'data:image/png;base64,', 'data:image/svg+xml;base64,', 'data:image/png,AAAA', 'data:image/png;base64;x,AAAA', 'data:image/png;charset=utf-8;base64,AAAA',
+    ...['A', 'AA', 'AAA', 'A===', 'AAAAA', 'AAAA=', 'AA=A', '====', 'A=AA', 'AA==AAAA', 'AAA-', 'AAA_', 'AA A', 'AAA\n', 'AAAA\n', ' AAAA', 'AAA"', 'AAAé'].map((b) => `data:image/png;base64,${b}`),
+    'data:image/gif;base64,AAAA', 'data:image/jpeg;base64,AAAA', 'data:text/html;base64,AAAA', 'data:image/svg+xml;utf8,<svg/>', 'data:image/svgxxml;base64,AAAA',
+    'DATA:image/png;base64,AAAA', ' data:image/png;base64,AAAA', 'xdata:image/png;base64,AAAA', 'http://example.com/a.png', 'https://example.com/a.png',
+    'javascript:data:image/png;base64,AAAA', 'blob:x', 'file:///demo/a.png', null, undefined, 1, {}, [SVG_URI], new String(SVG_URI),
+  ]
+  for (const uri of bad) assert.equal(isSafeAvatarDataUri(uri), false, String(uri))
+  assert.equal(isSafeAvatarDataUri(`data:image/png;base64,${'A'.repeat(2_800_000)}`), true, 'the largest picture')
+})
+
+test('AC-6: a key is fetched once and kept, a picture or known absent', async () => {
+  const { cache, calls } = panelCache((keys) => ({ avatars: Object.fromEntries(keys.map((key) => [key, key === 'mascot:A1' ? SVG_URI : null])) }))
+  assert.equal(cache.get('mascot:A1'), undefined)
+  assert.equal(await cache.ensure(['mascot:A1', 'mascot:B1', 'mascot:A1']), true)
+  assert.deepEqual([cache.get('mascot:A1'), cache.get('mascot:B1'), cache.get('mascot:C1')], [SVG_URI, null, undefined])
+  assert.equal(await cache.ensure(['mascot:A1', 'mascot:B1']), false)
+  assert.equal(await cache.ensure([]), false)
+  assert.deepEqual(calls, [['mascot:A1', 'mascot:B1']])
+})
+
+test('AC-6: keys go out 8 at a time, and a key on its way is not asked for again', async () => {
+  const gate = Promise.withResolvers<void>()
+  const { cache, calls } = panelCache(async (keys) => {
+    await gate.promise
+    return allAs(SVG_URI)(keys)
+  })
+  const keys = mascots(19)
+  const first = cache.ensure(keys)
+  const second = cache.ensure([...keys.slice(0, 3), 'mascot:J9'])
+  gate.resolve()
+  assert.deepEqual([await first, await second], [true, true])
+  assert.deepEqual(calls.map((c) => c.length).sort(), [1, 3, 8, 8])
+  assert.deepEqual(calls.flat().sort(), [...keys, 'mascot:J9'].sort(), 'each key once')
+  assert.ok([...keys, 'mascot:J9'].every((key) => cache.get(key) === SVG_URI))
+})
+
+test('AC-6: whoever waits on keys another call asked for hears when they arrive', async () => {
+  const gate = Promise.withResolvers<void>()
+  const { cache, calls } = panelCache(async (keys) => {
+    await gate.promise
+    return allAs(SVG_URI)(keys)
+  })
+  const first = cache.ensure(['mascot:A1'])
+  const second = cache.ensure(['mascot:A1'])
+  gate.resolve()
+  assert.deepEqual([await first, await second, calls.length], [true, true, 1])
+})
+
+test('AC-6: an unsafe picture is kept as absent', async () => {
+  for (const bad of ['http://example.com/a.png', 'javascript:x', 'data:text/html;base64,AAAA', 'data:image/png;base64,A===', '', 1, {}, []]) {
+    const { cache, calls } = panelCache(allAs(bad))
+    await cache.ensure(['mascot:A1'])
+    assert.equal(cache.get('mascot:A1'), null, String(bad))
+    await cache.ensure(['mascot:A1'])
+    assert.equal(calls.length, 1)
+  }
+})
+
+test('AC-6: a failed call or an answer of another shape throws nothing, keeps nothing and may be tried again', async () => {
+  let answer: (keys: readonly string[]) => unknown
+  const { cache, calls } = panelCache((keys) => answer(keys))
+  const failures: ((keys: readonly string[]) => unknown)[] = [
+    () => Promise.reject(new Error('timeout')),
+    () => {
+      throw new Error('unavailable')
+    },
+    () => undefined, () => null, () => ({}), () => ({ avatars: null }), () => ({ avatars: 'x' }), () => ({ avatars: [] }),
+  ]
+  for (const [i, failure] of failures.entries()) {
+    answer = failure
+    assert.equal(await cache.ensure(['mascot:A1']), false)
+    assert.deepEqual([cache.get('mascot:A1'), calls.length], [undefined, i + 1])
+  }
+  answer = allAs(SVG_URI)
+  assert.equal(await cache.ensure(['mascot:A1']), true)
+  assert.equal(cache.get('mascot:A1'), SVG_URI)
+
+  const sync = createPanelAvatarCache({
+    fetchAvatars() {
+      throw new Error('no frame')
+    },
+  })
+  assert.equal(await sync.ensure(['mascot:A1']), false)
+})
+
+test('AC-6: one failed batch does not lose the others', async () => {
+  const keys = mascots(16)
+  const { cache } = panelCache((asked) => (asked.includes(keys[0]!) ? Promise.reject(new Error('timeout')) : allAs(SVG_URI)(asked)))
+  assert.equal(await cache.ensure(keys), true)
+  assert.deepEqual(keys.filter((key) => cache.get(key) === SVG_URI), keys.slice(8))
+})
+
+test('AC-6: keys the worker left out are asked for again, until a call answers none of them', async () => {
+  const keys = mascots(8)
+  const { cache, calls } = panelCache((asked) => allAs(SVG_URI)(asked.slice(0, 3)))
+  assert.equal(await cache.ensure(keys), true)
+  assert.deepEqual(calls, [keys, keys.slice(3), keys.slice(6)])
+  assert.ok(keys.every((key) => cache.get(key) === SVG_URI))
+
+  let answers = 1
+  const stuck = panelCache((asked) => allAs(SVG_URI)(answers-- > 0 ? asked.slice(0, 1) : []))
+  assert.equal(await stuck.cache.ensure(keys.slice(0, 3)), true, 'the first one came')
+  assert.deepEqual(stuck.calls, [keys.slice(0, 3), keys.slice(1, 3)])
+  assert.deepEqual(keys.slice(0, 3).map((key) => stuck.cache.get(key)), [SVG_URI, undefined, undefined])
+  assert.equal(await stuck.cache.ensure(keys.slice(0, 3)), false)
+  assert.equal(stuck.calls.length, 3)
+})
+
+test('AC-6: keys nobody asked for are not kept', async () => {
+  const { cache } = panelCache(() => ({ avatars: { 'mascot:B1': SVG_URI, 'mascot:A1': SVG_URI } }))
+  await cache.ensure(['mascot:A1'])
+  assert.deepEqual([cache.get('mascot:A1'), cache.get('mascot:B1')], [SVG_URI, undefined])
+  const inherited = panelCache(() => ({ avatars: {} }))
+  await inherited.cache.ensure(['constructor', '__proto__'])
+  assert.deepEqual([inherited.cache.get('constructor'), inherited.cache.get('__proto__')], [undefined, undefined])
+})
+
+test('AC-6: prune drops keys out of use only once there are more than maxEntries', async () => {
+  const { cache } = panelCache(allAs(SVG_URI), { maxEntries: 3 })
+  const [a, b, c, d] = mascots(4) as [string, string, string, string]
+  const kept = () => [a, b, c, d].filter((key) => cache.get(key) !== undefined)
+  await cache.ensure([a, b, c])
+  cache.prune(new Set([a]))
+  assert.deepEqual(kept(), [a, b, c])
+  await cache.ensure([d])
+  cache.prune(new Set([a, d]))
+  assert.deepEqual(kept(), [a, d])
+})
+
+test('AC-6: a bot shows its picture when there is a safe one, otherwise its fallback, otherwise the first letter of its name', () => {
+  const display = (bot: { avatarKey: string | null; fallback: string; name: string }, picture?: string | null) => avatarDisplayOf(bot, { get: () => picture })
+  const bot = { avatarKey: 'mascot:A1', fallback: '🦊', name: 'hub' }
+  assert.deepEqual(display(bot, SVG_URI), { kind: 'image', src: SVG_URI })
+  const text = { kind: 'text', text: '🦊' }
+  for (const picture of [undefined, null, '', 'http://example.com/a.png', 'javascript:x', 'data:image/png;base64,A===']) {
+    assert.deepEqual(display(bot, picture), text, String(picture))
+  }
+  assert.deepEqual(display({ ...bot, avatarKey: null }, SVG_URI), text)
+  assert.deepEqual(display({ ...bot, fallback: '' }), { kind: 'text', text: 'H' })
+  assert.deepEqual(display({ ...bot, fallback: ' ', name: '허브' }), { kind: 'text', text: '허' })
+  assert.deepEqual(display({ ...bot, fallback: '', name: '𝒜b' }), { kind: 'text', text: '𝒜' })
+  assert.deepEqual(display({ ...bot, fallback: '', name: '' }), { kind: 'text', text: '' })
+})
+
+test('AC-6: the panel module and what it loads import no Node module', () => {
+  const seen = new Set<string>()
+  const visit = (file: string) => {
+    if (seen.has(file)) return
+    seen.add(file)
+    const source = readRepoFile(file)
+    assert.ok(!/\bimport\s*\(|\brequire\s*\(|\bprocess\.|\bBuffer\b/.test(source), file)
+    for (const [, types, from] of source.matchAll(/^(?:import|export)\s+(type\s)?(?:[^'"]*?\sfrom\s+)?['"]([^'"]+)['"]/gm)) {
+      if (types) continue
+      assert.match(from!, /^\.\.?\//, `${file} imports ${from}`)
+      visit(posix.join(posix.dirname(file), from!))
+    }
+  }
+  visit('src/panel/avatars.ts')
+  assert.ok(seen.has('src/panel/avatars.ts'))
+})
+
+test('AC-4: no mascot or uploaded picture is in the repository', () => {
+  const files = repoFiles()
+  assert.ok(files.includes('src/avatars.ts'))
+  assert.deepEqual(files.filter((f) => /\.(?:svg|png|webp|jpe?g|gif)$/i.test(f)), [])
 })
