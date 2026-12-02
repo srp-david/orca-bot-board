@@ -1573,6 +1573,7 @@ const HUB_HISTORY: ItemHistoryAnswer = {
     { id: 'ev_1_2', at: 1790842500000, kind: 'status', actor: 'hub', text: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?' },
   ],
   more: false,
+  questionEventId: 'ev_1_2',
   questionText: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?',
 }
 

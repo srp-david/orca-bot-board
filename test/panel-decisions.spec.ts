@@ -576,7 +576,7 @@ test('AC-5: the history completes a question cut to 400, and the mark goes away'
   view.card().onlyButton('전문 보기').click()
   view.card().onlyButton(PAST).click()
   const complete = '가'.repeat(1000)
-  await view.asked[0]!.answer({ questionText: complete })
+  await view.asked[0]!.answer({ questionEventId: 'ev-1', questionText: complete })
   assert.equal(view.card().byClass('question-text')[0]!.visibleText(), complete)
   assert.deepEqual(cutBadge(view.card()), [])
   assert.deepEqual(fullNote(view.card()), [])
@@ -592,7 +592,7 @@ test('AC-5: a question past 4000 stays marked after the history completed it', a
   const view = decisions()
   view.show({ truncated: { ...NOTHING_CUT, questions: true }, items: withQuestion({ text: cutAt(400) }) })
   view.card().onlyButton(PAST).click()
-  await view.asked[0]!.answer({ questionText: cutAt(4000), questionTruncated: true })
+  await view.asked[0]!.answer({ questionEventId: 'ev-1', questionText: cutAt(4000), questionTruncated: true })
   assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
   assert.deepEqual(fullNote(view.card()), ['4000자까지만 보여 줍니다. 나머지는 Orca의 항목 화면에서 볼 수 있습니다.'])
   assert.equal(view.card().byClass('question-text')[0]!.visibleText(), cutAt(4000))
@@ -602,9 +602,38 @@ test('AC-5: the history says when a question was past 4000, also where the Snaps
   const view = decisions()
   view.show({ items: withQuestion({ text: 'shorter once its paths were hidden' }) })
   view.card().onlyButton(PAST).click()
-  await view.asked[0]!.answer({ questionText: 'shorter once its paths were hidden', questionTruncated: true })
+  await view.asked[0]!.answer({ questionEventId: 'ev-1', questionText: 'shorter once its paths were hidden', questionTruncated: true })
   assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
 })
+
+for (const questionEventId of ['ev_b', undefined]) {
+  const other = questionEventId ?? 'a question with no id'
+
+  test(`AC-5: the text of ${other} does not show under the choices of the question shown`, async () => {
+    const view = decisions()
+    const asking = question({
+      eventId: 'ev_a', text: cutAt(400), decisions: [{ question: 'A: publish the release?', replies: [reply('Publish')], multi: false }],
+    })
+    view.show({ truncated: { ...NOTHING_CUT, questions: true }, items: [item('a', { question: asking })] })
+    view.card().onlyButton('전문 보기').click()
+    view.card().onlyButton(PAST).click()
+    await view.asked[0]!.answer({ ...historyOf('said before'), questionEventId, questionText: 'B: archive the release?' })
+    assert.equal(view.card().byClass('question-text')[0]!.visibleText(), cutAt(400))
+    assert.doesNotMatch(view.card().visibleText(), /archive/)
+    assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+    assert.deepEqual(fullNote(view.card()), ['자료가 커서 400자로 줄였습니다. 지난 대화 보기를 누르면 전문을 읽습니다.'])
+    assert.match(pastOf(view.card()).visibleText(), /said before/)
+  })
+
+  test(`AC-5: ${other} past 4000 does not mark the question shown`, async () => {
+    const view = decisions()
+    view.show({ items: withQuestion({ eventId: 'ev_a', text: 'A: publish the release?' }) })
+    view.card().onlyButton(PAST).click()
+    await view.asked[0]!.answer({ questionEventId, questionText: cutAt(4000), questionTruncated: true })
+    assert.deepEqual(cutBadge(view.card()), [])
+    assert.deepEqual(fullNote(view.card()), [])
+  })
+}
 
 const MOVE = '봇으로 이동'
 const COPY = '항목 번호 복사'

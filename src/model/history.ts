@@ -91,6 +91,7 @@ export function itemHistoryOf(show: RawBotItemShow, botNames: ReadonlyMap<string
   return {
     events,
     more: nextCursor !== null || events.length < show.events.length,
+    ...(item.question === null ? {} : { questionEventId: hidePaths(item.question.eventId) }),
     ...(question === '' ? {} : { questionText: clean(question, MAX_TEXT) }),
     ...(isTooLong(question) ? { questionTruncated: true } : {}),
   }

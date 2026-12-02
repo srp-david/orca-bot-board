@@ -17,10 +17,10 @@ const event = (at: number, data: Partial<RawItemEventData> = {}, more: Partial<R
   id: `ev-${at}`, kind: 'status', at, actor: { kind: 'bot', botId: BOT, chatId: null }, data: { ...NO_DATA, ...data }, ...more,
 })
 
-const show = (events: RawItemEvent[], more: { question?: string; nextCursor?: string } = {}): RawBotItemShow => ({
+const show = (events: RawItemEvent[], more: { question?: string; eventId?: string; nextCursor?: string } = {}): RawBotItemShow => ({
   item: {
     uid: 'item-1', number: 1, status: 'needs_you', title: 'demo title', owner: { botId: BOT, name: 'hub' }, chat: null, madeBy: null,
-    question: more.question === undefined ? null : { eventId: 'ev-q', text: more.question, gist: '', decisions: [] },
+    question: more.question === undefined ? null : { eventId: more.eventId ?? 'ev-q', text: more.question, gist: '', decisions: [] },
     wait: null, links: [], createdAt: 0, lastActivityAt: 0, updatedAt: 0,
   },
   events,
@@ -40,6 +40,7 @@ test('the demo item answers its events oldest first, with who did what and the w
       { id: 'ev_1_2', at: 1790842500000, kind: 'status', actor: 'hub', text: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?' },
     ],
     more: false,
+    questionEventId: 'ev_1_2',
     questionText: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?',
   })
 })
@@ -76,11 +77,16 @@ test('a text of 4000 code points is whole; one of 4001 is cut to 4000 and marked
   assert.equal(cut!.truncated, true)
 
   const question = (text: string) => itemHistoryOf(show([], { question: text }), NAMES)
-  assert.deepEqual(question('가'.repeat(4000)), { events: [], more: false, questionText: '가'.repeat(4000) })
+  assert.deepEqual(question('가'.repeat(4000)), { events: [], more: false, questionEventId: 'ev-q', questionText: '가'.repeat(4000) })
   assert.deepEqual(question('가'.repeat(4001)), {
-    events: [], more: false, questionText: `${'가'.repeat(3999)}…`, questionTruncated: true,
+    events: [], more: false, questionEventId: 'ev-q', questionText: `${'가'.repeat(3999)}…`, questionTruncated: true,
   })
   assert.deepEqual(itemHistoryOf(show([]), NAMES), { events: [], more: false })
+})
+
+test('the question is named by its event, also when it has no text, and an item with no question names none', () => {
+  assert.deepEqual(itemHistoryOf(show([], { question: '', eventId: 'ev-2' }), NAMES), { events: [], more: false, questionEventId: 'ev-2' })
+  assert.ok(!('questionEventId' in itemHistoryOf(show([]), NAMES)))
 })
 
 test('the latest 50 events are answered, oldest first whatever the order they came in', () => {
@@ -117,11 +123,11 @@ test('no local path is in any text of the answer', () => {
   assert.equal(answer.questionText, 'open ~ or https://example.com/a')
 })
 
-function asBuildShows(text: string): string {
+function asBuildShows(text: string, eventId = 'ev-q') {
   const { raw, baseTime } = loadRaw('hub')
   const item = Object.values(raw.items!).flatMap((read) => read!.data!.items).find((i) => i.status === 'needs_you')!
-  item.question!.text = text
-  return build(raw, null, baseTime, null).items.find((i) => i.uid === item.uid)!.question!.text
+  Object.assign(item.question!, { text, eventId })
+  return build(raw, null, baseTime, null).items.find((i) => i.uid === item.uid)!.question!
 }
 
 test('paths are hidden and texts cut exactly as build() does for the Snapshot', () => {
@@ -136,10 +142,13 @@ test('paths are hidden and texts cut exactly as build() does for the Snapshot', 
   for (const path of paths) {
     for (const [before, after] of around) {
       const text = `${before}${path}${after}`
-      assert.equal(itemHistoryOf(show([], { question: text }), NAMES).questionText, asBuildShows(text), JSON.stringify(text))
+      const answer = itemHistoryOf(show([], { question: text, eventId: text }), NAMES)
+      const built = asBuildShows(text, text)
+      assert.equal(answer.questionText, built.text, JSON.stringify(text))
+      assert.equal(answer.questionEventId, built.eventId, JSON.stringify(text))
     }
   }
   for (const text of ['/home/example/x '.repeat(900), `${'가'.repeat(3990)} C:\\demo-drive\\long\\path`, `${'x'.repeat(3998)}"C:\\a b" tail`]) {
-    assert.equal(itemHistoryOf(show([], { question: text }), NAMES).questionText, asBuildShows(text))
+    assert.equal(itemHistoryOf(show([], { question: text }), NAMES).questionText, asBuildShows(text).text)
   }
 })

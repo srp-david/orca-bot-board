@@ -150,6 +150,8 @@ export type HistoryEvent = {
 export type ItemHistoryAnswer = {
   events: HistoryEvent[] // oldest first
   more: boolean // there are older events than these
+  /** Which question `questionText` is of, as `Item.question.eventId`; a read may know a newer one than the Snapshot. */
+  questionEventId?: string
   /** When the item's latest question text is present in `bot item show`, cleaned up to 4000 code points. */
   questionText?: string
   /** True when the original question text exceeded 4000 code points. */

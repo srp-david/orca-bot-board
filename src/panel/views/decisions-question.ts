@@ -16,13 +16,14 @@ const LONGEST = 4000
 const SHORTENED = 400
 
 /** `someShortened`: the Snapshot cut some questions short. `answer` is the item's history, once it was read. */
-export function questionText({ text }: Question, someShortened: boolean, answer: ItemHistoryAnswer | null): QuestionText {
+export function questionText({ eventId, text }: Question, someShortened: boolean, answer: ItemHistoryAnswer | null): QuestionText {
+  const read = answer?.questionEventId === eventId ? answer : null
   const length = text.endsWith(ELLIPSIS) ? [...text].length : 0
   if (someShortened && length === SHORTENED) {
-    if (answer?.questionText === undefined) return { text, cut: 'shortened' }
-    return { text: answer.questionText, cut: answer.questionTruncated === true ? 'long' : 'none' }
+    if (read?.questionText === undefined) return { text, cut: 'shortened' }
+    return { text: read.questionText, cut: read.questionTruncated === true ? 'long' : 'none' }
   }
-  return { text, cut: length >= LONGEST || answer?.questionTruncated === true ? 'long' : 'none' }
+  return { text, cut: length >= LONGEST || read?.questionTruncated === true ? 'long' : 'none' }
 }
 
 export function questionLine({ title, question }: Item): string {
