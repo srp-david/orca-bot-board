@@ -16,13 +16,13 @@ export function groupFlows(flows: readonly Flow[]): FlowEntry[] {
   const groups: Flow[][] = []
   for (const flow of flows) {
     const last = groups.at(-1)
-    if (last !== undefined && betweenSameBots(last[0], flow)) last.push(flow)
+    if (last !== undefined && sameSenderAndReceiver(last[0], flow)) last.push(flow)
     else groups.push([flow])
   }
   return groups.map(entryOf)
 }
 
-function betweenSameBots(a: Flow, b: Flow): boolean {
+function sameSenderAndReceiver(a: Flow, b: Flow): boolean {
   return a.from.kind === 'bot' && b.from.kind === 'bot' && a.from.botId === b.from.botId
     && a.to.kind === 'bot' && b.to.kind === 'bot' && a.to.botId === b.to.botId
 }
