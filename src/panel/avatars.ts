@@ -20,7 +20,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/
 
 export function isSafeAvatarDataUri(value: unknown): value is string {
   if (typeof value !== 'string') return false
-  const prefix = SAFE_PREFIX.exec(value)?.[0]
+  const prefix = value.match(SAFE_PREFIX)?.[0]
   if (prefix === undefined) return false
   const body = value.slice(prefix.length)
   return body.length % 4 === 0 && BASE64.test(body)

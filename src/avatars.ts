@@ -93,7 +93,7 @@ const UPLOAD_KEY = /^upload:([^:]+):[A-Za-z0-9_-]{1,64}$/
 
 export function isAvatarKey(key: unknown): key is string {
   if (typeof key !== 'string') return false
-  const botId = UPLOAD_KEY.exec(key)?.[1]
+  const botId = key.match(UPLOAD_KEY)?.[1]
   return MASCOT.test(key) || (botId !== undefined && isValidBotId(botId))
 }
 
@@ -103,7 +103,7 @@ const NOT_DISPLAY_TEXT = /[/\\:<>"']/
 function metaOf(botId: string, avatar: unknown): BotAvatarMeta {
   if (typeof avatar !== 'string') return { avatarKey: null }
   if (MASCOT.test(avatar)) return { avatarKey: avatar }
-  const upload = UPLOAD.exec(avatar)
+  const upload = avatar.match(UPLOAD)
   if (upload) return { avatarKey: `upload:${botId}:${upload[1]}` }
   const text = avatar.trim()
   const isDisplayText = !CONTROL.test(avatar) && !NOT_DISPLAY_TEXT.test(text) && text !== '' && [...text].length <= 8
@@ -251,7 +251,7 @@ export function createAvatarsStore({
   }
 
   async function pictureOf(key: string): Promise<string | null> {
-    const mascotId = MASCOT.exec(key)?.[1]
+    const mascotId = key.match(MASCOT)?.[1]
     const folder = folderByUploadKey.get(key)
     if (mascotId === undefined && folder === undefined) return null
     const cached = cache.get(key)
