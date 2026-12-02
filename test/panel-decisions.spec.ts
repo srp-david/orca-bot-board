@@ -6,6 +6,7 @@ import { initialState, reduce } from '../src/panel/store.ts'
 import { createDecisions } from '../src/panel/views/decisions.ts'
 import type { Bot, Item, ItemHistoryAnswer, NavigateTarget, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
+import { cssRules, readRepoFile } from './guards.ts'
 import { FakeDocument, asDocument, asFake, type FakeElement } from './panel-fakes.ts'
 import { HOUR, MINUTE } from './schedule-fakes.ts'
 import { expectedPath } from './snapshot-fixtures.ts'
@@ -635,4 +636,32 @@ test('every text of an opened card follows the language', async () => {
   assert.doesNotMatch(view.el.visibleText(), /[가-힣]/)
   const attributes = view.el.all(() => true).flatMap((el) => ['aria-label', 'title'].map((name) => el.getAttribute(name) ?? ''))
   assert.doesNotMatch(attributes.join(' '), /[가-힣]/)
+})
+
+const css = cssRules(readRepoFile('src/panel/panel.css'))
+const declared = (selector: string, property: string): string[] =>
+  css
+    .filter((rule) => rule.selector.split(',').some((one) => one.trim() === selector))
+    .flatMap((rule) => rule.declarations.split(';'))
+    .map((declaration) => declaration.split(/:(.*)/s).map((half) => half.trim()))
+    .flatMap(([name, value]) => (name === property && value !== undefined ? [value] : []))
+
+test('AC-1: each zone has a colour of its own, from a variable of Orca', () => {
+  const colours = ['needs', 'waiting', 'signals'].map((zone) => {
+    const [border] = declared(`.zone-${zone}`, 'border-inline-start-color')
+    const [title] = declared(`.zone-${zone} .zone-title`, 'color')
+    assert.match(border ?? '', /^var\(--orca-[a-z-]+\)$/)
+    assert.match(title ?? '', /^var\(--orca-[a-z-]+\)$/)
+    return `${border} ${title}`
+  })
+  assert.equal(new Set(colours).size, 3, colours.join(' | '))
+})
+
+test('AC-3: a choice looks like text, not like a button', () => {
+  assert.deepEqual(declared('.decision-choice', 'cursor'), ['default'])
+  assert.deepEqual(declared('.decision-choice', 'user-select'), ['text'])
+  for (const property of ['border', 'background', 'background-color', 'box-shadow', 'border-radius', 'transition']) {
+    assert.deepEqual(declared('.decision-choice', property), [], property)
+  }
+  assert.deepEqual(css.filter((rule) => /decision-choice[^s]*:(hover|active|focus)/.test(rule.selector)), [])
 })

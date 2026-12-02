@@ -316,7 +316,7 @@ button:hover {
   outline-offset: -2px;
 }
 
-.avatar {
+.bot-main .avatar {
   grid-row: 1 / span 3;
   align-self: center;
   width: 28px;
@@ -355,7 +355,7 @@ button:hover {
   grid-column: 2;
 }
 
-.bot-name,
+.bot-main .bot-name,
 .bot-provider,
 .bot-activity,
 .bot-items-read,
@@ -519,6 +519,242 @@ button:hover {
 .agent[data-state="blocked"] .agent-glyph,
 .agent[data-state="failed"] .agent-glyph {
   color: var(--orca-destructive);
+}
+
+/* Decisions (docs/design.md 3.2) */
+
+.decisions {
+  display: grid;
+  gap: 14px;
+}
+
+.zone {
+  min-width: 0;
+  padding-inline-start: 8px;
+  border-inline-start: 3px solid transparent;
+}
+
+.zone-title {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.zone-needs {
+  border-inline-start-color: var(--orca-primary);
+}
+
+.zone-needs .zone-title {
+  color: var(--orca-foreground);
+}
+
+.zone-waiting {
+  border-inline-start-color: var(--orca-muted-foreground);
+}
+
+.zone-waiting .zone-title {
+  color: var(--orca-muted-foreground);
+}
+
+.zone-signals {
+  border-inline-start-color: var(--orca-destructive);
+}
+
+.zone-signals .zone-title {
+  color: var(--orca-destructive);
+}
+
+.zone-toggle,
+.card-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  text-align: start;
+}
+
+.zone-toggle {
+  margin-inline-start: -4px;
+  padding: 2px 4px;
+  font-weight: inherit;
+}
+
+.toggle-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.toggle-count:empty {
+  display: none;
+}
+
+.decision-cards {
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.decision-card {
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  color: var(--orca-card-foreground);
+  background: var(--orca-card);
+}
+
+.decision-head,
+.row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+}
+
+.decision-head .avatar {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: 50%;
+  font-size: 11px;
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+}
+
+.avatar-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.item-number {
+  font-weight: 600;
+}
+
+.item-number,
+.row-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.chat-title,
+.row-time,
+.event-kind,
+.choice-detail,
+.choice-multi {
+  color: var(--orca-muted-foreground);
+}
+
+.question-cut,
+.cut-note {
+  color: var(--orca-destructive);
+}
+
+.question-cut {
+  font-size: 11px;
+}
+
+.decision-question {
+  margin-top: 4px;
+  font-weight: 600;
+}
+
+.decision-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 2px;
+}
+
+/* An answer is given in Orca: a choice has nothing of a button. */
+.decision-choice {
+  cursor: default;
+  user-select: text;
+}
+
+.decision-choice::before {
+  content: "– ";
+  color: var(--orca-muted-foreground);
+}
+
+.choice-star {
+  margin-inline-start: 4px;
+  color: var(--orca-primary);
+}
+
+.card-toggle {
+  display: flex;
+  margin: 4px 0 0 -6px;
+  color: var(--orca-muted-foreground);
+}
+
+.decision-whole,
+.decision-past {
+  margin-top: 2px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--orca-border);
+}
+
+.question-text,
+.event-text {
+  white-space: pre-wrap;
+}
+
+.full-decision {
+  margin-top: 6px;
+}
+
+.full-question {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 6px;
+  font-weight: 600;
+}
+
+.full-choice .choice-detail {
+  margin-inline-start: 8px;
+}
+
+.rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.row {
+  padding: 3px 0;
+}
+
+.row + .row {
+  border-top: 1px solid var(--orca-border);
+}
+
+.signal-kind {
+  font-weight: 600;
+}
+
+.decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 6px;
+}
+
+.action,
+.history-retry {
+  border-color: var(--orca-border);
+}
+
+.action:disabled {
+  color: var(--orca-muted-foreground);
+  background: transparent;
+  cursor: default;
 }
 
 /* Motion (docs/design.md 14) */
