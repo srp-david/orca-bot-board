@@ -1,6 +1,7 @@
 // Panel requests (docs/design.md 9): each one checks its input at the boundary, does its one thing
 // and answers with plain JSON. A bad input is `invalid_params`, and nothing has happened by then.
-import type { Layout } from './board/layout.ts'
+import { isValidBotId, type Layout } from './board/layout.ts'
+import type { How, NavigateTarget } from './navigate.ts'
 import type { Snapshot } from './protocol.ts'
 import type { RefreshOutcome } from './schedule/scheduler.ts'
 
@@ -47,14 +48,15 @@ function fieldsOf(input: unknown, allowed: readonly string[], optional: boolean)
   return input as Record<string, unknown>
 }
 
-const PANEL_ID = /^[A-Za-z0-9_-]{1,64}$/
+/** A panel id, and the key of an agent. */
+const OPAQUE_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export type PresenceDeps = { report(panelId: string): void; tier(): Tier }
 
 /** `presence.report { panelId }` → `{ tier }`: a heartbeat from a panel being drawn (design 8.5). */
 export function handlePresenceReport(input: unknown, deps: PresenceDeps): { tier: Tier } {
   const { panelId } = fieldsOf(input, ['panelId'], false)
-  if (typeof panelId !== 'string' || !PANEL_ID.test(panelId)) throw invalid('panelId is not 1 to 64 of [A-Za-z0-9_-]')
+  if (typeof panelId !== 'string' || !OPAQUE_ID.test(panelId)) throw invalid('panelId is not 1 to 64 of [A-Za-z0-9_-]')
   deps.report(panelId)
   return toJson({ tier: deps.tier() })
 }
@@ -88,4 +90,20 @@ export type LayoutGetDeps = { load(): Promise<Layout> }
 export async function handleLayoutGet(input: unknown, deps: LayoutGetDeps): Promise<Layout> {
   fieldsOf(input, [], true)
   return toJson(await deps.load())
+}
+
+export type NavigateDeps = { go(target: NavigateTarget): Promise<{ how: How }> }
+
+function navigateTargetOf(input: unknown): NavigateTarget {
+  const { kind, botId, key } = fieldsOf(input, ['kind', 'botId', 'key'], false)
+  if (kind === 'bot' && key === undefined && typeof botId === 'string' && isValidBotId(botId)) return { kind, botId }
+  if (kind === 'agent' && botId === undefined && typeof key === 'string' && OPAQUE_ID.test(key)) return { kind, key }
+  throw invalid('target is not a bot by its id or an agent by its key')
+}
+
+/** `navigate { target }` → `{ how }` (design 10). The panel never names a path, workspace or terminal. */
+export async function handleNavigate(input: unknown, deps: NavigateDeps): Promise<{ how: How }> {
+  const { target } = fieldsOf(input, ['target'], false)
+  const { how } = await deps.go(navigateTargetOf(target))
+  return toJson({ how })
 }
