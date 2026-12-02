@@ -33,29 +33,30 @@ export type Notifier = {
 /** A decision by what a notification may say of it (nothing of the item) and its key. `bot` is null when not on the board. */
 type StaleDecision = { key: string; bot: string | null; minutes: number }
 
-type Sent = Map<string, number>
+type EpochMs = number
+type SentAt = Map<string, EpochMs>
 
 export const notifyKey = (item: Item): string => `${item.uid}:${item.question?.eventId ?? 'no-question'}`
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-const isTime = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+const isTime = (v: unknown): v is EpochMs => typeof v === 'number' && Number.isFinite(v)
 
 /** What is stored; `newer` was written by a later version and must not be written over. */
-type Stored = 'newer' | Sent
+type Stored = 'newer' | SentAt
 
 function parseStored(value: unknown): Stored {
   if (!isRecord(value)) return new Map()
   if (typeof value.schema === 'number' && value.schema > 1) return 'newer'
   if (value.schema !== 1 || !isRecord(value.sent)) return new Map()
   const entries = Object.entries(value.sent)
-  return entries.every((e): e is [string, number] => isTime(e[1])) ? new Map(entries) : new Map()
+  return entries.every((e): e is [string, EpochMs] => isTime(e[1])) ? new Map(entries) : new Map()
 }
 
 const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-function toStored(sent: Sent) {
-  const newest = [...sent].sort(([a, atA], [b, atB]) => atA - atB || byText(a, b)).slice(-MAX_NOTIFY_KEYS)
+function toStored(sentAt: SentAt) {
+  const newest = [...sentAt].sort(([a, atA], [b, atB]) => atA - atB || byText(a, b)).slice(-MAX_NOTIFY_KEYS)
   return { schema: 1, sent: Object.fromEntries(newest) }
 }
 
@@ -81,7 +82,7 @@ export function notificationOf(decisions: readonly StaleDecision[]): { title: st
 }
 
 export function createNotifier({ host, storage, clock, log, stopping }: NotifierDeps): Notifier {
-  const sent: Sent = new Map()
+  const sentAt: SentAt = new Map()
   let store: 'unread' | 'ours' | 'newer' = 'unread'
   let unsaved = false
   let lastSentAt = -Infinity
@@ -103,14 +104,14 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
     const now = clock.now()
     for (const [key, at] of stored) {
       if (at <= now) lastSentAt = Math.max(lastSentAt, at)
-      if (!sent.has(key)) sent.set(key, at)
+      if (!sentAt.has(key)) sentAt.set(key, at)
     }
   }
 
   async function save(): Promise<void> {
     if (store !== 'ours' || !unsaved) return
     try {
-      await storage.set(NOTIFY_STORAGE_KEY, toStored(sent))
+      await storage.set(NOTIFY_STORAGE_KEY, toStored(sentAt))
       unsaved = false
     } catch {
       log('the notifications sent could not be saved; a later check tries again')
@@ -130,7 +131,7 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
     if (latest === null || stopping() || !host.has('notifications.show')) return []
     const { snapshot, settings } = latest
     if (!settings.notifyStaleDecisions || settings.demoData) return []
-    return staleDecisions(snapshot, settings.staleNeedsYouMinutes).filter(({ key }) => !sent.has(key))
+    return staleDecisions(snapshot, settings.staleNeedsYouMinutes).filter(({ key }) => !sentAt.has(key))
   }
 
   async function checkNow(): Promise<void> {
@@ -140,7 +141,7 @@ export function createNotifier({ host, storage, clock, log, stopping }: Notifier
       const now = clock.now()
       if (decisions.length > 0 && now - lastSentAt >= COOLDOWN_MS && (await show(decisions))) {
         lastSentAt = now
-        for (const { key } of decisions) sent.set(key, now)
+        for (const { key } of decisions) sentAt.set(key, now)
         unsaved = true
       }
     }
