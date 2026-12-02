@@ -13,7 +13,7 @@ export type CardDeps = {
   now(): number
 }
 
-const SAID_MS = 3_000
+const PRESS_RESULT_SHOWN_MS = 3_000
 
 export type CardView = {
   item: Item
@@ -151,7 +151,7 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
     move.disabled = !home
     setAttribute(move, 'title', home ? null : t('decisions.noHome'))
     setText(copy, t('decisions.copy'))
-    if (said !== null && now - said.at >= SAID_MS) said = null
+    if (said !== null && now - said.at >= PRESS_RESULT_SHOWN_MS) said = null
     setText(saidText, said === null ? '' : t(said.key))
   }
 
