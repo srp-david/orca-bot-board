@@ -76,6 +76,14 @@ export function listedBots(facts: Iterable<BotFacts>, filter: BoardFilter): BotF
       BOT_STATES.indexOf(a.state) - BOT_STATES.indexOf(b.state) || byText(a.bot.name, b.bot.name) || byText(a.bot.id, b.bot.id))
 }
 
+export function rememberLast<A extends readonly unknown[], R>(compute: (...args: A) => R): (...args: A) => R {
+  let last: { args: A; result: R } | null = null
+  return (...args) => {
+    if (last === null || args.some((arg, i) => !Object.is(arg, last?.args[i]))) last = { args, result: compute(...args) }
+    return last.result
+  }
+}
+
 /** The worker resolves edits over the same graph (snapshotLayoutContext in worker.ts). */
 export function boardViewOf({ bots, graph, builtAt }: Snapshot, layout: Layout | null): BoardView {
   const ids = bots.map((b) => b.id)

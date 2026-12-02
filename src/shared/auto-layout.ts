@@ -246,20 +246,25 @@ function pairNeighbours(siblings: readonly BoardNode[], partners: Partners): Boa
   return rows
 }
 
+/** How far a line stands in from the edge of the box it passes or leaves. */
+const LANE_INSET = 4
+const STEM_INSET = 10
+
 function elbow(parent: Placed, child: Placed): PrimaryEdgePath {
   // The two bots of a pair have their children in one column, so each has a lane of its own.
   const step = child.rowX - parent.rowX
   const fromRight = parent.slot === 'right'
-  const laneX = child.rowX - (fromRight ? Math.max(2, (step - 4) / 2) : Math.max(4, step - 4))
-  const startX = fromRight ? parent.node.x + 10 : Math.max(laneX, parent.node.x + 4)
+  const outerLane = Math.max(LANE_INSET, step - LANE_INSET)
+  const laneX = child.rowX - (fromRight ? outerLane / 2 : outerLane)
+  const startX = fromRight ? parent.node.x + STEM_INSET : Math.max(laneX, parent.node.x + LANE_INSET)
   const bottom = parent.node.y + parent.node.height
   const turnY = bottom + ROW_GAP / 2
   const { x, y, height } = child.node
   const middle = y + height / 2
   const above = y - ROW_GAP / 2
-  const into = child.slot === 'right'
-    ? [{ x: laneX, y: above }, { x: x + 10, y: above }, { x: x + 10, y }]
-    : [{ x: laneX, y: middle }, { x, y: middle }]
+  const intoSide = [{ x: laneX, y: middle }, { x, y: middle }]
+  const intoTop = [{ x: laneX, y: above }, { x: x + STEM_INSET, y: above }, { x: x + STEM_INSET, y }]
+  const into = child.slot === 'right' ? intoTop : intoSide
   const points = [{ x: startX, y: bottom }, { x: startX, y: turnY }, { x: laneX, y: turnY }, ...into]
   return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
 }
@@ -306,7 +311,12 @@ function arc(from: Placed, to: Placed, rowsRight: number, kind: Edge['kind'], in
 }
 
 function toMargin({ node, slot }: Placed, rowsRight: number, kind: Edge['kind']): Point[] {
-  if (slot !== 'left') return [{ x: rowsRight, y: node.y + node.height / 2 + kindOffset(kind) }]
+  return slot === 'left'
+    ? overPartnerToMargin(node, rowsRight, kind)
+    : [{ x: rowsRight, y: node.y + node.height / 2 + kindOffset(kind) }]
+}
+
+function overPartnerToMargin(node: LayoutNode, rowsRight: number, kind: Edge['kind']): Point[] {
   const x = node.x + node.width / 2 + kindOffset(kind)
   const above = node.y - ROW_GAP / 2
   return [{ x, y: node.y }, { x, y: above }, { x: rowsRight, y: above }]

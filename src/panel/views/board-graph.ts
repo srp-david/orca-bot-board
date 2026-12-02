@@ -1,12 +1,12 @@
 // The relation graph: bots placed by layoutNarrow, the lines between them behind (docs/design.md 3.3, 6.4).
 import type { BoardView } from '../../board/layout.ts'
 import type { Bot } from '../../protocol.ts'
-import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutOptions, type NarrowLayoutResult, type SectionKind } from '../../shared/auto-layout.ts'
+import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutResult, type SectionKind } from '../../shared/auto-layout.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { element, keyed, setAttribute, setChildren, setText, svgElement } from '../dom.ts'
 import type { PanelState } from '../store.ts'
 import { createBotCard } from './board-card.ts'
-import type { BotFacts } from './board-model.ts'
+import { rememberLast, type BotFacts } from './board-model.ts'
 import { createBotNode, type NodeActions } from './board-node.ts'
 
 export type GraphInput = {
@@ -40,7 +40,12 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
     const title = element(document, 'h3', { className: 'section-title' })
     return { title, el: element(document, 'div', { className: 'section', attributes: { role: 'group' } }) }
   })
-  const layout = remembered(layoutNarrow)
+  const layout = rememberLast(
+    (view: BoardView, bots: readonly Bot[], width: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
+      layoutNarrow(view, bots, {
+        width, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
+      }),
+  )
   let drawn: NarrowLayoutResult | null = null
 
   function place(result: NarrowLayoutResult) {
@@ -114,9 +119,7 @@ export function createBoardGraph(document: Document, actions: NodeActions): Boar
       const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
       if (selected !== undefined) card.update(selected, now)
       const placeWithCard = () => {
-        const result = layout(view, bots, {
-          width, selectedBotId, showSecondaryEdges: state.ui.showSecondaryEdges, card: selected === undefined ? null : { botId: selected.bot.id, height: cardHeight },
-        })
+        const result = layout(view, bots, width, selectedBotId, state.ui.showSecondaryEdges, cardHeight)
         place(result)
         return result
       }
@@ -137,15 +140,4 @@ const SECTION_TITLES = {
 
 function sectionTitle({ kind, title: name, collapsed, botCount: count }: LayoutSection): string {
   return kind === 'group' ? t(collapsed ? 'section.groupFolded' : 'section.group', { name, count }) : t(SECTION_TITLES[kind], { count })
-}
-
-function remembered(layout: typeof layoutNarrow): (view: BoardView, bots: readonly Bot[], options: NarrowLayoutOptions) => NarrowLayoutResult {
-  let last: { view: BoardView; bots: readonly Bot[]; key: string; result: NarrowLayoutResult } | null = null
-  return (view, bots, options) => {
-    const key = JSON.stringify(options)
-    if (last === null || last.view !== view || last.bots !== bots || last.key !== key) {
-      last = { view, bots, key, result: layout(view, bots, options) }
-    }
-    return last.result
-  }
 }

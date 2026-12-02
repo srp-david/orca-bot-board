@@ -6,7 +6,7 @@ import { button, element, setAttribute, setText } from '../dom.ts'
 import type { BoardView, PanelState } from '../store.ts'
 import { createBoardGraph } from './board-graph.ts'
 import { createBoardList } from './board-list.ts'
-import { boardViewOf, factsOf, itemsReadAt, type BotFacts } from './board-model.ts'
+import { boardViewOf, factsOf, itemsReadAt, rememberLast } from './board-model.ts'
 import type { NodeActions } from './board-node.ts'
 
 export type BoardActions = NodeActions & { selectView(view: BoardView): void; toggleSecondaryEdges(): void }
@@ -25,7 +25,7 @@ export function createBoard(document: Document, actions: BoardActions): Board {
   const graph = createBoardGraph(document, actions)
   const list = createBoardList(document, actions)
   const el = element(document, 'div', { className: 'board' }, [bar, graph.el, list.el])
-  const read = remembered()
+  const readBoard = rememberLast((snapshot: Snapshot, layout: Layout | null) => ({ view: boardViewOf(snapshot, layout), facts: factsOf(snapshot) }))
 
   return {
     el,
@@ -33,7 +33,7 @@ export function createBoard(document: Document, actions: BoardActions): Board {
       const { snapshot, layout, ui } = state
       el.hidden = snapshot === null || snapshot.bots.length === 0
       if (snapshot === null) return
-      const { view, facts } = read(snapshot, layout)
+      const { view, facts } = readBoard(snapshot, layout)
       setAttribute(viewSwitch, 'aria-label', t('board.views'))
       for (const button of views) {
         setText(button.el, t(`board.${button.view}`))
@@ -55,14 +55,4 @@ export function createBoard(document: Document, actions: BoardActions): Board {
 function structureText({ mode }: ResolvedBoard, { graph, bots }: Snapshot): string {
   const count = bots.length
   return mode === 'auto' ? t('board.structure', { structure: t(`structure.${graph.structure}`), count }) : t('board.count', { count })
-}
-
-function remembered(): (snapshot: Snapshot, layout: Layout | null) => { view: ResolvedBoard; facts: Map<string, BotFacts> } {
-  let last: { snapshot: Snapshot; layout: Layout | null; read: { view: ResolvedBoard; facts: Map<string, BotFacts> } } | null = null
-  return (snapshot, layout) => {
-    if (last === null || last.snapshot !== snapshot || last.layout !== layout) {
-      last = { snapshot, layout, read: { view: boardViewOf(snapshot, layout), facts: factsOf(snapshot) } }
-    }
-    return last.read
-  }
 }
