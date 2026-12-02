@@ -137,6 +137,13 @@ test('AC-3: a title links every number it names, but not its own, nor one that n
   assert.deepEqual(checkedPairsOf(items), [['a', 'other', 'low'], ['a', 'third', 'low']])
 })
 
+test('AC-3: an item with a whole title given is read by it, even when it is listed twice; the others by their own', () => {
+  const [a, again, b] = [item('a', { number: 1, title: 'see #4…' }), item('a', { number: 1, title: 'see #4…', botId: 'x' }), item('b', { number: 2, title: '#42' })]
+  const found = correlateItems([a, again, b, ...NAMED], [], new Map([[a, 'see #4000'], [again, 'see #42']]))
+  assert.deepEqual(found.get('other')?.confidence, { a: 'low', b: 'low' })
+  assert.equal(found.has('third'), false)
+})
+
 test('AC-3: a title that names a number several bots have links each of them', () => {
   const items = [item('a', { number: 1, title: 'after #42' }), item('b', { number: 42, botId: 'x' }), item('c', { number: 42, botId: 'y' })]
   assert.deepEqual(checkedPairsOf(items), [['a', 'b', 'low'], ['a', 'c', 'low']])

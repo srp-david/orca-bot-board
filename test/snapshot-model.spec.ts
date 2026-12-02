@@ -282,6 +282,42 @@ test('AC-3: with correlateItems on, each linked item has its links and how sure 
   assert.equal(Object.hasOwn(shown(6), 'relatedConfidence'), false)
 })
 
+/** The flat demo with no evidence but the titles given to its first items, which get these numbers. */
+function titledRaw(rows: { number: number; title: string }[]) {
+  const { raw, baseTime } = loadRaw('flat')
+  raw.inbox!.data!.messages = []
+  for (const i of Object.values(raw.items!).flatMap((read) => read!.data!.items)) Object.assign(i, { title: '', madeBy: null, links: [] })
+  const open = build(raw, null, baseTime, null).items
+  assert.ok(open.length >= rows.length)
+  const byUid = new Map(Object.values(raw.items!).flatMap((read) => read!.data!.items).map((i) => [i.uid, i]))
+  for (const [i, row] of rows.entries()) Object.assign(byUid.get(open[i]!.uid)!, row)
+  const items = build(raw, null, baseTime, null, undefined, undefined, withLinks).items
+  const shown = (number: number) => items.find((i) => i.number === number)!
+  const numbersOf = (number: number) => shown(number).related.map((uid) => items.find((i) => i.uid === uid)!.number)
+  return { raw, baseTime, shown, numbersOf }
+}
+
+for (const [cut, title] of [
+  ['#12…', `${'a'.repeat(135)} #1234`], ['item 12…', `${'a'.repeat(131)} item 1234`],
+] as const) {
+  test(`AC-3: a title cut to 140 ending in "${cut}" names the item its whole title does, 1234, not 12`, () => {
+    const { shown, numbersOf } = titledRaw([{ number: 7, title }, { number: 12, title: '' }, { number: 1234, title: '' }])
+    assert.ok(shown(7).title.endsWith(cut), shown(7).title)
+    assert.equal([...shown(7).title].length, 140)
+    assert.deepEqual(numbersOf(7), [1234])
+    assert.deepEqual(shown(7).relatedConfidence, { [shown(1234).uid]: 'low' })
+    assert.deepEqual([numbersOf(12), numbersOf(1234)], [[], [7]])
+  })
+}
+
+test('AC-3: a number past the cut of a title links, but not one inside a local path, which is hidden', () => {
+  const { shown, numbersOf } = titledRaw([
+    { number: 7, title: `${'a'.repeat(200)} #1234 ~/jobs/(#12)` }, { number: 12, title: '' }, { number: 1234, title: '' },
+  ])
+  assert.equal([...shown(7).title].length, 140)
+  assert.deepEqual(numbersOf(7), [1234])
+})
+
 test('AC-1: without correlateItems, or with it off, no item has links, though the same reads would link some', () => {
   for (const scenario of SCENARIOS) {
     const { raw, baseTime } = linkedRaw(scenario)

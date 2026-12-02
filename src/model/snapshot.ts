@@ -306,19 +306,21 @@ function compareItems(a: Item, b: Item): number {
   )
 }
 
-function buildItems(raw: RawInput, index: Index): Item[] {
-  const items: Item[] = []
+/** The open items, and each one's title as the CLI gave it: whole, with its local paths. */
+function buildItems(raw: RawInput, index: Index): { items: Item[]; rawTitles: ReadonlyMap<Item, string> } {
+  const rawTitles = new Map<Item, string>()
   for (const botId of index.botIds) {
     for (const rawItem of data(raw.items?.[botId])?.items ?? []) {
       const status = rawItem.status
-      if (isOpen(status)) items.push(toItem({ ...rawItem, status }, botId))
+      if (isOpen(status)) rawTitles.set(toItem({ ...rawItem, status }, botId), rawItem.title)
     }
   }
-  return items.sort(compareItems)
+  return { items: [...rawTitles.keys()].sort(compareItems), rawTitles }
 }
 
-function withRelated(items: Item[], flows: Flow[]): Item[] {
-  const correlations = correlateItems(items, flows)
+function withRelated(items: Item[], flows: Flow[], rawTitles: ReadonlyMap<Item, string>): Item[] {
+  const fullTitles = new Map([...rawTitles].map(([item, title]) => [item, hidePaths(title)]))
+  const correlations = correlateItems(items, flows, fullTitles)
   return items.map((item) => {
     const found = correlations.get(item.uid)
     return found === undefined ? item : { ...item, related: found.related, relatedConfidence: found.confidence }
@@ -927,7 +929,7 @@ export function build(
   options?: { staleNeedsYouMinutes?: number; correlateItems?: boolean },
 ): Snapshot {
   const index = indexReads(raw)
-  const items = buildItems(raw, index)
+  const { items, rawTitles } = buildItems(raw, index)
   const agents = buildAgents(raw, index)
   const automations = buildAutomations(raw)
   const bots = buildBots(raw, index, items, agents, homeBotIds, avatars)
@@ -944,7 +946,7 @@ export function build(
     builtAt: now,
     sources: buildSources(raw, index, items),
     bots,
-    items: options?.correlateItems === true ? withRelated(items, flows) : items,
+    items: options?.correlateItems === true ? withRelated(items, flows, rawTitles) : items,
     agents,
     automations,
     flows,

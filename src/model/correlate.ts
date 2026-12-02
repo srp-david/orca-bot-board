@@ -13,7 +13,12 @@ const RANK: Record<CorrelationConfidence, number> = { high: 0, medium: 1, low: 2
 
 type Link = (a: Item, b: Item) => void
 
-export function correlateItems(items: readonly Item[], flows: readonly Flow[]): Map<string, Correlation> {
+/** `fullTitles` are the titles before they were cut, where a number is still whole; an item without one is read by its own title. */
+export function correlateItems(
+  items: readonly Item[],
+  flows: readonly Flow[],
+  fullTitles?: ReadonlyMap<Item, string>,
+): Map<string, Correlation> {
   const links = new Map<string, Map<string, CorrelationConfidence>>()
   // Evidence is read the surest first, so a pair keeps the first confidence it gets.
   const linkAs = (confidence: CorrelationConfidence): Link => (a, b) => {
@@ -29,7 +34,7 @@ export function correlateItems(items: readonly Item[], flows: readonly Flow[]): 
   linkSameRef(items, 'dispatch', (ref) => ref.trim(), linkAs('high'))
   linkMadeFor(items, linkAs('medium'))
   linkNamedTogether(items, flows, linkAs('medium'))
-  linkNamedInTitle(items, linkAs('low'))
+  linkNamedInTitle(items, fullTitles, linkAs('low'))
 
   return new Map([...links].map(([uid, others]) => [uid, correlationOf(others)]))
 }
@@ -83,10 +88,11 @@ function linkNamedTogether(items: readonly Item[], flows: readonly Flow[], link:
   }
 }
 
-function linkNamedInTitle(items: readonly Item[], link: Link): void {
+function linkNamedInTitle(items: readonly Item[], fullTitles: ReadonlyMap<Item, string> | undefined, link: Link): void {
   const itemsOfNumber = byNumber(items)
   for (const item of items) {
-    for (const [, afterHash, afterWord] of item.title.matchAll(NAMED_IN_TITLE)) {
+    const title = fullTitles?.get(item) ?? item.title
+    for (const [, afterHash, afterWord] of title.matchAll(NAMED_IN_TITLE)) {
       const number = Number(afterHash ?? afterWord)
       if (number <= 0 || number === item.number) continue
       for (const named of itemsOfNumber.get(number) ?? []) link(item, named)
