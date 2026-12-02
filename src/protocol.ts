@@ -77,6 +77,9 @@ export type Agent = {
   canFocus: boolean
 }
 
+/** Where the panel asks to go (docs/design.md 10). */
+export type NavigateTarget = { kind: 'bot'; botId: string } | { kind: 'agent'; key: string }
+
 export type Automation = {
   id: string
   name: string

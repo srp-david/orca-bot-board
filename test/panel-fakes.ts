@@ -1,3 +1,26 @@
+import { readFileSync } from 'node:fs'
+import { createEmptyLayout, resolveBoard, type BoardView } from '../src/board/layout.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { expectedPath, loadRaw, type Scenario } from './snapshot-fixtures.ts'
+
+/** The five structures of docs/design.md 6.1. */
+export const STRUCTURES = ['flat', 'hub', 'layered', 'mesh', 'isolated'] as const satisfies readonly Scenario[]
+
+export function demoBoard(scenario: Scenario): { snapshot: Snapshot; view: BoardView; id(name: string): string } {
+  const { raw, baseTime } = loadRaw(scenario)
+  const read = JSON.parse(readFileSync(expectedPath(scenario), 'utf8')) as Snapshot
+  const ids = read.bots.map((b) => b.id)
+  const graph = infer(ingest(emptyRelationsState(), evidenceFrom(raw), baseTime), ids, baseTime)
+  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
+  for (const e of graph.edges) if (e.primary) parent[e.to] = e.from
+  return {
+    snapshot: { ...read, graph },
+    view: resolveBoard({ bots: ids, parent, edges: graph.edges }, createEmptyLayout(), baseTime),
+    id: (name) => read.bots.find((b) => b.name === name)!.id,
+  }
+}
+
 type Listener = (event: FakeEvent) => void
 export type FakeEvent = { type: string; key?: string; preventDefault(): void; defaultPrevented: boolean }
 
@@ -12,14 +35,15 @@ export class FakeElement {
   hidden = false
   disabled = false
   tabIndex = 0
+  readonly style: Record<string, string> = {}
   /** How often the text was written: a screen reader hears every write in a live region. */
   textWrites = 0
   #text = ''
   readonly #attributes = new Map<string, string>()
   readonly #listeners = new Map<string, Listener[]>()
 
-  constructor(tagName: string, ownerDocument: FakeDocument) {
-    this.tagName = tagName.toUpperCase()
+  constructor(tagName: string, ownerDocument: FakeDocument, exactTagName = tagName.toUpperCase()) {
+    this.tagName = exactTagName
     this.ownerDocument = ownerDocument
   }
 
@@ -32,7 +56,11 @@ export class FakeElement {
     this.#text = text
   }
   setAttribute(name: string, value: string) {
+    if (name === 'id') this.id = value
     this.#attributes.set(name, value)
+  }
+  attributeValues(): string[] {
+    return [...this.#attributes.values(), this.className, this.id, ...Object.values(this.style)]
   }
   getAttribute(name: string): string | null {
     return this.#attributes.get(name) ?? null
@@ -46,6 +74,18 @@ export class FakeElement {
       node.parent = this
       this.children.push(node)
     }
+  }
+  insertBefore(node: FakeElement, before: FakeElement | null) {
+    if (before === null) return this.append(node)
+    node.remove()
+    node.parent = this
+    this.children.splice(this.children.indexOf(before), 0, node)
+  }
+  get clientWidth(): number {
+    return this.shown() ? this.ownerDocument.width : 0
+  }
+  get offsetHeight(): number {
+    return this.shown() ? this.ownerDocument.cardHeight : 0
   }
   replaceChildren(...nodes: FakeElement[]) {
     for (const child of [...this.children]) child.remove()
@@ -88,7 +128,7 @@ export class FakeElement {
     return this.all((el) => el.getAttribute('role') === role)
   }
   byClass(name: string): FakeElement[] {
-    return this.all((el) => el.className.split(' ').includes(name))
+    return this.all((el) => (el.getAttribute('class') ?? el.className).split(' ').includes(name))
   }
   visibleText(): string {
     if (!this.shown()) return ''
@@ -114,12 +154,25 @@ export class FakeElement {
 }
 
 export class FakeDocument {
+  width = 300
+  cardHeight = 120
   activeElement: FakeElement | null = null
+  readonly #resizeListeners = new Set<() => void>()
+  readonly defaultView = {
+    addEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.add(listener),
+    removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
+  }
   readonly documentElement = new FakeElement('html', this)
   readonly body = new FakeElement('body', this)
 
+  resize() {
+    for (const listener of this.#resizeListeners) listener()
+  }
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName, this)
+  }
+  createElementNS(_namespace: string, tagName: string): FakeElement {
+    return new FakeElement(tagName, this, tagName)
   }
 }
 

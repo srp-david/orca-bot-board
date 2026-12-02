@@ -40,6 +40,8 @@ export type PanelState = {
   ui: UiState
   dirtyUiFields: ReadonlySet<UiField>
   boardFilter: BoardFilter
+  /** The bot whose card is open, in either board view. */
+  selectedBotId: string | null
   progress: { done: number; total: number } | null
   refreshRefusedAt: number | null
   /** A layout edit (#15) that could not be saved. */
@@ -60,6 +62,9 @@ export type PanelEvent =
   | { type: 'tab.selected'; tab: Tab }
   | { type: 'score.picked'; target: ScoreTarget }
   | { type: 'filter.cleared' }
+  | { type: 'boardView.selected'; view: BoardView }
+  | { type: 'secondaryEdges.toggled' }
+  | { type: 'bot.selected'; botId: string }
 
 export function initialState(): PanelState {
   return {
@@ -70,6 +75,7 @@ export function initialState(): PanelState {
     ui: DEFAULT_UI,
     dirtyUiFields: new Set(),
     boardFilter: null,
+    selectedBotId: null,
     progress: null,
     refreshRefusedAt: null,
     saveFailed: false,
@@ -87,6 +93,7 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
       return {
         ...state,
         snapshot: event.snapshot,
+        selectedBotId: event.snapshot.bots.some((b) => b.id === state.selectedBotId) ? state.selectedBotId : null,
         firstFailedAt: Object.fromEntries(
           event.snapshot.sources.filter(isFailing).map((s) => [s.source, state.firstFailedAt[s.source] ?? event.at]),
         ),
@@ -111,6 +118,12 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
         : { ...chooseUi(state, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
     case 'filter.cleared':
       return { ...state, boardFilter: null }
+    case 'boardView.selected':
+      return chooseUi(state, { boardView: event.view })
+    case 'secondaryEdges.toggled':
+      return chooseUi(state, { showSecondaryEdges: !state.ui.showSecondaryEdges })
+    case 'bot.selected':
+      return { ...state, selectedBotId: event.botId === state.selectedBotId ? null : event.botId }
   }
 }
 

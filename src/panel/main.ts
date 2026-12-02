@@ -2,7 +2,7 @@
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
 import type { Layout } from '../board/layout.ts'
-import type { Snapshot } from '../protocol.ts'
+import type { NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
 import { setLanguage } from '../shared/i18n/index.ts'
 import {
@@ -46,13 +46,19 @@ export function bootPanel(env: PanelEnv): Panel {
     selectTab: (tab) => dispatch({ type: 'tab.selected', tab }),
     refresh: () => void worker.refresh(),
   })
-  const tabPanels = createTabPanels(document, () => dispatch({ type: 'filter.cleared' }))
+  const tabPanels = createTabPanels(document, {
+    clearFilter: () => dispatch({ type: 'filter.cleared' }),
+    selectView: (view) => dispatch({ type: 'boardView.selected', view }),
+    toggleSecondaryEdges: () => dispatch({ type: 'secondaryEdges.toggled' }),
+    selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
+    navigate: (target) => void worker.navigate(target),
+  })
   document.body.append(scoreboard.el, header.el, ...tabPanels.els)
 
   function render() {
     scoreboard.update(state)
     header.update(state, env.now())
-    tabPanels.update(state)
+    tabPanels.update(state, env.now())
   }
 
   function dispatch(event: PanelEvent) {
@@ -89,11 +95,14 @@ export function bootPanel(env: PanelEnv): Panel {
     render()
   })
 
+  document.defaultView?.addEventListener('resize', render)
+
   return {
     state: () => state,
     dispatch,
     dispose() {
       disposed = true
+      document.defaultView?.removeEventListener('resize', render)
       for (const part of [settings, worker, ticking]) part.dispose()
     },
   }
@@ -158,6 +167,7 @@ type WorkerLink = Disposable & {
   connect(): Promise<void>
   retryLater(): void
   refresh(): Promise<void>
+  navigate(target: NavigateTarget): Promise<void>
   reportWhenDue(): void
 }
 
@@ -241,6 +251,13 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
       try {
         const outcome = (await plugin.request('refresh.now')) as unknown as RefreshOutcome
         if (!outcome.started && outcome.retryAfterMs !== undefined) dispatch({ type: 'refresh.refused', at: env.now() })
+      } catch (error) {
+        if (isUnreachable(error)) lost()
+      }
+    },
+    async navigate(target) {
+      try {
+        await plugin.request('navigate', { target })
       } catch (error) {
         if (isUnreachable(error)) lost()
       }

@@ -193,6 +193,334 @@ button:hover {
   background: var(--orca-secondary);
 }
 
+/* The bot board (docs/design.md 3.3). Sizes here fill the boxes src/shared/auto-layout.ts gives. */
+
+.board-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 8px;
+}
+
+.view-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.view-button,
+.secondary-toggle {
+  border-color: var(--orca-border);
+}
+
+.view-button[aria-pressed="true"],
+.secondary-toggle[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+}
+
+.structure {
+  margin-inline-start: auto;
+  color: var(--orca-muted-foreground);
+}
+
+.graph-view,
+.bot-list {
+  margin-top: 8px;
+}
+
+.graph-limited,
+.list-partial {
+  margin-bottom: 4px;
+  color: var(--orca-muted-foreground);
+}
+
+.graph {
+  position: relative;
+  overflow: hidden;
+}
+
+.edges {
+  position: absolute;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+}
+
+.edge {
+  fill: none;
+  stroke: var(--orca-muted-foreground);
+  stroke-width: 1;
+}
+
+.edge-secondary {
+  stroke-dasharray: 4 3;
+}
+
+.edge-secondary[data-selected] {
+  stroke: var(--orca-primary);
+  stroke-width: 2;
+}
+
+.edge-arrow {
+  fill: var(--orca-muted-foreground);
+}
+
+.section-title {
+  position: absolute;
+  inset-inline: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--orca-muted-foreground);
+}
+
+.bot-node {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  color: var(--orca-card-foreground);
+  background: var(--orca-card);
+}
+
+.graph .bot-node,
+.graph .bot-card {
+  position: absolute;
+}
+
+.bot-node[data-selected] {
+  border-color: var(--orca-primary);
+}
+
+.bot-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-content: center;
+  column-gap: 8px;
+  width: 100%;
+  height: 100%;
+  padding: 3px 6px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 17px;
+  text-align: start;
+}
+
+.bot-main:focus-visible {
+  outline-offset: -2px;
+}
+
+.avatar {
+  grid-row: 1 / span 3;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  overflow: hidden;
+  border-radius: 50%;
+  line-height: 28px;
+  text-align: center;
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+}
+
+.bot-title,
+.bot-status,
+.bot-times {
+  display: flex;
+  min-width: 0;
+  gap: 0 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.bot-title {
+  padding-inline-end: 26px;
+}
+
+.bot-status {
+  flex-wrap: wrap;
+  max-height: 17px;
+}
+
+.bot-title,
+.bot-status,
+.bot-times,
+.bot-suggestion {
+  grid-column: 2;
+}
+
+.bot-name,
+.bot-provider,
+.bot-activity,
+.bot-items-read,
+.bot-suggestion {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bot-name {
+  font-weight: 600;
+}
+
+.bot-provider,
+.bot-times,
+.bot-quiet,
+.bot-suggestion {
+  color: var(--orca-muted-foreground);
+}
+
+.bot-times {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bot-main:hover .bot-provider,
+.bot-main:hover .bot-times,
+.bot-main:hover .bot-quiet,
+.bot-main:hover .bot-suggestion {
+  color: inherit;
+}
+
+.bot-badge {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.bot-badge-needsYou {
+  padding: 0 5px;
+  border-radius: var(--orca-radius);
+  color: var(--orca-primary-foreground);
+  background: var(--orca-primary);
+}
+
+.bot-badge-blocked .bot-badge-glyph,
+.bot-badge-failed .bot-badge-glyph,
+.bot-badge-unusual .bot-badge-glyph {
+  color: var(--orca-destructive);
+}
+
+.bot-node[data-narrow] .avatar {
+  grid-row: 1;
+  width: 17px;
+  height: 17px;
+  font-size: 10px;
+  line-height: 17px;
+}
+
+.bot-node[data-narrow] .bot-main {
+  column-gap: 4px;
+  padding: 2px 4px;
+}
+
+.bot-node[data-narrow] .bot-status,
+.bot-node[data-narrow] .bot-times,
+.bot-node[data-narrow] .bot-suggestion {
+  grid-column: 1 / -1;
+}
+
+.bot-node[data-narrow] .bot-status {
+  max-height: 34px;
+}
+
+.bot-node[data-narrow] .bot-times {
+  flex-direction: column;
+}
+
+.bot-home {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.bot-home:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.bot-card {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--orca-primary);
+  border-radius: var(--orca-radius);
+  color: var(--orca-popover-foreground);
+  background: var(--orca-popover);
+}
+
+.card-name {
+  font-weight: 600;
+}
+
+.card-part {
+  margin-top: 4px;
+}
+
+.card-title {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orca-muted-foreground);
+}
+
+.card-lines,
+.bot-agents,
+.bot-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bot-row + .bot-row {
+  margin-top: 6px;
+}
+
+.bot-row .bot-card {
+  margin-top: 4px;
+}
+
+.bot-agents {
+  margin-inline-start: 18px;
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--orca-border);
+}
+
+.agent {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  width: 100%;
+  font-size: 12px;
+  text-align: start;
+}
+
+.agent-kind,
+.agent-provider,
+.agent-workspace {
+  color: var(--orca-muted-foreground);
+}
+
+.agent:hover span {
+  color: inherit;
+}
+
+.agent-title {
+  min-width: 0;
+}
+
+.agent[data-state="blocked"] .agent-glyph,
+.agent[data-state="failed"] .agent-glyph {
+  color: var(--orca-destructive);
+}
+
 /* Motion (docs/design.md 14) */
 
 html[data-animations="off"] *,
