@@ -34,7 +34,7 @@ export function createPanelAvatarCache(deps: {
   const pictures = new Map<string, string | null>()
   const loading = new Map<string, Promise<boolean>>()
 
-  async function load(batch: readonly string[]): Promise<boolean> {
+  async function loadAndAskAgain(batch: readonly string[]): Promise<boolean> {
     let changed = false
     let missing = batch
     try {
@@ -59,7 +59,7 @@ export function createPanelAvatarCache(deps: {
       const toAsk = missing.filter((key) => !loading.has(key))
       for (let at = 0; at < toAsk.length; at += BATCH) {
         const batch = toAsk.slice(at, at + BATCH)
-        const done = load(batch).finally(() => batch.forEach((key) => loading.delete(key)))
+        const done = loadAndAskAgain(batch).finally(() => batch.forEach((key) => loading.delete(key)))
         for (const key of batch) loading.set(key, done)
       }
       const changes = await Promise.all(new Set(missing.map((key) => loading.get(key))))
