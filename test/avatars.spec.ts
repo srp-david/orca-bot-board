@@ -253,6 +253,21 @@ test('AC-1: a link to an id inside an SVG may be in any script, but holds letter
   for (const svg of bad) assert.equal(await mascotOf(svg), null, JSON.stringify(svg))
 })
 
+test('AC-1: only the CSS spaces, which are ASCII, may surround the link to an id in a url()', async () => {
+  const inside = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><clipPath id="별"/></defs>${content}</svg>`
+  const urls = (before: string, after: string) => [
+    `<rect clip-path="url(${before}#별${after})"/>`, `<rect clip-path="url(${before}'#별'${after})"/>`, `<rect clip-path='url(${before}"#별"${after})'/>`,
+    `<style>rect{clip-path:url(${before}"#별"${after})}</style>`,
+  ].map(inside)
+  const hrefs = (before: string, after: string) => [`<use href="${before}#별${after}"/>`, `<use xlink:href='${before}#별${after}'/>`].map(inside)
+  const cssSpaces = [' ', '\t', '\r', '\n', '\f', ' \t\r\n\f']
+  const safe = [...urls('', ''), ...hrefs('', ''), ...urls('\t', '\n'), ...cssSpaces.flatMap((s) => [...urls(s, ''), ...urls('', s), ...urls(s, s)])]
+  for (const svg of safe) assert.equal(await mascotOf(svg), `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, JSON.stringify(svg))
+  const otherSpaces = ['\u00a0', '\u3000', '\ufeff', '\v', '\u0085', '\u1680', '\u2003', '\u200b', '\u2028', '\u2029', '\u202f', '\u205f']
+  const around = otherSpaces.flatMap((s) => [[s, ''], ['', s], [` ${s}`, ''], [`${s} `, ''], ['', ` ${s}`], ['', `${s} `]] as const)
+  for (const svg of around.flatMap(([before, after]) => [...urls(before, after), ...hrefs(before, after)])) assert.equal(await mascotOf(svg), null, JSON.stringify(svg))
+})
+
 test('AC-1: an SVG with a script, handler, javascript:, foreignObject, outside href, @import or outside url() is null', async () => {
   const inside = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`
   const bad = [

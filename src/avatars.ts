@@ -125,6 +125,7 @@ const decodeUtf8 = (bytes: Buffer) => new TextDecoder('utf-8', { fatal: true }).
 
 const INSIDE_ID = String.raw`#[\p{L}\p{N}\p{M}_.-]+`
 const INSIDE_REF = `(?:"${INSIDE_ID}"|'${INSIDE_ID}')`
+const CSS_SPACES = String.raw`[ \t\r\n\f]*`
 
 /**
  * What no picture may hold (design 12.3). References, backslashes, `<!` and `<?` can spell or join
@@ -140,7 +141,7 @@ const SVG_BANNED: readonly RegExp[] = [
   /j\s*a\s*v\s*a\s*s\s*c\s*r\s*i\s*p\s*t\s*:/i,
   /xml:base/i,
   /@\s*import/i,
-  new RegExp(`url\\s*\\((?!\\s*(?:${INSIDE_ID}|${INSIDE_REF})\\s*\\))`, 'iu'),
+  new RegExp(`url\\s*\\((?!${CSS_SPACES}(?:${INSIDE_ID}|${INSIDE_REF})${CSS_SPACES}\\))`, 'iu'),
   /image-set\s*\(/i,
   /1999\/xhtml/i,
 ]
