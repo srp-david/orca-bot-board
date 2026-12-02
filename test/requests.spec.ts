@@ -195,13 +195,15 @@ test('avatar.get refuses other inputs, more than 8 keys and keys of any other sh
 
 test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does not fit this time is left out', async () => {
   const MIB = 1_048_576
+  const AROUND_FIRST = '{"avatars":{"mascot:A0":""}}'.length
+  const AROUND_NEXT = ',"mascot:A1":""'.length
   const answerOf = async (pictures: Record<string, string | null>) => {
     const keys = Object.keys(pictures)
     const { avatars } = await handleAvatarGet({ keys }, { get: async () => pictures })
     assert.ok(Buffer.byteLength(JSON.stringify({ avatars })) <= MIB)
     return avatars
   }
-  const largest = 'x'.repeat(MIB - 28)
+  const largest = 'x'.repeat(MIB - AROUND_FIRST)
   assert.equal((await answerOf({ 'mascot:A0': largest }))['mascot:A0'], largest)
   assert.equal((await answerOf({ 'mascot:A0': `${largest}x` }))['mascot:A0'], null)
   const two = await answerOf({ 'mascot:A0': `${largest}x`, 'mascot:A1': 'small' })
@@ -210,7 +212,7 @@ test('avatar.get fits its answer in 1 MiB: what can never fit is null, what does
   const half = 'x'.repeat(MIB / 2)
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': half, 'mascot:A2': null })), ['mascot:A0'])
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': largest, 'mascot:A1': 'small' })), ['mascot:A0'], 'the first key is always answered')
-  const rest = 'y'.repeat(MIB - 28 - half.length - 15)
+  const rest = 'y'.repeat(MIB - AROUND_FIRST - half.length - AROUND_NEXT)
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': rest })), ['mascot:A0', 'mascot:A1'])
   assert.deepEqual(Object.keys(await answerOf({ 'mascot:A0': half, 'mascot:A1': `${rest}y` })), ['mascot:A0'])
 })
