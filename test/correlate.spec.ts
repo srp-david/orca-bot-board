@@ -48,6 +48,11 @@ test('AC-3: a PR link with nothing in it links nothing, and one item with the sa
   assert.deepEqual(pairsOf([item('a', { links: [{ kind: 'pr', ref: 'x' }, { kind: 'pr', ref: 'X' }] })]), [])
 })
 
+test('AC-3: an item that is listed twice is not linked to itself', () => {
+  const twice = [item('a', { ...link('pr', 'x'), number: 1 }), item('a', { ...link('pr', 'x'), number: 2, botId: 'other', title: '#1' })]
+  assert.deepEqual(pairsOf(twice, [mail([1, 2], { kind: 'unknown' })]), [])
+})
+
 test('AC-3: items with the same dispatch link are linked high; letter case tells dispatches apart', () => {
   const items = [
     item('a', link('dispatch', 'ctx_Ab1')), item('b', link('dispatch', ' ctx_Ab1')), item('c', link('dispatch', 'ctx_aB1')),

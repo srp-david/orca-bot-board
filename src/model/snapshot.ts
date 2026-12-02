@@ -754,6 +754,7 @@ const CUT_FIRST: readonly CorrelationConfidence[] = ['low', 'medium', 'high']
  */
 function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size: number } {
   const byUid = new Map(snapshot.items.map((i) => [i.uid, i]))
+  const uidLength = new Map(snapshot.items.map(({ uid }) => [uid, utf8Length(JSON.stringify(uid))]))
   const links = [...byUid.values()]
     .flatMap((a) => Object.entries(a.relatedConfidence ?? {}).flatMap(([uid, confidence]) => {
       const b = byUid.get(uid)
@@ -766,8 +767,8 @@ function dropLinks(snapshot: Snapshot, size: number): { snapshot: Snapshot; size
     for (const [item, uid] of [[a, b.uid], [b, a.uid]] as const) {
       const gone = dropped.get(item.uid) ?? new Set()
       dropped.set(item.uid, gone)
-      const between = item.related.length - gone.size > 1 ? ',,' : ',"relatedConfidence":{}'
-      size -= utf8Length(`${JSON.stringify([uid]).slice(1, -1)}${JSON.stringify({ [uid]: confidence }).slice(1, -1)}${between}`)
+      const around = item.related.length - gone.size > 1 ? ',,' : ',"relatedConfidence":{}'
+      size -= 2 * uidLength.get(uid)! + `:"${confidence}"${around}`.length
       gone.add(uid)
     }
   }

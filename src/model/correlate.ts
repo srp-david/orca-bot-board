@@ -17,13 +17,13 @@ type Link = (a: Item, b: Item) => void
 /** The links of each item that has any, by uid. */
 export function correlateItems(items: readonly Item[], flows: readonly Flow[]): Map<string, Correlation> {
   const links = new Map<string, Map<string, CorrelationConfidence>>()
+  // Evidence is read the surest first, so a pair keeps the first confidence it gets.
   const linkAs = (confidence: CorrelationConfidence): Link => (a, b) => {
     if (a.uid === b.uid) return
     for (const [from, to] of [[a.uid, b.uid], [b.uid, a.uid]] as const) {
       const others = links.get(from) ?? new Map<string, CorrelationConfidence>()
       links.set(from, others)
-      const known = others.get(to)
-      if (known === undefined || RANK[confidence] < RANK[known]) others.set(to, confidence)
+      if (!others.has(to)) others.set(to, confidence)
     }
   }
 
@@ -79,7 +79,8 @@ function linkNamedTogether(items: readonly Item[], flows: readonly Flow[], link:
       return those.length === 1 ? those : []
     })
     for (const [i, those] of named.entries()) {
-      for (const a of those) for (const b of named.slice(i + 1).flat()) link(a, b)
+      const others = named.slice(i + 1).flat()
+      for (const a of those) for (const b of others) link(a, b)
     }
   }
 }
