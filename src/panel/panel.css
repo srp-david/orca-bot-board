@@ -654,8 +654,27 @@ button:hover {
   color: var(--orca-destructive);
 }
 
-.question-cut {
+.question-cut,
+.decision-stale,
+.row-estimated {
   font-size: 11px;
+}
+
+.decision-card[data-stale] {
+  border-color: var(--orca-destructive);
+}
+
+.decision-stale {
+  color: var(--orca-destructive);
+}
+
+.row-estimated {
+  color: var(--orca-muted-foreground);
+}
+
+.row-long-waiting {
+  padding-inline-start: 6px;
+  border-inline-start: 2px dotted var(--orca-muted-foreground);
 }
 
 .decision-question {

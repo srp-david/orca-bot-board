@@ -6,6 +6,7 @@ import type { PanelState } from '../store.ts'
 import { createCard, type Card, type CardDeps } from './decisions-card.ts'
 import { createHistoryCache, type HistoryRequest } from './decisions-history.ts'
 import { createRows, type Part, type Row } from './decisions-rows.ts'
+import { estimatedText, ruleText } from './decisions-signals.ts'
 
 export type DecisionsDeps = Omit<CardDeps, 'history'> & { requestHistory: HistoryRequest }
 
@@ -56,14 +57,20 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
     waitingToggle.update(t('decisions.waiting'), waitingOpen, t('decisions.count', { count: waitingCount }))
   }
 
-  function updateCards(snapshot: Snapshot, items: readonly Item[], now: number) {
+  function updateCards(snapshot: Snapshot, items: readonly Item[], staleOf: ReadonlyMap<string, Signal>, now: number) {
     history.keepOnly(items)
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
       const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, { ...deps, history })
       cards.set(item.uid, card)
-      card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), someShortened: snapshot.truncated.questions, now })
+      card.update({
+        item,
+        bot: snapshot.bots.find((b) => b.id === item.botId),
+        someShortened: snapshot.truncated.questions,
+        stale: staleOf.get(item.uid),
+        now,
+      })
       return card.el
     })
     setChildren(cardList, els)
@@ -81,14 +88,16 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
       setText(summary, t('score.loading'))
       return
     }
-    const needsYou = longestWaitFirst(snapshot, 'needs_you')
+    const staleOf = signalsByItem(snapshot, 'stale-needs-you')
+    const needsYou = longestWaitFirst(snapshot, 'needs_you').sort((a, b) => Number(staleOf.has(b.uid)) - Number(staleOf.has(a.uid)))
     setText(summary, needsYou.length === 0 ? t('decisions.empty') : t('decisions.summary', { count: needsYou.length }))
-    updateCards(snapshot, needsYou, now)
+    updateCards(snapshot, needsYou, staleOf, now)
 
     const onOthers = longestWaitFirst(snapshot, 'waiting')
     waitingCount = onOthers.length
     updateWaitingToggle()
-    waitingRows.update(onOthers.map((item) => waitingRow(snapshot, item)), now)
+    const longOf = signalsByItem(snapshot, 'long-waiting')
+    waitingRows.update(onOthers.map((item) => waitingRow(snapshot, item, longOf.get(item.uid))), now)
     signalRows.update(snapshot.signals.map((signal) => signalRow(snapshot, signal)), now)
   }
 
@@ -101,19 +110,25 @@ function longestWaitFirst(snapshot: Snapshot, status: Item['status']): Item[] {
     .sort((a, b) => a.lastActivityAt - b.lastActivityAt || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0))
 }
 
+function signalsByItem({ signals }: Snapshot, kind: Signal['kind']): Map<string, Signal> {
+  return new Map(signals.flatMap((s) => (s.kind === kind && s.itemUid !== undefined ? [[s.itemUid, s]] : [])))
+}
+
 const part = (className: string, text: string | undefined): Part[] => (text ? [{ className, text }] : [])
 
 const botNameIn = (snapshot: Snapshot, botId: string | null) => snapshot.bots.find((b) => b.id === botId)?.name
 
-function waitingRow(snapshot: Snapshot, item: Item): Row {
+function waitingRow(snapshot: Snapshot, item: Item, long: Signal | undefined): Row {
   return {
     head: [
       ...part('bot-name', botNameIn(snapshot, item.botId) ?? t('decisions.unknownBot')),
       ...part('item-number', `#${item.number}`),
       ...part('row-title', item.title),
+      ...(long === undefined ? [] : part('row-estimated', estimatedText(long.kind))),
     ],
     at: item.wait?.at ?? item.lastActivityAt,
     body: part('row-text', item.wait?.text ?? t('decisions.noReason')),
+    ...(long === undefined ? {} : { className: 'row-long-waiting', attributes: { 'data-long-waiting': '', title: ruleText(long) } }),
   }
 }
 
@@ -125,5 +140,6 @@ function signalRow(snapshot: Snapshot, signal: Signal): Row {
     head: [...part('signal-kind', t(`signal.${signal.kind}`)), ...part('bot-name', botNameIn(snapshot, signal.botId))],
     at: signal.since,
     body: part('row-text', item ? `#${item.number} ${item.title}` : (automation?.name ?? (agent?.title || agent?.workspace))),
+    attributes: { title: ruleText(signal) },
   }
 }
