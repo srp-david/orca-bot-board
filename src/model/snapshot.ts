@@ -1,6 +1,6 @@
 // SnapshotBuilder (docs/design.md 4.1, 5.1): parsed CLI reads in, the panel's Snapshot out.
 // Pure: no Node modules, no host calls, no clock. Everything it needs comes in as arguments.
-import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
+import type { Agent, Automation, Bot, Edge, Flow, Item, Party, Score, Snapshot, SourceKind, SourceStatus, Structure } from '../protocol.ts'
 import type {
   RawAutomationsList,
   RawBotChat,
@@ -47,7 +47,7 @@ export type RawInput = {
   workers?: SourceRead<RawOrchestrationWorkerList> | null
 }
 
-export type Relations = { edges: Edge[] }
+export type Relations = { edges: Edge[]; structure: Structure }
 
 // --- Text -----------------------------------------------------------------------------------
 
@@ -454,6 +454,15 @@ function partyOf(handle: string, index: Index): Party {
   return { kind: 'unknown' }
 }
 
+/**
+ * The bot ids and the mail-address resolution the Snapshot uses, for the relation evidence (#10),
+ * so both read a mailbox the same way.
+ */
+export function resolveHandles(raw: RawInput): { botIds: string[]; partyOf: (handle: string) => Party } {
+  const index = indexReads(raw)
+  return { botIds: index.botIds, partyOf: (handle) => partyOf(handle, index) }
+}
+
 const FLOW_KINDS: readonly Flow['kind'][] = ['handoff', 'question', 'status', 'worker_done']
 
 /** Item numbers from the payload's own fields (`itemNumber`, `itemNumbers`); the body is never read. */
@@ -768,7 +777,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
   const botIds = new Set(bots.map((b) => b.id))
   const edges = (relations?.edges ?? [])
     .filter((e) => botIds.has(e.from) && botIds.has(e.to))
-    .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, lastAt: e.lastAt }))
+    .map((e) => ({ from: e.from, to: e.to, kind: e.kind, score: e.score, mutual: e.mutual, primary: e.primary, lastAt: e.lastAt }))
 
   const full: Snapshot = {
     rev: prev === null ? 1 : prev.rev,
@@ -779,7 +788,7 @@ export function build(raw: RawInput, relations: Relations | null, now: number, p
     agents,
     automations,
     flows: buildFlows(raw, index),
-    graph: { edges },
+    graph: { edges, structure: relations?.structure ?? 'flat' },
     signals: [],
     score: buildScore(items, agents, automations),
     truncated: { items: false, flows: false, agents: false, automations: false, questions: false },

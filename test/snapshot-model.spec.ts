@@ -26,13 +26,13 @@ test('relation edges pass through to graph.edges, except those naming a bot the 
   const { raw, baseTime } = loadRaw('hub')
   const [hub, botA, botB] = raw.bots!.data!.bots.map((b) => b.id)
   const edges: Edge[] = [
-    { from: hub, to: botA, kind: 'delegates', score: 6, mutual: false, lastAt: baseTime },
-    { from: botB, to: hub, kind: 'asks', score: 1, mutual: true, lastAt: baseTime - 1 },
-    { from: hub, to: '00000000-0000-4000-8000-0000000fffff', kind: 'delegates', score: 3, mutual: false, lastAt: baseTime },
+    { from: hub, to: botA, kind: 'delegates', score: 6, mutual: false, primary: true, lastAt: baseTime },
+    { from: botB, to: hub, kind: 'asks', score: 1, mutual: true, primary: false, lastAt: baseTime - 1 },
+    { from: hub, to: '00000000-0000-4000-8000-0000000fffff', kind: 'delegates', score: 3, mutual: false, primary: true, lastAt: baseTime },
   ]
-  const snap = build(raw, { edges }, baseTime, null)
-  assert.deepEqual(snap.graph.edges, edges.slice(0, 2))
-  assert.deepEqual(build(raw, null, baseTime, null).graph.edges, [])
+  const snap = build(raw, { edges, structure: 'hub' }, baseTime, null)
+  assert.deepEqual(snap.graph, { edges: edges.slice(0, 2), structure: 'hub' })
+  assert.deepEqual(build(raw, null, baseTime, null).graph, { edges: [], structure: 'flat' })
   assert.deepEqual(snap.signals, [])
   assert.ok(snap.bots.every((b) => b.avatarKey === null))
   assert.ok(snap.items.every((i) => i.related.length === 0))
