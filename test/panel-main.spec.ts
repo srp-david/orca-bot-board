@@ -516,3 +516,20 @@ test('dispose leaves no timer, no listener and no request behind', async () => {
   assert.equal(p.clock.pending(), 0)
   assert.equal(p.requests.length, before)
 })
+
+test('closing while a request is going on starts no retry when it fails', async () => {
+  let fail: (error: Error) => void = () => undefined
+  const p = await open({ answers: { 'snapshot.get': () => new Promise((_resolve, reject) => (fail = reject)) } })
+  p.panel.dispose()
+  fail(refused('unavailable'))
+  await p.clock.advance(0)
+  assert.equal(p.clock.pending(), 0)
+})
+
+test('a refresh the worker was lost in the middle of does not stay on the screen', async () => {
+  const p = await open()
+  await p.post('refresh.progress', { done: 2, total: 9 })
+  p.worker.down = 'unavailable'
+  await p.post('snapshot.changed', { rev: 2 })
+  assert.equal(p.updated(), '지금')
+})
