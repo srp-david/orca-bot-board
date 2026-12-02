@@ -8,6 +8,7 @@ import type { WorkerSettings } from './settings.ts'
 import { t } from './shared/i18n/index.ts'
 
 export const NOTIFY_STORAGE_KEY = 'notify.v1'
+export const COOLDOWN_MS = 10 * 60_000
 const MAX_NAMED_BOTS = 3
 
 export type NotifySettings = Pick<WorkerSettings, 'notifyStaleDecisions' | 'demoData' | 'staleNeedsYouMinutes'>
@@ -62,18 +63,28 @@ export function notificationOf(decisions: readonly StaleDecision[], bots: Snapsh
 
 export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier {
   let sent: Sent | null = null
+  let lastSentAt = -Infinity
+
+  async function load(): Promise<Sent> {
+    const stored = parseSent(await storage.get(NOTIFY_STORAGE_KEY))
+    const now = clock.now()
+    for (const at of stored.values()) if (at <= now) lastSentAt = Math.max(lastSentAt, at)
+    return stored
+  }
 
   return {
     async check(snapshot, settings) {
       if (!settings.notifyStaleDecisions || settings.demoData || !host.has('notifications.show')) return
       const stale = staleDecisions(snapshot, settings.staleNeedsYouMinutes)
       if (stale.length === 0) return
-      sent ??= parseSent(await storage.get(NOTIFY_STORAGE_KEY))
+      sent ??= await load()
       const told = sent
       const untold = stale.filter(({ item }) => !told.has(notifyKey(item)))
-      if (untold.length === 0) return
+      const now = clock.now()
+      if (untold.length === 0 || now - lastSentAt < COOLDOWN_MS) return
       await host.call('notifications.show', notificationOf(untold, snapshot.bots))
-      for (const { item } of untold) told.set(notifyKey(item), clock.now())
+      lastSentAt = now
+      for (const { item } of untold) told.set(notifyKey(item), now)
       await storage.set(NOTIFY_STORAGE_KEY, { schema: 1, sent: Object.fromEntries(told) })
     },
   }
