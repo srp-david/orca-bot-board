@@ -64,8 +64,12 @@ function fakeFs(platform: NodeJS.Platform, entries: Record<string, Entry>) {
     },
     async realpath(p) {
       const { entry, path: own } = find(p)
-      if ('link' in entry) return entry.link
-      return ('realpath' in entry && entry.realpath) || own
+      if ('realpath' in entry && entry.realpath) return entry.realpath
+      for (let at = own; ; at = path.dirname(at)) {
+        const here = all.get(keyOf(at))?.entry
+        if (here !== undefined && 'link' in here) return path.join(here.link, path.relative(at, own))
+        if (at === path.dirname(at)) return own
+      }
     },
     async readdir(p) {
       const { path: dir } = find(p)
@@ -217,7 +221,7 @@ test('AC-1: only the references of an SVG must stay inside it: an id, a title or
     '<use href="https://example.com/x.svg#a"/>', '<use id="href" href="https://example.com/x.svg#a"/>', '<use href="#href" xlink:href="http://example.com/a"/>',
     `<g id="a>b" ><use title='"' href="http://example.com"/></g>`, `<g title="<use href='#a'/>"/>`, '<use HREF="http://example.com"/>', '<use any:href="http://example.com"/>',
     '<a href="javascript:alert(1)"/>', '<a &#x68;ref="http://example.com"/>', '<a href="&#x68;ttp://example.com"/>', '<use href="#a&quot; x"/>', '<use href="# "/>', '<use href="#"/>',
-    '<use href/>', '<use href = />', '<use href=http://example.com/>', '<use href="http://example.com/>', '<use/href="http://example.com"/>', '<use id="a"href="http://example.com"/>',
+    '<use href/>', '<use href = />', '<use href=http://example.com/>', '<use href="http://example.com/>', '<use/href="http://example.com"/>', '<use id="a"href="#a"/>',
     '<use \u00a0href="http://example.com"/>', '<use é:href="http://example.com"/>', '< use href="http://example.com"/>', '<title>1 < 2</title>', '</use href="#a">',
     '<animate attributeName="href" to="#a"/>', '<set ATTRIBUTENAME=" x:HREF " to="a"/>',
   ].map((content) => `<svg>${content}</svg>`)
