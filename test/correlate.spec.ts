@@ -1,0 +1,57 @@
+// Items of one job spread over several bots (docs/design.md 6.6): what links them, and how sure that is.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { correlateItems } from '../src/model/correlate.ts'
+import type { CorrelationConfidence, Flow, Item } from '../src/protocol.ts'
+
+const AT = 1_800_000_000_000
+const OLD = AT - 24 * 60 * 60_000
+
+const item = (uid: string, change: Partial<Item> = {}): Item => ({
+  uid, number: 0, botId: `bot of ${uid}`, title: '', status: 'in_progress', chat: { id: `chat of ${uid}`, kind: 'chat', title: '' }, madeByBotId: null,
+  question: null, wait: null, links: [], lastActivityAt: OLD, createdAt: OLD, related: [], ...change,
+})
+
+const link = (kind: Item['links'][number]['kind'], ref: string) => ({ links: [{ kind, ref }] })
+
+type Pair = [string, string, CorrelationConfidence]
+
+/** Every pair once, smaller uid first. Fails when one side has the link and the other has not, or has another confidence. */
+function pairsOf(items: readonly Item[], flows: readonly Flow[] = []): Pair[] {
+  const found = correlateItems(items, flows)
+  const sides = [...found].flatMap(([uid, { related, confidence }]) => {
+    assert.ok(related.length > 0, `${uid} has an entry only when it has links`)
+    assert.equal(new Set(related).size, related.length, `${uid} has each link once`)
+    assert.deepEqual(Object.keys(confidence).sort(), [...related].sort(), `${uid} has a confidence for each link, and for no other`)
+    return related.map((other): Pair => [uid, other, confidence[other]!])
+  })
+  for (const [a, b, confidence] of sides) {
+    assert.notEqual(a, b, 'no item is linked to itself')
+    assert.equal(found.get(b)?.confidence[a], confidence, `${a} and ${b} agree`)
+  }
+  return sides.filter(([a, b]) => a < b).sort((x, y) => (x.join() < y.join() ? -1 : 1))
+}
+
+test('AC-3: items with the same PR link are linked high, whatever the case and the spaces around it', () => {
+  const items = [
+    item('a', link('pr', 'https://example.test/Team/repo/pull/7')),
+    item('b', link('pr', ' https://EXAMPLE.test/team/repo/pull/7 ')),
+    item('c', link('pr', 'https://example.test/team/repo/pull/7')),
+    item('d', link('pr', 'https://example.test/team/repo/pull/8')),
+    item('e', link('url', 'https://example.test/team/repo/pull/7')),
+  ]
+  assert.deepEqual(pairsOf(items), [['a', 'b', 'high'], ['a', 'c', 'high'], ['b', 'c', 'high']])
+})
+
+test('AC-3: a PR link with nothing in it links nothing, and one item with the same link twice is not linked to itself', () => {
+  assert.deepEqual(pairsOf([item('a', link('pr', '')), item('b', link('pr', '  '))]), [])
+  assert.deepEqual(pairsOf([item('a', { links: [{ kind: 'pr', ref: 'x' }, { kind: 'pr', ref: 'X' }] })]), [])
+})
+
+test('AC-3: items with the same dispatch link are linked high; letter case tells dispatches apart', () => {
+  const items = [
+    item('a', link('dispatch', 'ctx_Ab1')), item('b', link('dispatch', ' ctx_Ab1')), item('c', link('dispatch', 'ctx_aB1')),
+    item('d', link('dispatch', ' ')), item('e', link('dispatch', '')), item('f', link('pr', 'ctx_Ab1')), item('g', link('automation', 'ctx_Ab1')),
+  ]
+  assert.deepEqual(pairsOf(items), [['a', 'b', 'high']])
+})
