@@ -510,6 +510,36 @@ for (const [how, noticed] of [['the panel saw it go', true], ['the panel did not
   })
 }
 
+test('what another panel saved after the worker started again, under a rev this panel knew, is not undone here', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const one = await openEditing(worker)
+  await one.makeGroup('바탕')
+  await saveDue()
+  const disk = breakDisk(worker.host)
+  await one.makeGroup('저장 안 됨')
+  await saveDue()
+  assert.equal(one.offers('실행 취소'), true)
+  await deactivate().catch(() => undefined)
+  disk.full = false
+  await activate(worker.host.orca as never)
+  const two = await openEditing(worker)
+  await two.makeGroup('다른 패널')
+  await saveDue()
+  const stored = () => worker.host.storage.get('layout.v1') as Layout
+  const told = (...panels: Editing[]) => panels.map((p) => p.layout().groups.map((g) => g.name))
+  assert.deepEqual(stored().groups.map((g) => [g.id, g.name]), [['g-1', '바탕'], ['g-2', '다른 패널']])
+  assert.deepEqual(told(one, two), [['바탕', '다른 패널'], ['바탕', '다른 패널']])
+  assert.deepEqual([one.offers('실행 취소'), two.offers('실행 취소')], [false, true])
+  one.root.byRole('tabpanel').find((n) => n.shown())!.fire('keydown', { key: 'z', ctrlKey: true })
+  await clock.advance(0)
+  await saveDue()
+  assert.deepEqual(stored().groups.map((g) => g.name), ['바탕', '다른 패널'])
+  await two.press('실행 취소')
+  await saveDue()
+  assert.deepEqual(stored().groups.map((g) => g.name), ['바탕'])
+})
+
 test('a worker that stops tells no more how its saves went, also when a panel asked for the layout just before', async (t) => {
   const saveDue = layoutTimers(t)
   const worker = await startWorker({ demoData: true })

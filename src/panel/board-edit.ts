@@ -207,7 +207,7 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
 
   async function read() {
     const layout = await deps.get()
-    if (confirmed !== null && layout.rev !== confirmed.rev) {
+    if (confirmed !== null && editedPartOf(layout) !== editedPartOf(confirmed)) {
       forgetUndos()
       dropWaitingEdits()
     }
@@ -241,6 +241,16 @@ export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
     undo: () => add({ kind: 'undo' }),
     pull: () => new Promise((done, failed) => add({ kind: 'pull', done, failed })),
   }
+}
+
+/**
+ * Alike for two layouts of which neither was edited since the other. A worker that started again may give a
+ * rev to another layout than before; `locked` is of each panel, and `lastSeenAt` changes without an edit.
+ */
+function editedPartOf({ rev, updatedAt, mode, groups, bots }: Layout): string {
+  const groupParts = groups.map(({ id, name, collapsed }) => [id, name, collapsed])
+  const botParts = Object.keys(bots).sort().map((id) => [id, bots[id].parent, bots[id].group, bots[id].order])
+  return JSON.stringify([rev, updatedAt, mode, groupParts, botParts])
 }
 
 /** Every bot under one parent, or else every root of one group, in order; also the bots not in the bot list now. */

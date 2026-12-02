@@ -78,6 +78,7 @@ function open(first: Layout = manual()) {
       assert.ok(res.ok)
       stored = { ...res.layout, rev: stored.rev + 1 }
     },
+    replace: (layout: Layout) => void (stored = layout),
     shown: () => seen.layouts.at(-1)!,
     applied: () => requests.flatMap((r) => (r.name === 'apply' ? [r.op] : [])),
     hold: () => void (held = []),
@@ -486,6 +487,63 @@ test('an undo that conflicts takes nothing from the other panel', async () => {
   p.elsewhere({ kind: 'groupCreate', name: 'theirs' })
   await p.undo()
   assert.deepEqual(p.shown().groups.map((g) => g.name), ['two', 'theirs'])
+  assert.equal(p.seen.undoable, null)
+})
+
+for (const [what, change] of [
+  ['another group', { groups: [{ id: 'g-1', name: 'one', collapsed: false }, { id: 'g-2', name: 'two', collapsed: true }, { id: 'g-3', name: 'elsewhere', collapsed: false }] }],
+  ['a group folded otherwise', { groups: [{ id: 'g-1', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: true }, { id: 'g-3', name: 'mine', collapsed: false }] }],
+  ['a bot elsewhere', { bots: { [A]: entry(0), [B]: entry(0, { parent: D }), [C]: entry(0, { parent: A }), [D]: entry(0, { group: 'g-1' }) } }],
+  ['bots in another order', { bots: { [A]: entry(0), [B]: entry(1, { parent: A }), [C]: entry(0, { parent: A }), [D]: entry(0, { group: 'g-1' }) } }],
+  ['an automatic layout', { mode: 'auto' as const }],
+  ['the same edit made by another panel', { updatedAt: 900 }],
+] satisfies [string, Partial<Layout>][]) {
+  test(`another layout of the same rev, of a worker that started again, ends what could be undone: ${what}`, async () => {
+    const p = await ready()
+    await p.do({ kind: 'groupCreate', name: 'mine' })
+    const { rev } = p.stored()
+    p.replace({ ...p.stored(), ...change })
+    await p.edits.pull()
+    assert.deepEqual([p.shown(), p.seen.undoable], [p.stored(), null])
+    const sent = p.applied().length
+    await p.undo()
+    assert.deepEqual([p.applied().length, p.stored().rev], [sent, rev])
+  })
+}
+
+test('another layout of the same rev ends also the restoring of a reset, and edits and undos that wait', async () => {
+  const p = await ready()
+  await p.do({ kind: 'reset' })
+  assert.equal(p.seen.undoable, 'reset')
+  p.replace({ ...manual(), rev: p.stored().rev })
+  p.hold()
+  const pulled = p.edits.pull()
+  p.edits.edit({ kind: 'groupDelete', groupId: 'g-2' })
+  p.edits.undo()
+  await p.release()
+  await pulled
+  assert.deepEqual([p.shown(), p.seen.undoable], [p.stored(), null])
+  assert.deepEqual(p.applied(), [{ kind: 'reset' }])
+})
+
+test('the same layout read again ends nothing that can be undone, also with bots seen later and another lock', async () => {
+  const p = await ready()
+  await p.do({ kind: 'groupCreate', name: 'mine' })
+  await p.edits.pull()
+  assert.equal(p.seen.undoable, 'edit')
+  const { bots: those, locked } = p.stored()
+  const later = Object.entries(those).reverse().map(([id, bot]) => [id, { ...bot, lastSeenAt: 900 }])
+  p.replace({ ...p.stored(), locked: !locked, bots: Object.fromEntries(later) })
+  p.hold()
+  const pulled = p.edits.pull()
+  assert.equal(p.edits.edit({ kind: 'groupRename', groupId: 'g-1', name: 'renamed' }), true)
+  await p.release()
+  await pulled
+  await p.settle()
+  assert.deepEqual(p.shown().groups.map((g) => g.name), ['renamed', 'two', 'mine'])
+  await p.undo()
+  await p.undo()
+  assert.deepEqual(p.shown().groups, manual().groups)
   assert.equal(p.seen.undoable, null)
 })
 
