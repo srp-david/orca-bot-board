@@ -13,10 +13,10 @@ import { createFakeOrca, createFixtureReader } from './worker-fakes.ts'
 const hub = loadFixture('hub')
 
 let clock: FakeClock
-let panel: Panel | undefined
+const panels: Panel[] = []
 
 afterEach(async () => {
-  panel?.dispose()
+  for (const panel of panels.splice(0)) panel.dispose()
   const stopping = deactivate().catch(() => undefined)
   await clock.advance(MINUTE)
   await stopping
@@ -24,22 +24,25 @@ afterEach(async () => {
   setLanguage('ko')
 })
 
-async function openOnWorker(settings: Record<string, unknown>) {
+async function startWorker(settings: Record<string, unknown>) {
   clock = createFakeClock(hub.baseTime)
   const reader = createFixtureReader(clock, hub)
   setWorkerDeps({ clock, reader: () => reader, loadDemo: async () => structuredClone(hub), locale: () => 'ko-KR', relationsSource: null })
   const host = createFakeOrca(settings)
-  const listeners = new Map<string, (payload: unknown) => void>()
+  const listeners = new Set<(event: string, payload: unknown) => void>()
   const { post } = host.orca.panels
   host.orca.panels.post = (event, payload) => {
     post(event, payload)
-    listeners.get(event)?.(payload)
+    for (const listener of listeners) listener(event, payload)
   }
   await activate(host.orca as never)
+  return { host, reader, listeners }
+}
 
+async function openPanel({ host, listeners }: Awaited<ReturnType<typeof startWorker>>) {
   const failures: string[] = []
   const document = new FakeDocument()
-  panel = bootPanel({
+  const panel = bootPanel({
     orca: {
       locale: 'ko-KR',
       plugin: {
@@ -49,8 +52,9 @@ async function openOnWorker(settings: Record<string, unknown>) {
             throw error
           }),
         on(event: string, handler: (payload: unknown) => void) {
-          listeners.set(event, handler)
-          return { dispose: () => void listeners.delete(event) }
+          const listener = (posted: string, payload: unknown) => posted === event && handler(payload)
+          listeners.add(listener)
+          return { dispose: () => void listeners.delete(listener) }
         },
       },
       storage: host.orca.storage,
@@ -63,8 +67,14 @@ async function openOnWorker(settings: Record<string, unknown>) {
     clearTimeout: clock.clearTimeout,
     requestAnimationFrame: (cb: () => void) => void clock.setTimeout(cb, 0),
   } as unknown as PanelEnv)
+  panels.push(panel)
   await clock.advance(0)
-  return { root: document.body, host, reader, failures }
+  return { root: document.body, document, panel, failures }
+}
+
+async function openOnWorker(settings: Record<string, unknown>) {
+  const worker = await startWorker(settings)
+  return { ...worker, ...(await openPanel(worker)) }
 }
 
 const status = (root: FakeDocument['body']) => root.byRole('status')[0].textContent
@@ -104,4 +114,128 @@ test('a CLI that cannot reach Orca is told at once', async () => {
   p.reader.failAll(false)
   await clock.advance(10 * MINUTE)
   assert.equal(status(p.root), '')
+})
+
+async function openEditing(worker: Awaited<ReturnType<typeof startWorker>>) {
+  const p = await openPanel(worker)
+  p.root.byRole('tab')[1].click()
+  p.root.onlyButton('편집 🔒').click()
+  const shown = (className: string) => p.root.byClass(className).filter((n) => n.shown())
+  const press = async (...names: string[]) => {
+    for (const name of names) {
+      p.root.onlyButton(name).click()
+      await clock.advance(0)
+    }
+  }
+  const layout = () => {
+    const { mode, groups, bots } = p.panel.state().layout!
+    return { mode, groups, bots: Object.fromEntries(Object.entries(bots).map(([id, { parent, group, order }]) => [id, { parent, group, order }])) }
+  }
+  return {
+    ...p, shown, press, layout,
+    headings: () => shown('section-title').map((h) => h.visibleText()),
+    offers: (name: string) => p.root.all((n) => n.tagName === 'BUTTON' && n.shown()).some((n) => n.accessibleName() === name),
+    makeGroup: async (name: string) => {
+      await press('그룹 +')
+      shown('sheet-input')[0].value = name
+      await press('만들기')
+    },
+    drag: async (from: string, to: string) => {
+      const node = (name: string) => shown('bot-node').find((n) => n.byClass('bot-name')[0].textContent === name)!
+      const middle = (name: string) => {
+        const { left, top, width, height } = node(name).style
+        const [x, y, w, h] = [left, top, width, height].map((v) => Number(v.replace('px', '')))
+        return { pointerId: 1, pointerType: 'mouse', button: 0, clientX: x + w / 2, clientY: y + h / 2 }
+      }
+      const [handle] = node(from).byClass('edit-handle')
+      handle.fire('pointerdown', middle(from))
+      handle.fire('pointermove', middle(to))
+      handle.fire('pointerup', middle(to))
+      await clock.advance(0)
+    },
+  }
+}
+
+test('what one panel edits, the other shows: groups, moves, reset and restore', async () => {
+  const worker = await startWorker({ demoData: true })
+  const one = await openEditing(worker)
+  const two = await openEditing(worker)
+  const both = (look: unknown) => {
+    assert.deepEqual(one.layout(), look)
+    assert.deepEqual(two.layout(), look)
+    assert.deepEqual(two.headings(), one.headings())
+    assert.deepEqual([one.failures, two.failures], [[], []])
+  }
+  await one.makeGroup('운영')
+  both(one.layout())
+  assert.ok(two.headings().includes('운영 (0)'))
+  const [a, b] = ['bot-a', 'bot-b'].map((name) => one.panel.state().snapshot!.bots.find((bot) => bot.name === name)!.id)
+  await one.drag('bot-b', 'bot-a')
+  assert.equal(two.layout().bots[b].parent, a)
+  await two.press('bot-a 편집 메뉴', '그룹으로…', '운영')
+  assert.deepEqual([one.layout().bots[a], one.layout().bots[b].parent], [{ parent: null, group: 'g-1', order: 0 }, a], 'with what is under it')
+  const before = one.layout()
+  both(before)
+  await two.press('자동 추론으로 초기화', '초기화')
+  both({ mode: 'auto', groups: [], bots: {} })
+  assert.deepEqual([two.offers('되돌리기'), one.offers('되돌리기'), one.offers('실행 취소')], [true, false, false])
+  await two.press('되돌리기')
+  both(before)
+  assert.equal(two.offers('되돌리기'), false)
+})
+
+test('an edit made over an older layout gives way to the other panel', async () => {
+  const worker = await startWorker({ demoData: true })
+  const one = await openEditing(worker)
+  const two = await openEditing(worker)
+  await one.makeGroup('하나')
+  const listening = [...worker.listeners]
+  worker.listeners.clear()
+  await one.makeGroup('둘')
+  assert.deepEqual(two.headings().includes('둘 (0)'), false, 'the second panel has not heard of it')
+  for (const listener of listening) worker.listeners.add(listener)
+  await two.makeGroup('셋')
+  assert.match(two.failures.join(), /conflict/)
+  assert.deepEqual(two.layout().groups.map((g) => g.name), ['하나', '둘'])
+  assert.deepEqual(two.layout(), one.layout())
+})
+
+test('the layout outlives the panel and the worker, and the panel that opens then is locked', async () => {
+  const worker = await startWorker({ demoData: true })
+  const first = await openEditing(worker)
+  await first.makeGroup('운영')
+  await first.drag('bot-b', 'bot-a')
+  const before = first.layout()
+  first.panel.dispose()
+  const stopping = deactivate()
+  await clock.advance(MINUTE)
+  await stopping
+  assert.equal((worker.host.storage.get('layout.v1') as { mode: string }).mode, 'manual')
+  await activate(worker.host.orca as never)
+  const again = await openPanel(worker)
+  again.root.byRole('tab')[1].click()
+  assert.equal(again.panel.state().editing, false)
+  assert.ok(again.root.onlyButton('편집 🔒'))
+  assert.deepEqual(again.root.byClass('edit-handle').filter((n) => n.shown()), [])
+  again.panel.dispose()
+  const editing = await openEditing(worker)
+  assert.deepEqual(editing.layout(), before)
+  assert.equal(editing.offers('실행 취소'), false, 'what could be undone went with the panel')
+  await editing.makeGroup('다음')
+  assert.deepEqual(editing.failures, [])
+})
+
+test('a reset just before the worker starts again can still be restored', async () => {
+  const worker = await startWorker({ demoData: true })
+  const p = await openEditing(worker)
+  await p.makeGroup('운영')
+  const before = p.layout()
+  await p.press('자동 추론으로 초기화', '초기화')
+  const stopping = deactivate()
+  await clock.advance(MINUTE)
+  await stopping
+  await activate(worker.host.orca as never)
+  await clock.advance(MINUTE)
+  await p.press('되돌리기')
+  assert.deepEqual(p.layout(), before)
 })
