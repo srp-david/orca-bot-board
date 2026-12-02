@@ -1,6 +1,6 @@
 // What the board shows of a snapshot, before any element (docs/design.md 3.3, 6.5).
 import { createEmptyLayout, resolveBoard, type BoardView, type Layout } from '../../board/layout.ts'
-import type { Agent, Automation, Bot, Item, Signal, Snapshot } from '../../protocol.ts'
+import type { Agent, Automation, Bot, CorrelationConfidence, Item, Signal, Snapshot } from '../../protocol.ts'
 import { inferredGraphOf } from '../../shared/auto-layout.ts'
 import type { EditContext } from '../board-edit.ts'
 import type { BoardFilter } from '../store.ts'
@@ -63,6 +63,20 @@ export function factsOf(snapshot: Snapshot): Map<string, BotFacts> {
       return [bot.id, { bot, state, ...its, blocked, failed, unusual, truncated: snapshot.truncated }]
     }),
   )
+}
+
+/** An item linked to another one (design 6.6). */
+export type RelatedItem = { number: number; botId: string; bot: Bot | undefined; confidence: CorrelationConfidence }
+
+export function relatedItemsIn({ items, bots }: Snapshot): (item: Item) => RelatedItem[] {
+  const itemOf = new Map(items.map((i) => [i.uid, i]))
+  const botOf = new Map(bots.map((b) => [b.id, b]))
+  return ({ related, relatedConfidence }) => related.flatMap((uid) => {
+    const other = itemOf.get(uid)
+    const confidence = relatedConfidence?.[uid]
+    if (other === undefined || confidence === undefined) return []
+    return [{ number: other.number, botId: other.botId, bot: botOf.get(other.botId), confidence }]
+  })
 }
 
 function byBot<T extends { botId: string | null }>(things: readonly T[]): Map<string | null, T[]> {

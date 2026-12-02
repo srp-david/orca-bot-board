@@ -711,6 +711,39 @@ button:hover {
   color: var(--orca-primary);
 }
 
+.related-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 4px;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+.related-label {
+  color: var(--orca-muted-foreground);
+}
+
+.related-chip {
+  min-width: 0;
+  padding: 0 5px;
+  border: 1px solid var(--orca-muted-foreground);
+  border-radius: var(--orca-radius);
+  font-variant-numeric: tabular-nums;
+}
+
+.related-chip[data-confidence="high"] {
+  border-style: solid;
+}
+
+.related-chip[data-confidence="medium"] {
+  border-style: dashed;
+}
+
+.related-chip[data-confidence="low"] {
+  border-style: dotted;
+}
+
 .card-toggle {
   display: flex;
   margin: 4px 0 0 -6px;

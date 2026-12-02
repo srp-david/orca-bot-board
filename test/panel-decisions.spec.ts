@@ -962,3 +962,91 @@ test('#17 AC-3: in English each rule says it is estimated', () => {
   assert.match(view.zone('waiting').visibleText(), /\(estimated\)/)
   assert.match(view.zone('signals').byClass('note')[0]!.visibleText(), /Estimated/)
 })
+
+const BOT_B = hub.bots[2]!
+const chipsIn = (el: FakeElement) => el.byClass('related-chip').filter((c) => c.shown()).map((c) => [c.getAttribute('data-confidence'), c.visibleText()])
+
+const linkedItems = () => [
+  item('asks', {
+    number: 5, related: ['same', 'far', 'near'], relatedConfidence: { same: 'high', far: 'medium', near: 'low' },
+  }),
+  item('same', { number: 7, botId: HUB.id, status: 'in_progress' }),
+  item('far', { number: 42, botId: BOT_B.id, status: 'planned' }),
+  item('near', { number: 9, botId: BOT_A.id, status: 'waiting' }),
+]
+
+for (const [language, label, chips] of [
+  ['ko', '연결 항목 (확실한 정도)', ['#7 · 높음', `#42 ${BOT_B.name} · 중간`, `#9 ${BOT_A.name} · 낮음`]],
+  ['en', 'Linked items (confidence)', ['#7 · High', `#42 ${BOT_B.name} · Medium`, `#9 ${BOT_A.name} · Low`]],
+] as const) {
+  test(`#19 AC-3: ${language}: a decision has a chip for each linked item, surest first; how sure is in the words and in data-confidence`, () => {
+    setLanguage(language)
+    const view = decisions()
+    view.show({ items: linkedItems() })
+    const [group] = view.card().byClass('related-chips')
+    assert.ok(group!.shown())
+    assert.deepEqual(group!.byClass('related-label').map((l) => l.visibleText()), [label])
+    assert.deepEqual(chipsIn(group!), [['high', chips[0]], ['medium', chips[1]], ['low', chips[2]]])
+    assert.ok(group!.byClass('related-chip').every((c) => c.tagName === 'SPAN'))
+  })
+}
+
+test('#19 AC-3: a decision linked to nothing shows no chips, and shows them when links come, till they go', () => {
+  const view = decisions()
+  const group = () => view.card().byClass('related-chips')[0]!
+  view.show({ items: [item('asks')] })
+  assert.deepEqual([group().shown(), group().visibleText()], [false, ''])
+  view.show({ items: linkedItems() })
+  assert.equal(chipsIn(view.card()).length, 3)
+  view.show({ items: linkedItems().map((i) => ({ ...i, related: [], relatedConfidence: undefined })) })
+  assert.equal(group().shown(), false)
+})
+
+test('#19 AC-3: a link to an item that is not in the snapshot has no chip; one whose bot is not known says so', () => {
+  const view = decisions()
+  const items = linkedItems()
+  view.show({ items: items.slice(0, 3), bots: [HUB] })
+  assert.deepEqual(chipsIn(view.card()).map(([, text]) => text), ['#7 · 높음', '#42 알 수 없는 봇 · 중간'])
+  view.show({ items: items.slice(0, 1) })
+  assert.equal(view.card().byClass('related-chips')[0]!.shown(), false)
+})
+
+test('#19 AC-3: the same chips stay the same elements as time goes by, and follow the language', () => {
+  const view = decisions()
+  view.show({ items: linkedItems() })
+  const before = view.card().byClass('related-chip')
+  view.draw(AT + MINUTE)
+  assert.deepEqual(view.card().byClass('related-chip').map((c, i) => c === before[i]), [true, true, true])
+  setLanguage('en')
+  view.draw(AT + 2 * MINUTE)
+  assert.deepEqual(chipsIn(view.card())[0], ['high', '#7 · High'])
+  assert.equal(view.card().byClass('related-label')[0]!.visibleText(), 'Linked items (confidence)')
+})
+
+test('#19 AC-3: names in chips are text only: no attribute and no element comes of them', () => {
+  const hostile = `<img src=x onerror=alert(1)> "' {name}`
+  const view = decisions()
+  view.show({ items: linkedItems(), bots: hub.bots.map((b) => (b.id === HUB.id ? b : { ...b, name: hostile })) })
+  const group = view.card().byClass('related-chips')[0]!
+  assert.equal(chipsIn(group)[1]![1], `#42 ${hostile} · 중간`)
+  assert.deepEqual(group.all((el) => el.tagName === 'IMG'), [])
+  for (const el of group.all(() => true)) assert.ok(el.attributeValues().every((v) => !v.includes('onerror')))
+})
+
+test('#19 AC-2: links change no number on the decisions screen', () => {
+  const texts = (items: Item[]) => {
+    const view = decisions()
+    view.show({ items })
+    return [view.cards().length, view.el.byClass('summary')[0]!.visibleText(), view.zone('waiting').all((el) => el.tagName === 'H2')[0]!.accessibleName()]
+  }
+  assert.deepEqual(texts(linkedItems()), texts(linkedItems().map(({ relatedConfidence: _, ...i }) => ({ ...i, related: [] }))))
+})
+
+test('#19 AC-3: how sure a link is has its own line around the chip: solid, dashed, dotted', () => {
+  const styles = new Map(css.flatMap(({ selector, declarations }) => {
+    const confidence = selector.match(/\.related-chip\[data-confidence="(\w+)"\]/)?.[1]
+    const style = declarations.match(/border-style:\s*(\w+)/)?.[1]
+    return confidence === undefined || style === undefined ? [] : [[confidence, style] as const]
+  }))
+  assert.deepEqual(Object.fromEntries(styles), { high: 'solid', medium: 'dashed', low: 'dotted' })
+})
