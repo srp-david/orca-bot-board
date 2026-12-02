@@ -24,7 +24,10 @@ export type NotifierDeps = {
 }
 
 export type Notifier = {
-  /** Tells of the stale decisions not told yet. Never rejects. */
+  /**
+   * Tells of the stale decisions not told yet. Never rejects. Checks run one after another, each on
+   * the latest snapshot and settings given, so that none tells of what was answered or turned off since.
+   */
   check(snapshot: Snapshot, settings: NotifySettings): Promise<void>
   /** Resolves when the checks asked for so far are done. */
   idle(): Promise<void>
