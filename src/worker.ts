@@ -4,7 +4,8 @@ import type { Disposable, OrcaWorkerApi, PluginEventName } from 'orca/worker'
 import { parseLayoutApplyInput } from './board/layout.ts'
 import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
-import { build, type RawInput, type Relations } from './model/snapshot.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
+import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
 import type { Snapshot } from './protocol.ts'
 import { createRawCollector, planInputOf } from './raw-input.ts'
@@ -166,7 +167,9 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   let demo: DemoFixture | null = null
   const demoSnapshot = async (prev: Snapshot | null): Promise<Snapshot> => {
     demo ??= await deps.loadDemo()
-    return build(rawInputFromFixture(demo), null, demo.baseTime, prev)
+    const raw = rawInputFromFixture(demo)
+    const evidence = ingest(emptyRelationsState(), evidenceFrom(raw), demo.baseTime)
+    return build(raw, infer(evidence, resolveHandles(raw).botIds, demo.baseTime), demo.baseTime, prev)
   }
   const liveSnapshot = (prev: Snapshot | null): Snapshot =>
     build(collector.raw(), relations?.current() ?? null, clock.now(), prev)

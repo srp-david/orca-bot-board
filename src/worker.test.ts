@@ -3,7 +3,8 @@ import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
 import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
-import { build } from './model/snapshot.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
+import { build, resolveHandles } from './model/snapshot.ts'
 import type { Snapshot } from './protocol.ts'
 import type { Query } from './reader/allowlist.ts'
 import * as main from './worker'
@@ -43,9 +44,13 @@ test('AC-1: in demo mode snapshot.get answers the demo Snapshot and unchanged fo
   const worker = await mountWorker(main, { host: mockHost({ settings: { demoData: true } }) })
   try {
     const demo = hub as DemoFixture
-    const expected = build(rawInputFromFixture(demo), null, demo.baseTime, null)
+    const raw = rawInputFromFixture(demo)
+    const relations = infer(ingest(emptyRelationsState(), evidenceFrom(raw), demo.baseTime), resolveHandles(raw).botIds, demo.baseTime)
+    const expected = build(raw, relations, demo.baseTime, null)
     const answer = (await worker.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
     assert.deepEqual(answer, { rev: expected.rev, snapshot: expected })
+    assert.equal(answer.snapshot.graph.structure, 'hub')
+    assert.equal(answer.snapshot.graph.edges.filter((e) => e.primary).length, 5)
     assert.deepEqual(await worker.request('snapshot.get', { haveRev: expected.rev }), { rev: expected.rev, unchanged: true })
     assert.deepEqual(await worker.request('refresh.now'), { started: false })
     await clock.advance(10 * 60_000)

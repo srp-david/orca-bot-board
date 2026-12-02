@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'
-import { build, type RawInput } from '../src/model/snapshot.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
+import { build, resolveHandles, type RawInput } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
@@ -40,7 +41,18 @@ afterEach(async () => {
 })
 
 const isCode = (code: string) => (err: unknown) => (err as { code?: string }).code === code
-const demoSnapshot = (): Snapshot => build(rawInputFromFixture(structuredClone(hubFixture)), null, T0, null)
+const demoSnapshot = (): Snapshot => {
+  const raw = rawInputFromFixture(structuredClone(hubFixture))
+  const relations = infer(ingest(emptyRelationsState(), evidenceFrom(raw), T0), resolveHandles(raw).botIds, T0)
+  return build(raw, relations, T0, null)
+}
+/** The graph's main hierarchy by bot name. */
+const primaryNames = (snapshot: Snapshot) => {
+  const name = new Map(snapshot.bots.map((b) => [b.id, b.name]))
+  return snapshot.graph.edges.filter((e) => e.primary).map((e) => `${name.get(e.from)}->${name.get(e.to)}`).sort()
+}
+/** The hub demo's main hierarchy, as its README draws it. */
+const HUB_PRIMARY = ['hub->bot-a', 'hub->bot-b', 'hub->bot-c', 'hub->bot-d', 'hub->bot-e']
 const dataReads = (m: Mounted) => m.reader.calls.filter((c) => !c.query.kind.startsWith('plugin.'))
 /** When each turn started: every turn reads the mail first. */
 const turnStarts = (m: Mounted) => m.reader.calls.filter((c) => c.query.kind === 'orchestration.inbox').map((c) => (c.at - T0) / SECOND)
@@ -60,6 +72,8 @@ test('AC-1: in demo mode snapshot.get answers the demo Snapshot, unchanged for i
   const answer = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
   assert.deepEqual(answer, { rev: 1, snapshot: demoSnapshot() })
   assert.equal(answer.snapshot.score.needsYou, 4, 'the demo has decisions waiting')
+  assert.equal(answer.snapshot.graph.structure, 'hub')
+  assert.deepEqual(primaryNames(answer.snapshot), HUB_PRIMARY)
   assert.deepEqual(await m.host.request('snapshot.get', { haveRev: 1 }), { rev: 1, unchanged: true })
 
   await m.host.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'working', receivedAt: T0 })
