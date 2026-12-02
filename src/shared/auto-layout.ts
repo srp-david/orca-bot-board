@@ -117,6 +117,11 @@ type Placed = {
   parent: string | null
 }
 
+/** `line` counts the lines across from the top of the board, `column` the cells in one. */
+type InCell = { node: LayoutNode; line: number; column: number; parent: string | null }
+
+type Grid = { columns: number; cellWidth: number }
+
 type Bots = ReadonlyMap<string, Bot> | readonly Bot[]
 
 /** The layout for the width: a tree stepped in, or layers. */
@@ -190,21 +195,38 @@ export function layoutNarrow(
 }
 
 /** Each section's bots in layers, roots above; a layer wider than the panel goes on in the next line. */
-export function layoutWide(board: BoardView, bots: Bots, { width }: NarrowLayoutOptions): BoardLayoutResult {
+export function layoutWide(
+  board: BoardView,
+  bots: Bots,
+  { width, card: open = null }: NarrowLayoutOptions,
+): BoardLayoutResult {
   const byId = botsById(bots)
   const rowsRight = Math.max(0, width - RIGHT_GUTTER)
   const columns = Math.max(2, Math.floor((rowsRight + COL_GAP) / (MIN_WIDE_NODE_WIDTH + COL_GAP)))
   const cellWidth = Math.max(0, Math.floor((rowsRight - (columns - 1) * COL_GAP) / columns))
-  const nodes: LayoutNode[] = []
+  const placed = new Map<string, InCell>()
+  const parentOf = new Map<string, string>()
+  const laneOf = new Map<string, number>()
+  const primaryEdges: PrimaryEdgePath[] = []
+  let card: LayoutCard | null = null
+  let lines = 0
 
   function placeLine(section: LayoutSection, line: readonly BoardNode[], depth: number, y: number, extraHeight = 0): number {
     const height = nodeHeight(cellWidth) + extraHeight
-    for (const [column, { botId }] of line.entries()) {
+    for (const [column, { botId, children }] of line.entries()) {
       const node = { botId, sectionId: section.id, depth, x: column * (cellWidth + COL_GAP), y, width: cellWidth, height, partner: null }
-      nodes.push(node)
+      const one: InCell = { node, line: lines, column, parent: parentOf.get(botId) ?? null }
+      placed.set(botId, one)
       section.nodes.push(node)
+      for (const child of children) parentOf.set(child.botId, botId)
+      if (children.length > 0) laneOf.set(botId, laneOf.size)
+      if (one.parent !== null) primaryEdges.push(stepDown(placed.get(one.parent)!, one, laneOf.get(one.parent)!, { columns, cellWidth }))
     }
-    return y + height + WIDE_ROW_GAP
+    lines++
+    const bottom = y + height
+    if (open === null || !line.some(({ botId }) => botId === open.botId)) return bottom + WIDE_ROW_GAP
+    card = { ...open, x: 0, y: bottom + ROW_GAP, width: rowsRight }
+    return card.y + open.height + WIDE_ROW_GAP
   }
 
   const { sections, height } = stackSections(board, {
@@ -216,7 +238,24 @@ export function layoutWide(board: BoardView, bots: Bots, { width }: NarrowLayout
       (y, line) => placeLine(section, line.map(unplacedNode), 0, y, Math.max(...line.map(suggestionHeight))), top,
     ),
   })
-  return { layout: 'wide', width, height, sections, nodes, card: null, primaryEdges: [], secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
+  const nodes = [...placed.values()].map(({ node }) => node)
+  return { layout: 'wide', width, height, sections, nodes, card, primaryEdges, secondaryEdges: [], secondaryEdgesHiddenCount: 0 }
+}
+
+/** Down to the line of the child: straight when that is the next one, else past the lines between in the gap of two columns. */
+function stepDown(parent: InCell, child: InCell, lane: number, { columns, cellWidth }: Grid): PrimaryEdgePath {
+  const start = { x: parent.node.x + parent.node.width / 2, y: parent.node.y + parent.node.height }
+  const end = { x: child.node.x + child.node.width / 2, y: child.node.y }
+  const turnY = end.y - 5 - (lane % 4) * 4
+  let points = [start, { x: start.x, y: turnY }, { x: end.x, y: turnY }, end]
+  if (child.line > parent.line + 1) {
+    const onRight = parent.column < columns - 1 && child.column >= parent.column
+    const gap = onRight ? parent.column + 1 : Math.max(1, parent.column)
+    const gapX = gap * (cellWidth + COL_GAP) - COL_GAP / 2 + ((lane % 3) - 1) * 4
+    const outY = start.y + 3 + (lane % 2) * 3
+    points = [start, { x: start.x, y: outY }, { x: gapX, y: outY }, { x: gapX, y: turnY }, { x: end.x, y: turnY }, end]
+  }
+  return { from: parent.node.botId, to: child.node.botId, points, d: polyline(points) }
 }
 
 function layersOf(roots: readonly BoardNode[]): BoardNode[][] {

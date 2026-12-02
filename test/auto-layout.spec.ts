@@ -529,3 +529,61 @@ for (const width of [419, ...WIDE_WIDTHS]) {
     assertApart(layoutBoard(manySections(), botsOf(manySections()), { width }), width)
   })
 }
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide at ${width}px: the open card has room right under the line of its bot, whichever bot it is`, () => {
+    const boards = [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]
+    for (const { view, bots } of boards) {
+      const plain = layWide(view, { width }, bots)
+      for (const { botId } of plain.nodes) {
+        const open = layWide(view, { width, selectedBotId: botId, card: { botId, height: 140 } }, bots)
+        const { card } = open
+        assert.ok(card !== null && card.botId === botId && card.height === 140)
+        assertApart(open, width)
+        const own = at(open, botId)
+        const under = open.nodes.filter((n) => n.y > own.y).map((n) => n.y)
+        assert.ok(card.y >= own.y + own.height && under.every((y) => y >= card.y + card.height))
+        assert.ok(open.height > plain.height + 140)
+        assert.deepEqual(rowsOf(open), rowsOf(plain), 'no bot changes its line')
+      }
+      assert.equal(layWide(view, { width, card: { botId: 'gone', height: 140 } }, bots).card, null)
+    }
+  })
+
+  test(`wide at ${width}px: a hierarchy line goes from under each parent to the top of each child at right angles, through no box`, () => {
+    const trees = [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+      { view: twoHundred('tree').view, bots: twoHundred('tree').bots },
+      { view: twoHundred('star').view, bots: twoHundred('star').bots },
+    ]
+    for (const { view, bots } of trees) {
+      const result = layWide(view, { width }, bots)
+      const expected: string[] = []
+      const walk = (n: BoardNode) => n.children.forEach((c) => (expected.push(`${n.botId} ${c.botId}`), walk(c)))
+      view.groups.filter((g) => !g.collapsed).forEach((g) => g.roots.forEach(walk))
+      view.ungrouped.forEach(walk)
+      assert.deepEqual(result.primaryEdges.map((e) => `${e.from} ${e.to}`).sort(), expected.sort())
+      for (const { from, to, points, d } of result.primaryEdges) {
+        const [parent, child] = [at(result, from), at(result, to)]
+        assert.deepEqual(points[0], { x: parent.x + parent.width / 2, y: parent.y + parent.height })
+        assert.deepEqual(points.at(-1), { x: child.x + child.width / 2, y: child.y })
+        for (const [i, p] of points.slice(1).entries()) assert.ok(p.x === points[i].x || p.y === points[i].y, 'at right angles')
+        for (const p of points) assert.ok(p.x >= 0 && p.x <= width)
+        assertCrossesNoBox(result, points)
+        assert.match(d, /^M[\d. ]+( L[\d. ]+)+$/)
+      }
+    }
+  })
+}
+
+test('wide: lines of two parents over one gap turn at heights of their own', () => {
+  const view = board({ mode: 'manual', ungrouped: [node('p', node('p1'), node('p2')), node('q', node('q1'))] })
+  const result = layWide(view, { width: 800 })
+  const turnOf = (to: string) => result.primaryEdges.find((e) => e.to === to)!.points[1].y
+  assert.equal(turnOf('p1'), turnOf('p2'))
+  assert.notEqual(turnOf('p1'), turnOf('q1'))
+})
