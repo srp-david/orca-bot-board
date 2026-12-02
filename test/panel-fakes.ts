@@ -36,6 +36,9 @@ export class FakeElement {
   disabled = false
   tabIndex = 0
   readonly style: Record<string, string> = {}
+  src = ''
+  alt = ''
+  value = ''
   /** How often the text was written: a screen reader hears every write in a live region. */
   textWrites = 0
   #text = ''
@@ -102,6 +105,14 @@ export class FakeElement {
   focus() {
     this.ownerDocument.activeElement = this
   }
+  /** As in Chromium, selecting the text of a field also focuses it. */
+  select() {
+    this.focus()
+    this.ownerDocument.selected = this
+  }
+  listens(): boolean {
+    return this.#listeners.size > 0
+  }
 
   fire(type: string, init: { key?: string } = {}): FakeEvent {
     const event: FakeEvent = {
@@ -136,8 +147,11 @@ export class FakeElement {
       ? this.children.map((c) => c.visibleText()).filter((t) => t !== '').join(' ')
       : this.textContent
   }
+  buttons(name: string): FakeElement[] {
+    return this.all((el) => el.tagName === 'BUTTON' && el.shown() && el.accessibleName() === name)
+  }
   onlyButton(name: string): FakeElement {
-    const found = this.all((el) => el.tagName === 'BUTTON' && el.shown() && el.accessibleName() === name)
+    const found = this.buttons(name)
     if (found.length !== 1) {
       const names = this.all((el) => el.tagName === 'BUTTON' && el.shown()).map((el) => el.accessibleName())
       throw new Error(`${found.length} buttons named "${name}" among: ${names.join(' | ')}`)
@@ -162,6 +176,10 @@ export class FakeDocument {
     addEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.add(listener),
     removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
   }
+  selected: FakeElement | null = null
+  /** What each copy put on the clipboard; `copyWorks` false is a frame that may not copy. */
+  readonly copied: string[] = []
+  copyWorks = true
   readonly documentElement = new FakeElement('html', this)
   readonly body = new FakeElement('body', this)
 
@@ -173,6 +191,11 @@ export class FakeDocument {
   }
   createElementNS(_namespace: string, tagName: string): FakeElement {
     return new FakeElement(tagName, this, tagName)
+  }
+  execCommand(command: string): boolean {
+    if (command !== 'copy' || !this.copyWorks || this.selected === null || this.selected.parent === null) return false
+    this.copied.push(this.selected.value)
+    return true
   }
 }
 

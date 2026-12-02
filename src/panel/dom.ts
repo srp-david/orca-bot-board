@@ -77,3 +77,34 @@ export function setAttribute(el: Element, name: string, value: string | null): v
   if (value === null) el.removeAttribute(name)
   else if (el.getAttribute(name) !== value) el.setAttribute(name, value)
 }
+
+/** Fills `el` again only when `shown` differs from last time: a selection or focus in it stays. */
+export function createFilled(el: HTMLElement): (shown: unknown, build: () => readonly HTMLElement[]) => void {
+  let last: string | null = null
+  return (shown, build) => {
+    const next = JSON.stringify(shown)
+    if (next === last) return
+    last = next
+    el.replaceChildren(...build())
+  }
+}
+
+export type Toggle = { el: HTMLButtonElement; update(label: string, open: boolean, count?: string): void }
+
+/** A button that shows and hides `controlled`. */
+export function createToggle(document: Document, className: string, controlled: HTMLElement, onToggle: () => void): Toggle {
+  const glyph = element(document, 'span', { attributes: { 'aria-hidden': 'true' } })
+  const name = element(document, 'span')
+  const number = element(document, 'span', { className: 'toggle-count' })
+  const el = button(document, { className, attributes: { 'aria-controls': controlled.id } }, [glyph, name, number], onToggle)
+  return {
+    el,
+    update(label, open, count = '') {
+      setText(glyph, open ? '▾' : '▸')
+      setText(name, label)
+      setText(number, count)
+      setAttribute(el, 'aria-expanded', String(open))
+      controlled.hidden = !open
+    },
+  }
+}
