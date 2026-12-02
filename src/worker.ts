@@ -76,6 +76,8 @@ type Session = {
   started: Promise<Running | null>
 }
 
+type WorkerPost = 'layout.changed' | 'refresh.progress' | 'snapshot.changed'
+
 type Running = {
   relations: RelationsSource | null
   /** Stops reading and waits for everything going on. */
@@ -111,7 +113,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const { clock, reader: makeReader, loadDemo, locale, relationsSource } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
-  const post = (event: string, payload: object) => orca.panels.post(event, toJson(payload))
+  const post = (event: WorkerPost, payload: Record<string, number>) => orca.panels.post(event, toJson(payload))
 
   const refuseWhileStopping = (): void => {
     if (current.stopping) throw workerError('unavailable', 'unavailable: worker is shutting down')
