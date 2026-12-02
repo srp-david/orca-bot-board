@@ -376,6 +376,22 @@ for (const [what, storedAt] of [['an older', T0 - LATER], ['a future', T0 + LATE
   })
 }
 
+test('#20 AC-2: a later time read late that is not in the future replaces the time told', async () => {
+  const key = `${first!.uid}:${first!.question!.eventId}`
+  const n = await startUnread({ schema: 1, sent: { [key]: T0 + 500 } })
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [key]: T0 + 500 } })
+})
+
+test('#20 AC-3: a question stored with a future time and read late is not told of again, and its time is kept', async () => {
+  const [told, stored] = [first!, second!].map((i) => `${i.uid}:${i.question!.eventId}`)
+  const n = await startUnread({ schema: 1, sent: { [stored!]: T0 + LATER } })
+  await n.clock.advance(10 * MINUTE)
+  await n.notifier.check(hub(0, 14), settingsOf())
+  assert.deepEqual(n.shown(), [ONE_OF_HUB])
+  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [told!]: T0, [stored!]: T0 + LATER } })
+})
+
 test('#20: what is not saved yet is not a reason to read the storage while nothing may be told', async () => {
   for (const patch of [{ notifyStaleDecisions: false }, { demoData: true }]) {
     const n = await startUnread()
