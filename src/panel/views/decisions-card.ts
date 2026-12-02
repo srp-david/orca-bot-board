@@ -3,10 +3,12 @@ import type { Bot, Item } from '../../protocol.ts'
 import { duration, t } from '../../shared/i18n/index.ts'
 import { avatarDisplayOf, type PanelAvatarCache } from '../avatars.ts'
 import { createFilled, createToggle, element, setText } from '../dom.ts'
+import { createHistoryView, historyKey, type HistoryCache } from './decisions-history.ts'
 import { createChoice, createMultiNote, createWholeQuestion, questionLine, questionText } from './decisions-question.ts'
 
 export type CardDeps = {
   avatars: Pick<PanelAvatarCache, 'get'>
+  history: HistoryCache
 }
 
 export type CardView = {
@@ -35,16 +37,37 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
   const choices = element(document, 'div', { className: 'decision-choices' })
   const fillChoices = createFilled(choices)
 
-  const whole = element(document, 'div', { className: 'decision-whole', id: `${id}-whole` })
-  const fillWhole = createFilled(whole)
+  const wholeEl = element(document, 'div', { className: 'decision-whole', id: `${id}-whole` })
+  const fillWhole = createFilled(wholeEl)
   let wholeOpen = false
-  const wholeToggle = createToggle(document, 'card-toggle', whole, () => {
+  const wholeToggle = createToggle(document, 'card-toggle', wholeEl, () => {
     wholeOpen = !wholeOpen
     if (view !== null) update(view)
   })
 
-  const el = element(document, 'article', { className: 'decision-card' }, [head, asked, choices, wholeToggle.el, whole])
+  let pastOpenFor: string | null = null
+  const past = createHistoryView(document, `${id}-past`, () => {
+    if (view === null) return
+    deps.history.ask(view.item)
+    update(view)
+    pastToggle.el.focus()
+  })
+  const pastToggle = createToggle(document, 'card-toggle', past.el, () => {
+    if (view === null) return
+    const { item } = view
+    pastOpenFor = isPastOpen(item) ? null : historyKey(item)
+    if (pastOpenFor !== null && deps.history.get(item) === undefined) deps.history.ask(item)
+    update(view)
+  })
+
+  const el = element(document, 'article', { className: 'decision-card' }, [
+    head, asked, choices, wholeToggle.el, wholeEl, pastToggle.el, past.el,
+  ])
   let view: CardView | null = null
+
+  function isPastOpen(item: Item) {
+    return pastOpenFor === historyKey(item) && deps.history.get(item) !== undefined
+  }
 
   function drawAvatar(bot: Bot | undefined) {
     const display = bot === undefined ? { kind: 'text' as const, text: '?' } : avatarDisplayOf(bot, deps.avatars)
@@ -80,12 +103,18 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
         : [...first.replies.map((reply) => createChoice(document, reply)), ...createMultiNote(document, first)],
     )
 
-    const shown = question === null ? null : questionText(question, shortened, null)
+    const history = deps.history.get(item)
+    const answer = history?.kind === 'read' ? history.answer : null
+    const shown = question === null ? null : questionText(question, shortened, answer)
     cutBadge.hidden = shown === null || shown.cut === 'none'
     setText(cutBadge, t('decisions.cut'))
     wholeToggle.el.hidden = shown === null
-    wholeToggle.update(t('decisions.whole'), wholeOpen && shown !== null)
-    fillWhole([shown, decisions, words], () => (shown === null ? [] : createWholeQuestion(document, shown, decisions)))
+    const whole = wholeOpen ? shown : null
+    wholeToggle.update(t('decisions.whole'), whole !== null)
+    fillWhole(whole && [whole, decisions, words], () => (whole === null ? [] : createWholeQuestion(document, whole, decisions)))
+
+    pastToggle.update(t('decisions.past'), isPastOpen(item))
+    past.update(isPastOpen(item) ? history : undefined, now)
   }
 
   return { el, update }

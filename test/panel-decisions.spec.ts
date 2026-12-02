@@ -351,3 +351,168 @@ test('AC-5: with truncated.questions, a question cut to 400 code points is marke
   view.show({ truncated, items: [item('a', { question: question({ text: cutAt(4000) }) })] })
   assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
 })
+
+const PAST = '지난 대화 보기'
+const withQuestion = (change: Partial<Question> = {}) => [item('a', { number: 42, question: question(change) })]
+const pastOf = (card: FakeElement) => {
+  const id = card.onlyButton(PAST).getAttribute('aria-controls')
+  return card.all((el) => el.id !== '' && el.id === id)[0]!
+}
+
+test('AC-4: nothing is asked before past messages are opened, whatever else is done', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  view.card().onlyButton('전문 보기').click()
+  for (let i = 1; i < 5; i++) view.show({ items: withQuestion() }, AT + i * MINUTE)
+  await settle()
+  assert.deepEqual(view.asked, [])
+  assert.equal(view.card().onlyButton(PAST).getAttribute('aria-expanded'), 'false')
+})
+
+test('AC-4: opening asks once for that one item, and shows what was said, oldest first', async () => {
+  const view = decisions()
+  view.show({ items: [...withQuestion(), item('b', { number: 43 })] })
+  const [card, other] = view.cards() as [FakeElement, FakeElement]
+  card.onlyButton(PAST).click()
+  assert.deepEqual(view.asked.map((a) => [a.botId, a.number]), [[HUB.id, 42]])
+  assert.match(pastOf(card).visibleText(), /읽는 중/)
+  await view.asked[0]!.answer({
+    events: [
+      { id: 'e1', at: AT - HOUR, kind: 'made', actor: 'hub', text: 'made it' },
+      { id: 'e2', at: AT - 3 * MINUTE, kind: 'status', actor: 'user', text: 'go on', truncated: true },
+      { id: 'e3', at: AT - MINUTE, kind: 'comment', actor: 'unknown', text: '' },
+      { id: 'e4', at: AT - MINUTE, kind: 'some-new-kind', actor: 'some-new-actor', text: 'x' },
+    ],
+  })
+  assert.deepEqual(pastOf(card).byClass('row').map((row) => row.visibleText()), [
+    'hub 만듦 1시간 전 made it',
+    '사용자 상태 3분 전 go on 글이 잘림',
+    '알 수 없음 댓글 1분 전',
+    'some-new-actor some-new-kind 1분 전 x',
+  ])
+  assert.doesNotMatch(pastOf(card).visibleText(), /더 있|읽는 중/)
+  assert.equal(other.onlyButton(PAST).getAttribute('aria-expanded'), 'false')
+  view.draw(AT + MINUTE)
+  assert.match(pastOf(card).visibleText(), /4분 전 go on/)
+})
+
+test('AC-4: closing and opening again, or a new snapshot, asks nothing more', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  const toggle = view.card().onlyButton(PAST)
+  toggle.click()
+  toggle.click()
+  toggle.click()
+  assert.equal(view.asked.length, 1, 'while it is read')
+  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text: 'made it' }], more: true })
+  assert.match(pastOf(view.card()).visibleText(), /이전 대화가 더 있습니다/)
+  toggle.click()
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  assert.doesNotMatch(view.card().visibleText(), /made it/)
+  view.show({ items: withQuestion({ text: 'same question, read again' }) })
+  toggle.click()
+  assert.match(pastOf(view.card()).visibleText(), /made it/)
+  assert.equal(view.asked.length, 1)
+})
+
+test('AC-4: an item that went away and came back with the same question is not read again', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text: 'made it' }] })
+  view.show({ items: [] })
+  view.show({ items: withQuestion() })
+  if (view.card().onlyButton(PAST).getAttribute('aria-expanded') === 'false') view.card().onlyButton(PAST).click()
+  assert.match(pastOf(view.card()).visibleText(), /made it/)
+  assert.equal(view.asked.length, 1)
+})
+
+test('AC-4: a new question drops what was read of the old one, and asks only when opened again', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion({ eventId: 'ev-1' }) })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text: 'old one' }] })
+  view.show({ items: withQuestion({ eventId: 'ev-2' }) })
+  assert.doesNotMatch(view.card().visibleText(), /old one/)
+  assert.equal(view.card().onlyButton(PAST).getAttribute('aria-expanded'), 'false')
+  assert.equal(view.asked.length, 1)
+  view.card().onlyButton(PAST).click()
+  assert.equal(view.asked.length, 2)
+  await view.asked[1]!.answer({ events: [{ id: 'e2', at: AT, kind: 'made', actor: 'hub', text: 'new one' }] })
+  assert.match(pastOf(view.card()).visibleText(), /new one/)
+})
+
+test('AC-4: an answer about the old question that comes late does not show under the new one', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion({ eventId: 'ev-1' }) })
+  view.card().onlyButton(PAST).click()
+  view.show({ items: withQuestion({ eventId: 'ev-2' }) })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'hub', text: 'old one' }] })
+  assert.doesNotMatch(view.card().visibleText(), /old one/)
+  assert.match(pastOf(view.card()).visibleText(), /읽는 중/)
+})
+
+test('AC-4: a read that fails says so and can be tried again; opening again does not ask by itself', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion() })
+  const toggle = view.card().onlyButton(PAST)
+  toggle.click()
+  await view.asked[0]!.fail()
+  assert.match(pastOf(view.card()).visibleText(), /지난 대화를 읽지 못했습니다/)
+  toggle.click()
+  toggle.click()
+  assert.equal(view.asked.length, 1)
+  view.card().onlyButton('다시 시도').click()
+  assert.equal(view.asked.length, 2)
+  assert.match(pastOf(view.card()).visibleText(), /읽는 중/)
+  await view.asked[1]!.answer({})
+  assert.match(pastOf(view.card()).visibleText(), /지난 대화가 없습니다/)
+  assert.equal(view.card().buttons('다시 시도').length, 0)
+})
+
+test('AC-4: an item with no question has its history too', async () => {
+  const view = decisions()
+  view.show({ items: [item('a', { number: 7 })] })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ events: [{ id: 'e1', at: AT, kind: 'made', actor: 'bot', text: 'made it' }] })
+  assert.match(pastOf(view.card()).visibleText(), /^봇 만듦 지금 made it$/)
+})
+
+test('AC-5: the history completes a question cut to 400, and the mark goes away', async () => {
+  const view = decisions()
+  const items = withQuestion({ text: cutAt(400) })
+  const truncated = { ...NOTHING_CUT, questions: true }
+  view.show({ truncated, items })
+  view.card().onlyButton('전문 보기').click()
+  view.card().onlyButton(PAST).click()
+  const complete = '가'.repeat(1000)
+  await view.asked[0]!.answer({ questionText: complete })
+  assert.equal(view.card().byClass('question-text')[0]!.visibleText(), complete)
+  assert.deepEqual(cutBadge(view.card()), [])
+  assert.deepEqual(fullNote(view.card()), [])
+  view.card().onlyButton(PAST).click()
+  assert.equal(view.card().byClass('question-text')[0]!.visibleText(), complete, 'also with the history closed')
+
+  view.show({ truncated, items: withQuestion({ eventId: 'ev-2', text: cutAt(400) }) })
+  assert.equal(view.card().byClass('question-text')[0]!.visibleText(), cutAt(400), 'a new question is not completed with the old one')
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+})
+
+test('AC-5: a question past 4000 stays marked after the history completed it', async () => {
+  const view = decisions()
+  view.show({ truncated: { ...NOTHING_CUT, questions: true }, items: withQuestion({ text: cutAt(400) }) })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ questionText: cutAt(4000), questionTruncated: true })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+  assert.deepEqual(fullNote(view.card()), ['4000자까지만 보여 줍니다. 나머지는 Orca의 항목 화면에서 볼 수 있습니다.'])
+  assert.equal(view.card().byClass('question-text')[0]!.visibleText(), cutAt(4000))
+})
+
+test('AC-5: the history says when a question was past 4000, also where the Snapshot text does not show it', async () => {
+  const view = decisions()
+  view.show({ items: withQuestion({ text: 'shorter once its paths were hidden' }) })
+  view.card().onlyButton(PAST).click()
+  await view.asked[0]!.answer({ questionText: 'shorter once its paths were hidden', questionTruncated: true })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+})

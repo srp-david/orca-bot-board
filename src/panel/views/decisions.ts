@@ -5,6 +5,7 @@ import type { PanelAvatarCache } from '../avatars.ts'
 import { createToggle, element, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
 import { createCard, type Card } from './decisions-card.ts'
+import { createHistoryCache } from './decisions-history.ts'
 import { createRows, type Part, type Row } from './decisions-rows.ts'
 
 export type DecisionsDeps = {
@@ -23,6 +24,10 @@ const GLYPHS: Record<Zone, string> = { needs: '?', waiting: '…', signals: '⚠
 export function createDecisions(document: Document, deps: DecisionsDeps): Decisions {
   const cards = new Map<string, Card>()
   let cardsMade = 0
+  let shown: PanelState | null = null
+  const history = createHistoryCache(deps.requestHistory, () => {
+    if (shown !== null) update(shown, deps.now())
+  })
   const summary = element(document, 'p', { className: 'summary' })
   const cardList = element(document, 'div', { className: 'decision-cards' })
   const needsTitle = element(document, 'span')
@@ -61,7 +66,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
-      const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, deps)
+      const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, { avatars: deps.avatars, history })
       cards.set(item.uid, card)
       card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), shortened: snapshot.truncated.questions, now })
       return card.el
@@ -69,29 +74,30 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
     setChildren(cardList, els)
   }
 
-  return {
-    el,
-    update({ snapshot }, now) {
-      setText(needsTitle, t('decisions.needsYou'))
-      setText(signalsTitle, t('decisions.signals'))
-      setText(signalsNote, t('decisions.signalsNote'))
-      waiting.hidden = snapshot === null
-      signals.hidden = snapshot === null || snapshot.signals.length === 0
-      if (snapshot === null) {
-        setText(summary, t('score.loading'))
-        return
-      }
-      const needsYou = longestWaitFirst(snapshot, 'needs_you')
-      setText(summary, needsYou.length === 0 ? t('decisions.empty') : t('decisions.summary', { count: needsYou.length }))
-      updateCards(snapshot, needsYou, now)
+  function update(state: PanelState, now: number) {
+    shown = state
+    const { snapshot } = state
+    setText(needsTitle, t('decisions.needsYou'))
+    setText(signalsTitle, t('decisions.signals'))
+    setText(signalsNote, t('decisions.signalsNote'))
+    waiting.hidden = snapshot === null
+    signals.hidden = snapshot === null || snapshot.signals.length === 0
+    if (snapshot === null) {
+      setText(summary, t('score.loading'))
+      return
+    }
+    const needsYou = longestWaitFirst(snapshot, 'needs_you')
+    setText(summary, needsYou.length === 0 ? t('decisions.empty') : t('decisions.summary', { count: needsYou.length }))
+    updateCards(snapshot, needsYou, now)
 
-      const onOthers = longestWaitFirst(snapshot, 'waiting')
-      waitingCount = onOthers.length
-      updateWaitingToggle()
-      waitingRows.update(onOthers.map((item) => waitingRow(snapshot, item)), now)
-      signalRows.update(snapshot.signals.map((signal) => signalRow(snapshot, signal)), now)
-    },
+    const onOthers = longestWaitFirst(snapshot, 'waiting')
+    waitingCount = onOthers.length
+    updateWaitingToggle()
+    waitingRows.update(onOthers.map((item) => waitingRow(snapshot, item)), now)
+    signalRows.update(snapshot.signals.map((signal) => signalRow(snapshot, signal)), now)
   }
+
+  return { el, update }
 }
 
 function longestWaitFirst(snapshot: Snapshot, status: Item['status']): Item[] {
