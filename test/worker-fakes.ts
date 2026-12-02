@@ -162,7 +162,7 @@ function responseFor(fixture: Fixture, query: Query): unknown {
   }
 }
 
-type FixtureWorktree = { path: string; agents: { paneKey: string }[] }
+type FixtureWorktree = { path: string; botHome: boolean; agents: { paneKey: string }[] }
 
 export function worktreesOf(fixture: Fixture): FixtureWorktree[] {
   const command = Object.keys(fixture.responses).find((k) => k.startsWith('worktree ps '))!
