@@ -1,5 +1,7 @@
 // Every answer and post is checked to survive JSON as it is, as Orca requires (docs/design.md 9).
 import assert from 'node:assert/strict'
+import type { AvatarsStore, BotAvatarMeta } from '../src/avatars.ts'
+import type { RawInput } from '../src/model/snapshot.ts'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'
 import type { FakeClock } from './schedule-fakes.ts'
@@ -161,6 +163,34 @@ function responseFor(fixture: Fixture, query: Query): unknown {
     default: return undefined
   }
 }
+
+/** Avatars without a disk: `metas` are what the next sync finds, `pictures` the pictures by key. */
+export function createFakeAvatars(metas: Record<string, BotAvatarMeta> = {}, pictures: Record<string, string> = {}) {
+  const synced: RawInput[] = []
+  const asked: (readonly string[])[] = []
+  let current: ReadonlyMap<string, BotAvatarMeta> = new Map()
+  const fake = {
+    metas,
+    synced,
+    asked,
+    /** What the next sync or get waits for. */
+    hold: null as Promise<unknown> | null,
+    async sync(raw: RawInput) {
+      synced.push(raw)
+      await fake.hold
+      current = new Map(Object.entries(fake.metas))
+    },
+    current: () => current,
+    async get(keys: readonly string[]) {
+      asked.push(keys)
+      await fake.hold
+      return Object.fromEntries(keys.map((key) => [key, pictures[key] ?? null]))
+    },
+  }
+  return fake satisfies AvatarsStore
+}
+
+export type FakeAvatars = ReturnType<typeof createFakeAvatars>
 
 type FixtureWorktree = { path: string; botHome: boolean; agents: { paneKey: string }[] }
 

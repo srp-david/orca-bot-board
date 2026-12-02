@@ -1,5 +1,6 @@
 // Runs src/worker.ts's activate(orca) over Orca's mock host (orca plugin test).
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
+import { createAvatarsStore } from './avatars.ts'
 import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
 import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
@@ -9,7 +10,7 @@ import type { Snapshot } from './protocol.ts'
 import type { Query } from './reader/allowlist.ts'
 import * as main from './worker'
 import { createFakeClock, MINUTE, SECOND } from '../test/schedule-fakes.ts'
-import { createFixtureReader, workspaceList, worktreesOf } from '../test/worker-fakes.ts'
+import { createFakeAvatars, createFixtureReader, workspaceList, worktreesOf } from '../test/worker-fakes.ts'
 import hub from '../demo/fixtures/hub.json' with { type: 'json' }
 
 /** No test here runs the real orca CLI: every read fails at once, and is counted. The Scheduler's
@@ -23,12 +24,12 @@ const failingReader = () => ({
   },
 })
 let clock = createFakeClock()
-main.setWorkerDeps({ clock, reader: failingReader })
+main.setWorkerDeps({ clock, reader: failingReader, avatars: () => createFakeAvatars() })
 
 function fresh() {
   clock = createFakeClock()
   reads.length = 0
-  main.setWorkerDeps({ clock, reader: failingReader })
+  main.setWorkerDeps({ clock, reader: failingReader, avatars: () => createFakeAvatars() })
   return clock
 }
 
@@ -463,12 +464,12 @@ async function readEverything(worker: Awaited<ReturnType<typeof mountWorker>>, c
   }
 }
 
-async function mountLive(results: Record<string, unknown>) {
+async function mountLive(results: Record<string, unknown>, avatars: main.WorkerDeps['avatars'] = () => createFakeAvatars()) {
   const fixture = hub as DemoFixture
   const worktrees = worktreesOf(fixture)
   const clock = createFakeClock(fixture.baseTime)
   const reader = createFixtureReader(clock, fixture)
-  main.setWorkerDeps({ clock, reader: () => reader, platform: 'linux', relationsSource: null })
+  main.setWorkerDeps({ clock, reader: () => reader, platform: 'linux', relationsSource: null, avatars })
   const host = mockHost({ results: { 'workspace.list': workspaceList(worktrees.map((w) => w.path)), ...results } })
   const worker = await mountWorker(main, { host })
   await readEverything(worker, clock)
@@ -548,6 +549,51 @@ test('#13 AC-1, AC-5: in demo mode navigate answers none and asks the host nothi
     for (const input of rejected) await assert.rejects(worker.request('navigate', input as never), isInvalidParams)
     assert.deepEqual(navigationCalls(host), [])
     assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#16 AC-4: the Snapshot has avatar keys only, and avatar.get answers the pictures', async () => {
+  const [first, second] = rawInputFromFixture(hub as DemoFixture).bots!.data!.bots.map((b) => b.id)
+  const picture = 'data:image/svg+xml;base64,PHN2Zy8+'
+  const avatars = createFakeAvatars({ [first]: { avatarKey: 'mascot:A1' }, [second]: { avatarKey: null, fallback: '🦊' } }, { 'mascot:A1': picture })
+  const { worker, host, snapshot } = await mountLive({}, () => avatars)
+  try {
+    assert.deepEqual(snapshot.bots.slice(0, 3).map((b) => [b.avatarKey, b.fallback]), [['mascot:A1', 'H'], [null, '🦊'], [null, 'B']])
+    assert.deepEqual(await worker.request('avatar.get', { keys: ['mascot:A1', 'mascot:B1'] }), { avatars: { 'mascot:A1': picture, 'mascot:B1': null } })
+    assert.ok(!JSON.stringify([await worker.request('snapshot.get'), worker.posts]).includes('data:image/'))
+    assert.deepEqual([worker.refusals, host.refusals], [[], []])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#16 AC-5: without Orca or any bot folder on the disk, every bot shows a letter and every picture is null', async () => {
+  const { worker, host, snapshot } = await mountLive({}, ({ platform }) => createAvatarsStore({ platform, mascotDirs: ['/demo/no-such-orca'] }))
+  try {
+    assert.deepEqual(snapshot.bots.map((b) => [b.avatarKey, b.fallback]), [[null, 'H'], [null, 'B'], [null, 'B'], [null, 'B'], [null, 'B'], [null, 'B']])
+    const upload = `upload:${snapshot.bots[0].id}:v1`
+    assert.deepEqual(await worker.request('avatar.get', { keys: ['mascot:A1', upload] }), { avatars: { 'mascot:A1': null, [upload]: null } })
+    assert.deepEqual([worker.refusals, host.refusals], [[], []])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#16 AC-5: avatar.get takes at most 8 keys of known shape, and in demo mode answers null without reading the disk', async () => {
+  const avatars = createFakeAvatars({}, { 'mascot:A1': 'data:image/svg+xml;base64,PHN2Zy8+' })
+  fresh()
+  main.setWorkerDeps({ clock, reader: failingReader, avatars: () => avatars })
+  const worker = await mountWorker(main, { host: mockHost({ settings: { demoData: true } }) })
+  try {
+    assert.deepEqual(await worker.request('avatar.get', { keys: ['mascot:A1'] }), { avatars: { 'mascot:A1': null } })
+    const rejected: unknown[] = [
+      {}, { keys: 'mascot:A1' }, { keys: Array(9).fill('mascot:A1') }, { keys: ['mascot:a1'] }, { keys: ['../avatar.png'] },
+      { keys: ['upload:hub:v1'] }, { keys: [], path: '/demo/hub' }, JSON.parse('{"keys":[],"__proto__":{"x":1}}'),
+    ]
+    for (const input of rejected) await assert.rejects(worker.request('avatar.get', input as never), isInvalidParams)
+    assert.deepEqual([avatars.synced, avatars.asked], [[], []])
   } finally {
     await worker.deactivate()
   }
