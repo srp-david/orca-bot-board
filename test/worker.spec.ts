@@ -221,6 +221,19 @@ test('AC-5: refresh.now starts once per 30 s and refresh.progress counts up to i
   assert.ok(progress.every((p) => p.total === 9))
 })
 
+test('AC-5: refresh.progress gets to its total when a bot leaves the list meanwhile', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: unknown[] } }
+  list.result.bots = list.result.bots.slice(0, 2)
+  const m = await mount({ fixture })
+  await visibleFor(m, 10 * MINUTE + 10 * SECOND) // the bucket is full: the refresh reads its whole plan
+  list.result.bots.pop()
+  assert.deepEqual(await m.host.request('refresh.now'), { started: true })
+  await visibleFor(m, 3 * MINUTE)
+  assert.equal((await snapshotOf(m)).bots.length, 1)
+  assert.deepEqual(m.host.postsOf('refresh.progress').at(-1), { done: 5, total: 5 })
+})
+
 test('AC-5: snapshot.changed is posted when the rev moves, never for the same rev', async () => {
   const m = await mount()
   await visibleFor(m, 15 * MINUTE)

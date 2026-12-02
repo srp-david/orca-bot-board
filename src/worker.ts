@@ -214,8 +214,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   }
 
   scheduler.onRaw((read) => {
-    if (!collector.add(read)) return
     progress.read(read.query)
+    if (!collector.add(read)) return
     if (current.stopping || settings.demoData) return
     publish(liveSnapshot(snapshot))
     const raw = collector.raw()

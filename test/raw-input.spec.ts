@@ -134,6 +134,39 @@ test('chatCountChanged: bots whose chat count moved since their chats were last 
   assert.deepEqual(collector.chatCountChanged(), [])
 })
 
+test('chatCountChanged: a count that went back (1 to 2 to 1) stays changed until a chats read works', () => {
+  const collector = createRawCollector()
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 1 }), at: 1 })
+  collector.add({ query: { kind: 'bot.chats', bot: BOT_A }, result: chatsRead(), at: 2 })
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 2 }), at: 3 })
+  collector.add({ query: { kind: 'bot.chats', bot: BOT_A }, result: failed(), at: 4 })
+  collector.add({ query: { kind: 'bot.list' }, result: failed(), at: 5 })
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 1 }), at: 6 })
+  assert.deepEqual(collector.chatCountChanged(), [BOT_A])
+  collector.add({ query: { kind: 'bot.chats', bot: BOT_A }, result: chatsRead(), at: 7 })
+  assert.deepEqual(collector.chatCountChanged(), [])
+})
+
+test('a read of a bot that has left the list, arriving late, brings nothing back; it starts over when it returns', () => {
+  const { reads } = hubReads()
+  const late = reads.filter((r) => 'bot' in r.query && r.query.bot === BOT_A)
+  assert.deepEqual(late.map((r) => r.query.kind).sort(), ['bot.chats', 'bot.item.list', 'bot.work.list'])
+  const collector = createRawCollector()
+  for (const read of late) collector.add(read)
+  assert.ok(collector.raw().chats?.[BOT_A], 'kept while there is no bot list yet')
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 1, [BOT_B]: 1 }), at: 1 })
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 2, [BOT_B]: 1 }), at: 2 })
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_B]: 1 }), at: 3 })
+  for (const read of late) collector.add(read)
+  collector.add({ query: { kind: 'bot.chats', bot: BOT_A }, result: failed(), at: 4 })
+  for (const field of ['items', 'work', 'chats'] as const) {
+    assert.deepEqual(Object.keys(collector.raw()[field] ?? {}), [], field)
+  }
+  collector.add({ query: { kind: 'bot.list' }, result: botList({ [BOT_A]: 5, [BOT_B]: 1 }), at: 5 })
+  assert.equal(collector.raw().chats?.[BOT_A], undefined, 'its chats are not read yet')
+  assert.deepEqual(collector.chatCountChanged(), [], 'seen for the first time again')
+})
+
 const NOW = 1_790_000_000_000
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 
@@ -151,7 +184,7 @@ function mail(at: number, from: Flow['from'], to: Flow['to']): Flow {
 
 function snapshotWith(bots: Bot[], flows: Flow[] = []): Snapshot {
   return {
-    rev: 1, builtAt: NOW, sources: [], bots, items: [], agents: [], automations: [], flows, graph: { edges: [] }, signals: [],
+    rev: 1, builtAt: NOW, sources: [], bots, items: [], agents: [], automations: [], flows, graph: { edges: [], structure: 'flat' }, signals: [],
     score: { working: 0, byProvider: {}, needsYou: 0, blocked: 0, failed: 0 },
     truncated: { items: false, flows: false, agents: false, automations: false, questions: false },
   }

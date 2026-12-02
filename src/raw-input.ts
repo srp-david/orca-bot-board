@@ -49,23 +49,24 @@ const ROUTES: Partial<Record<Query['kind'], Route>> = {
 }
 
 export type RawCollector = {
-  /** Keeps a read; false when it was not a data read (and so changed nothing). */
+  /** Keeps a read; false when it changed nothing: not a data read, or of a bot that has left the bot list. */
   add(read: RawRead): boolean
   /** The reads so far; reads added later do not change it. */
   raw(): RawInput
   /**
-   * Bots whose chat count in the bot list differs from what it was when their chats were last read
-   * well (or when the bot was first seen), so their chats are read first (design 8.3).
+   * Bots whose chat count moved from one bot list to the next and whose chats have not been read
+   * well since, so their chats are read first (design 8.3).
    */
   chatCountChanged(): string[]
 }
 
 export function createRawCollector(): RawCollector {
   const raw: RawInput = {}
-  const chatCountRead = new Map<string, number | null>()
+  /** Each bot's chat count in the last bot list. */
+  const chatCount = new Map<string, number | null>()
+  const chatsMoved = new Set<string>()
 
-  const chatCounts = (list: RawBotList | null | undefined) =>
-    new Map((list?.bots ?? []).map((b) => [b.id, b.chats?.count ?? null]))
+  const isGone = (bot: string) => raw.bots?.data != null && !raw.bots.data.bots.some((b) => b.id === bot)
 
   function forgetGone(list: RawBotList) {
     const ids = new Set(list.bots.map((b) => b.id))
@@ -74,8 +75,19 @@ export function createRawCollector(): RawCollector {
       if (!reads) continue
       ;(raw as Record<string, unknown>)[field] = Object.fromEntries(Object.entries(reads).filter(([key]) => ids.has(key)))
     }
-    for (const key of [...chatCountRead.keys()]) if (!ids.has(key)) chatCountRead.delete(key)
-    for (const [bot, count] of chatCounts(list)) if (!chatCountRead.has(bot)) chatCountRead.set(bot, count)
+    for (const bot of [...chatCount.keys()]) {
+      if (ids.has(bot)) continue
+      chatCount.delete(bot)
+      chatsMoved.delete(bot)
+    }
+  }
+
+  function noteChatCounts(list: RawBotList) {
+    for (const bot of list.bots) {
+      const count = bot.chats?.count ?? null
+      if (chatCount.has(bot.id) && chatCount.get(bot.id) !== count) chatsMoved.add(bot.id)
+      chatCount.set(bot.id, count)
+    }
   }
 
   return {
@@ -84,27 +96,23 @@ export function createRawCollector(): RawCollector {
       if (route === undefined) return false
       if ('key' in route) {
         const key = route.key(query)
+        if ('bot' in query && isGone(query.bot)) return false
         const reads: SourceReads<unknown> = raw[route.field] ?? {}
         const read = next(reads[key], result, route.parse, at)
         ;(raw as Record<string, unknown>)[route.field] = { ...reads, [key]: read }
-        if (route.field === 'chats' && read.error === null) {
-          chatCountRead.set(key, chatCounts(raw.bots?.data).get(key) ?? null)
-        }
+        if (route.field === 'chats' && read.error === null) chatsMoved.delete(key)
       } else {
         const read = next(raw[route.field] as SourceRead<unknown> | null | undefined, result, route.parse, at)
         ;(raw as Record<string, unknown>)[route.field] = read
-        if (route.field === 'bots' && read.error === null) forgetGone(read.data as RawBotList)
+        if (route.field === 'bots' && read.error === null) {
+          forgetGone(read.data as RawBotList)
+          noteChatCounts(read.data as RawBotList)
+        }
       }
       return true
     },
     raw: () => ({ ...raw }),
-    chatCountChanged() {
-      const changed: string[] = []
-      for (const [bot, count] of chatCounts(raw.bots?.data)) {
-        if (chatCountRead.has(bot) && chatCountRead.get(bot) !== count) changed.push(bot)
-      }
-      return changed
-    },
+    chatCountChanged: () => [...chatsMoved],
   }
 }
 
