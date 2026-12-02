@@ -170,3 +170,50 @@ test('AC-2: a run that went away comes back folded', () => {
   assert.deepEqual(toggles(p).map((n) => n.getAttribute('aria-expanded')), ['false'])
   assert.deepEqual(p.lines(), [])
 })
+
+const partyButtons = (p: ReturnType<typeof open>) => p.lines().flatMap((l) => l.all((n) => n.tagName === 'BUTTON'))
+
+test('AC-3: pressing the name of a bot goes to that bot, also in an unfolded run', () => {
+  const p = open(stateWith([mail('3', A, WORKER), mail('2', HUB, B), mail('1', HUB, B)]))
+  p.lines()[0].onlyButton('bot-a').click()
+  assert.deepEqual(p.moves, [A])
+  toggles(p)[0].click()
+  assert.deepEqual(p.moves, [A], 'unfolding goes nowhere')
+  const oldest = p.lines()[2]
+  oldest.onlyButton('hub').click()
+  oldest.onlyButton('bot-b').click()
+  assert.deepEqual(p.moves, [A, HUB, B])
+})
+
+test('AC-3: a bot without a home workspace, or not in the snapshot, cannot be gone to, and why is told', () => {
+  const gone: Party = { kind: 'bot', botId: '00000000-0000-4000-8000-0000000fffff' }
+  const bots = demo.bots.map((b) => (b.name === 'bot-a' ? { ...b, home: false } : b))
+  const p = open(stateWith([mail('1', A, gone), mail('0', A, HUB)], { bots }))
+  const buttons = partyButtons(p)
+  assert.deepEqual(buttons.map((b) => [b.accessibleName(), b.disabled]), [['bot-a', true], ['알 수 없는 봇', true], ['bot-a', true], ['hub', false]])
+  assert.deepEqual(buttons.map((b) => b.getAttribute('title')), [
+    '이 봇의 홈 작업공간을 찾지 못했습니다', '이 봇의 홈 작업공간을 찾지 못했습니다', '이 봇의 홈 작업공간을 찾지 못했습니다', '봇으로 이동',
+  ])
+  for (const b of buttons) b.click()
+  assert.deepEqual(p.moves, [HUB])
+})
+
+test('AC-3: a bot whose home was found, or an address that turned out to be a bot, can be gone to from then on', () => {
+  const bots = demo.bots.map((b) => ({ ...b, home: false }))
+  const p = open(stateWith([mail('1', A, { kind: 'unknown' })], { bots }))
+  p.update(stateWith([mail('1', A, HUB)]))
+  for (const b of partyButtons(p)) b.click()
+  assert.deepEqual(p.moves, [A, HUB])
+  p.update(stateWith([mail('1', WORKER, HUB)]))
+  assert.deepEqual(partyButtons(p).map((b) => b.accessibleName()), ['hub'])
+  assert.match(p.lines()[0].visibleText(), /^작업자 → hub/)
+})
+
+test('AC-3: the name stays the same element while time goes by and other mail comes, so focus stays', () => {
+  const p = open(stateWith([mail('1', A, HUB)]))
+  const [from] = partyButtons(p)
+  from.focus()
+  p.update(stateWith([mail('2', WORKER, RUN), mail('1', A, HUB)]), AT + MINUTE)
+  assert.equal(partyButtons(p)[0], from)
+  assert.equal(p.document.activeElement, from)
+})

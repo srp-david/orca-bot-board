@@ -1,7 +1,7 @@
 // The recent mail (docs/design.md 3.4).
 import type { Bot, Flow, NavigateTarget, Party, Snapshot } from '../../protocol.ts'
 import { t, timeAgo } from '../../shared/i18n/index.ts'
-import { createToggle, element, keyed, setChildren, setText } from '../dom.ts'
+import { button, createToggle, element, keyed, setAttribute, setChildren, setText } from '../dom.ts'
 import type { PanelState } from '../store.ts'
 import { commonKind, groupFlows, type FlowRun } from './flows-model.ts'
 
@@ -75,22 +75,22 @@ function createMails(document: Document, navigate: Navigate) {
     })
 }
 
-function createMail(document: Document, _navigate: Navigate) {
+function createMail(document: Document, navigate: Navigate) {
   const span = (className: string) => element(document, 'span', { className })
-  const from = span('flow-from')
+  const from = createParty(document, 'flow-from', navigate)
   const arrow = element(document, 'span', { className: 'flow-arrow', text: '→' })
-  const to = span('flow-to')
+  const to = createParty(document, 'flow-to', navigate)
   const kind = span('badge flow-kind')
   const items = span('item-number')
   const time = span('row-time')
-  const head = element(document, 'div', { className: 'row-head' }, [from, arrow, to, kind, items, time])
+  const head = element(document, 'div', { className: 'row-head' }, [from.el, arrow, to.el, kind, items, time])
   const subject = element(document, 'p', { className: 'flow-subject' })
   const firstLine = element(document, 'p', { className: 'flow-first' })
   return {
     el: element(document, 'li', { className: 'row flow-mail' }, [head, subject, firstLine]),
     update(flow: Flow, bots: Bots, now: number) {
-      setText(from, partyName(flow.from, bots))
-      setText(to, partyName(flow.to, bots))
+      from.update(flow.from, bots)
+      to.update(flow.to, bots)
       setText(kind, t(`flows.kind.${flow.kind}`))
       setText(items, flow.itemNumbers.map((n) => `#${n}`).join(' '))
       items.hidden = flow.itemNumbers.length === 0
@@ -103,8 +103,26 @@ function createMail(document: Document, _navigate: Navigate) {
   }
 }
 
-function partyName(party: Party, bots: Bots): string {
-  return party.kind === 'bot' ? botName(party.botId, bots) : t(`flows.party.${party.kind}`)
+function createParty(document: Document, className: string, navigate: Navigate) {
+  let botId = ''
+  const bot = button(document, { className: 'flow-bot' }, [], () => navigate({ kind: 'bot', botId }))
+  const other = element(document, 'span')
+  const el = element(document, 'span', { className })
+  return {
+    el,
+    update(party: Party, bots: Bots) {
+      setChildren(el, [party.kind === 'bot' ? bot : other])
+      if (party.kind !== 'bot') {
+        setText(other, t(`flows.party.${party.kind}`))
+        return
+      }
+      botId = party.botId
+      const home = bots.get(botId)?.home === true
+      setText(bot, botName(botId, bots))
+      bot.disabled = !home
+      setAttribute(bot, 'title', t(home ? 'decisions.move' : 'decisions.noHome'))
+    },
+  }
 }
 
 function botName(botId: string, bots: Bots): string {
