@@ -45,6 +45,16 @@ test('does not take selectors, names, comments, strings or longer words for colo
   assert.deepEqual(cssRulesOf('a { content: "a;b{c}"; white-space: nowrap; }'), [])
 })
 
+test('a comment opener in a string or in a bare url hides nothing after it, nor does a quote in a comment', () => {
+  for (const before of [
+    'a::before { content: "/*"; }', "a::before { content: '/*'; }", String.raw`a { content: "\"/*"; }`, `a { content: "'/*"; }`,
+    'a { background: url(x/*y.png); }', String.raw`.a\"b { content: "/*"; }`, `/* it's */ a { content: '/*'; }`, 'a { content: "/*\n; }',
+  ]) {
+    assert.deepEqual(cssRulesOf(`${before} b { color: #fff; } /* end */`), ['hex color'], before)
+  }
+  assert.deepEqual(cssRulesOf('a::before { content: "/* red */"; } /* "#fff" */'), [])
+})
+
 test('reports each line, inside nested rules and media queries too', () => {
   const css = 'a {\n  color: var(--orca-foreground);\n  &:hover { color: red; }\n}\n@media (width > 10px) {\n  b { color: #fff; }\n}\n'
   assert.deepEqual(checkCssColors('src/panel/x.css', css), [

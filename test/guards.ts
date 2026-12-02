@@ -209,12 +209,25 @@ const CSS_COLOR_RULES: Rule[] = [
 
 const blankKeepingOffsets = (text: string) => text.replace(/[^\n]/g, ' ')
 
-const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
-const CSS_STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
+// One pattern, so that whichever opens first wins: a string may hold a comment opener, a comment a quote.
+const CSS_OPAQUE = new RegExp(
+  [
+    /\/\*[\s\S]*?(?:\*\/|$)/,
+    /"(?:\\[\s\S]|[^"\\\n])*"?/,
+    /'(?:\\[\s\S]|[^'\\\n])*'?/,
+    /(?<![\w-])url\(\s*(?!["'\s])(?:\\[\s\S]|[^)\\])*\)?/,
+    /\\[\s\S]/,
+  ].map((p) => p.source).join('|'),
+  'gi',
+)
+
+const maskCss = (css: string) =>
+  css.replace(CSS_OPAQUE, (found) => (found.startsWith('\\') ? found.replace(/[^\n]/g, '_') : blankKeepingOffsets(found)))
+
+const withoutComments = (css: string) => css.replace(CSS_OPAQUE, (found) => (found.startsWith('/*') ? '' : found))
 
 function cssPieces(css: string): { start: number; text: string; end: string }[] {
-  const masked = css.replace(CSS_COMMENT, blankKeepingOffsets).replace(CSS_STRING, blankKeepingOffsets)
-  return Array.from(masked.matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
+  return Array.from(maskCss(css).matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
 }
 
 function onlyValues(css: string): string {
@@ -249,7 +262,7 @@ export function cssRules(css: string): CssRule[] {
   const open: string[] = []
   let declarations = ''
   for (const { start, text, end } of cssPieces(css)) {
-    const raw = css.slice(start, start + text.length).replace(CSS_COMMENT, '').trim()
+    const raw = withoutComments(css.slice(start, start + text.length)).trim()
     if (end === '{') {
       open.push(raw)
       declarations = ''
