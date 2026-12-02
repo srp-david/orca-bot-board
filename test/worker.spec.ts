@@ -862,6 +862,73 @@ test('AC-6: a chat count that moved before the mail came does not hold it back',
   assert.deepEqual(outcomes, [51, 51])
 })
 
+test('AC-6: mail that waits does not hold back the mail before it, counted before a bot of it leaves', async () => {
+  const outcomes = []
+  const [sender, receiver] = ['bot-a', 'bot-b'].map((name) => movingHub().everyone.find((b) => b.name === name)!.id)
+  for (const strangerAfter of [false, true]) {
+    const hub = movingHub()
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    assert.deepEqual((await snapshotOf(m)).graph.edges, [])
+
+    hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    if (strangerAfter) hub.inbox.messages.push(hub.mail(52, hub.handleOf('bot-a'), NOBODY))
+    let mailRead = false
+    let left = false
+    const read = m.reader.read
+    m.reader.read = (query) => {
+      if (query.kind === 'orchestration.inbox') mailRead = true
+      if (query.kind === 'bot.list' && mailRead && !left) {
+        hub.list.bots = hub.everyone.filter((b) => b.id !== receiver)
+        left = true
+      }
+      return read(query)
+    }
+    await visibleFor(m, 5 * MINUTE)
+    assert.equal((await snapshotOf(m)).bots.length, 5)
+    hub.list.bots = hub.everyone
+    await visibleFor(m, 10 * MINUTE)
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    outcomes.push({ lastSequence, pairs: Object.keys(pairs) })
+  }
+  const pairs = [`${sender}|${receiver}`]
+  assert.deepEqual(outcomes, [{ lastSequence: 51, pairs }, { lastSequence: 52, pairs }])
+})
+
+test('AC-6: the mail before mail that waits is updated alone, again after a failure, and then not repeated', async () => {
+  const hub = movingHub()
+  const attempts: { sequences: number[]; failed: boolean }[] = []
+  let failing = false
+  const m = await mount({
+    fixture: hub.fixture,
+    relations: fakeRelations({
+      async update(raw) {
+        attempts.push({ sequences: givenSequences(raw), failed: failing })
+        if (!failing) return
+        failing = false
+        throw new Error('storage offline')
+      },
+    }),
+  })
+  await visibleFor(m, 15 * MINUTE)
+  const before = attempts.length
+  hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), hub.handleOf('bot-b')), hub.mail(52, NOBODY, hub.handleOf('bot-a'))]
+  failing = true
+  const readsFrom = m.reader.calls.length
+  await untilNext(m, 'bot.list')
+  const kinds = m.reader.calls.slice(readsFrom).map((c) => c.query.kind)
+  assert.ok(kinds.lastIndexOf('bot.list') - kinds.indexOf('orchestration.inbox') > 2, 'reads came in while the mail waited')
+  await visibleFor(m, 5 * MINUTE)
+  const withNew = attempts.slice(before).filter(({ sequences }) => sequences.includes(51))
+  assert.deepEqual(withNew.slice(0, 3), [
+    { sequences: [51], failed: true },
+    { sequences: [51], failed: false },
+    { sequences: [51, 52], failed: false },
+  ])
+})
+
 test('AC-6: mail the mailbox no longer shows is kept for the next update when one fails', async () => {
   const hub = movingHub()
   let failing = true

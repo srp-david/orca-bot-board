@@ -197,12 +197,14 @@ export function createRelationMail(collector: RawCollector): RelationMail {
       const bots = raw.bots?.data?.bots
       if (bots === undefined || !bots.every((bot) => Object.hasOwn(raw.chats ?? {}, bot.id))) return null
 
-      const unknown = arrivedUnknown().sort((a, b) => bySequence(a.message, b.message))
-      if (unknown.length > 0 && !isOver(unknown[0]!.round)) return null
+      const end = arrivedUnknown()
+        .filter((mail) => !isOver(mail.round))
+        .reduce((lowest, mail) => Math.min(lowest, mail.message.sequence), Infinity)
+      const isHeldBack = end !== Infinity && ![...waiting.keys()].some((sequence) => sequence < end)
+      if (isHeldBack) return null
 
       const inbox = raw.inbox?.data
       if (!inbox) return raw
-      const end = unknown.find((mail) => !isOver(mail.round))?.message.sequence ?? Infinity
       const messages = new Map([...inbox.messages, ...[...waiting.values()].map((mail) => mail.message)].map((m) => [m.sequence, m]))
       const upToEnd = [...messages.values()].filter((m) => m.sequence < end).sort(bySequence)
       return { ...raw, inbox: { ...raw.inbox!, data: { ...inbox, messages: upToEnd } } }
