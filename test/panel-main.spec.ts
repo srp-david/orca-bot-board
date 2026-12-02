@@ -1201,6 +1201,24 @@ test('a layout of a rev before the last write told is of a worker that started a
   assert.equal(p.notice(), '배치를 저장하지 못했습니다')
 })
 
+test('a worker of older revs that tells of a failed write while it is connected to is believed', async () => {
+  const p = await openEditing()
+  await p.post('layout.changed', { rev: 9, saveFailed: 1 })
+  p.setStored(manual({ rev: 4 }))
+  p.worker.answers['layout.get'] = () => {
+    void p.post('layout.changed', { rev: 4, saveFailed: 1 })
+    return p.stored()
+  }
+  p.editWorker.refuse = 'unavailable'
+  await p.makeGroup('x')
+  await p.clock.advance(5 * SECOND)
+  await p.makeGroup('y')
+  assert.ok(p.headings().includes('y (0)'))
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.post('layout.changed', { rev: 5, saveFailed: 0 })
+  assert.equal(p.notice(), '')
+})
+
 test('a panel that lost the worker forgets how its saves went: the worker tells again when one failed', async () => {
   const p = await openEditing()
   await p.post('layout.changed', { rev: 3, saveFailed: 1 })

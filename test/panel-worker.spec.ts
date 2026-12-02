@@ -317,6 +317,27 @@ test('a layout that cannot be written is kept on both panels and told on both, u
   assert.deepEqual([...one.failures, ...two.failures, ...late.failures], [])
 })
 
+test('past messages that cannot be read now do not take back that the layout is not written, not for a moment', async (t) => {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  breakDisk(worker.host)
+  const p = await openEditing(worker)
+  await p.makeGroup('검토')
+  await saveDue()
+  const [line] = p.root.byRole('status')
+  const { request } = worker.host
+  worker.host.request = async (name, input) => {
+    if (name === 'item.history') throw Object.assign(new Error('unavailable: the item could not be read now'), { code: 'unavailable' })
+    return await request(name, input)
+  }
+  const told = line.textWrites
+  p.root.byRole('tab')[0].click()
+  p.root.byClass('decision-card')[0].onlyButton('지난 대화 보기').click()
+  await clock.advance(0)
+  assert.deepEqual([p.panel.state().connection, p.panel.state().saveFailed, line.textContent], ['connected', true, NOT_SAVED])
+  assert.equal(line.textWrites, told, 'a screen reader hears it once')
+})
+
 test('a worker that started again without the unwritten layout is listened to from its own revs on', async (t) => {
   const saveDue = layoutTimers(t)
   const worker = await startWorker({ demoData: true })

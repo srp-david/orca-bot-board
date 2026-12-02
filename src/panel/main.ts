@@ -300,8 +300,15 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     connecting = true
     retryAfterConnecting = false
     haveRev = null
-    forgetWrites()
+    // A failed write stays told until the answers say otherwise, so that the header does not flicker.
+    const told = lastWrite
+    const unheard = { ...NOT_TOLD, failed: told.failed }
+    lastWrite = unheard
     const [snapshot, layout, settings] = await Promise.allSettled([pullSnapshot(), pullLayout(), ensureSettings()])
+    if (lastWrite === unheard) {
+      lastWrite = told
+      if (layout.status === 'fulfilled') forgetWrites()
+    }
     connecting = false
     const lost = snapshot.status === 'rejected' || (layout.status === 'rejected' && isUnreachable(layout.reason))
     dispatch({ type: lost ? 'lost' : 'connected' })
