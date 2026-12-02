@@ -726,7 +726,8 @@ test('AC-2: on the real file system a linked avatar.png, bot.json or mascot is n
     const link = (name: string) => symlinkSync(join(outside, name), join(home, name), 'file')
     try {
       for (const name of ['bot.json', 'avatar.png', 'A1-01234567.svg']) link(name)
-    } catch {
+    } catch (error) {
+      if (!['EPERM', 'EACCES', 'ENOSYS'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error
       t.skip('this account may not make file links; the made-up file systems above cover them')
       return
     }
