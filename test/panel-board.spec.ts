@@ -1,0 +1,318 @@
+// The board's relation graph as drawn, from demo snapshots (docs/design.md 3.3, 6.3, 6.4, 14).
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import type { Layout } from '../src/board/layout.ts'
+import type { NavigateTarget } from '../src/navigate.ts'
+import { initialState, reduce, type BoardView, type PanelEvent, type PanelState } from '../src/panel/store.ts'
+import { createBoard } from '../src/panel/views/board.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { layoutNarrow } from '../src/shared/auto-layout.ts'
+import { setLanguage } from '../src/shared/i18n/index.ts'
+import { FakeDocument, STRUCTURES, asDocument, asFake, demoBoard, type FakeElement } from './panel-fakes.ts'
+import { HOUR, MINUTE, SECOND } from './schedule-fakes.ts'
+
+afterEach(() => setLanguage('ko'))
+
+type Action = BoardView | 'secondary' | { select: string } | NavigateTarget
+
+/** A board whose panel is `width` wide, its buttons wired to the panel's state as main.ts does. */
+function openBoard(snapshot: Snapshot, { width = 300, layout = null as Layout | null, events = [] as PanelEvent[] } = {}) {
+  const document = new FakeDocument()
+  document.width = width
+  const actions: Action[] = []
+  let state: PanelState = [{ type: 'snapshot.received', snapshot, at: snapshot.builtAt } as PanelEvent, ...events].reduce(reduce, initialState())
+  if (layout !== null) state = reduce(state, { type: 'layout.received', layout })
+  let now = snapshot.builtAt
+  const board = createBoard(asDocument(document), {
+    selectView: (view) => did(view, { type: 'boardView.selected', view }),
+    toggleSecondaryEdges: () => did('secondary', { type: 'secondaryEdges.toggled' }),
+    selectBot: (botId) => did({ select: botId }, { type: 'bot.selected', botId }),
+    navigate: (target) => void actions.push(target),
+  })
+  const el = asFake(board.el)
+  document.body.append(el)
+  function did(action: Action, event: PanelEvent) {
+    actions.push(action)
+    dispatch(event)
+  }
+  function dispatch(event: PanelEvent) {
+    state = reduce(state, event)
+    board.update(state, now)
+  }
+  board.update(state, now)
+  return {
+    document, actions, el, dispatch, state: () => state,
+    at: (ms: number) => {
+      now = snapshot.builtAt + ms
+      board.update(state, now)
+    },
+    resize: (px: number) => {
+      document.width = px
+      board.update(state, now)
+    },
+    nodes: () => el.byClass('bot-node').filter((n) => n.shown()),
+    node: (botId: string) => {
+      const found = el.byClass('bot-node').filter((n) => n.shown() && n.getAttribute('data-bot-id') === botId)
+      assert.equal(found.length, 1, `one node for ${botId}`)
+      return found[0]
+    },
+    press: (botId: string) => el.all((n) => n.shown() && n.className === 'bot-main' && n.parent?.getAttribute('data-bot-id') === botId)[0].click(),
+    edges: (kind: 'primary' | 'secondary') => el.byClass(`edge-${kind}`),
+  }
+}
+
+const px = (n: FakeElement, side: 'left' | 'top' | 'width' | 'height') => Number(n.style[side].replace(/px$/, ''))
+
+for (const scenario of STRUCTURES) {
+  for (const width of [300, 420]) {
+    test(`${scenario} at ${width}px: each bot's element stands where the layout puts it, inside the panel and over no other`, () => {
+      const { snapshot, view } = demoBoard(scenario)
+      const p = openBoard(snapshot, { width })
+      const expected = layoutNarrow(view, snapshot.bots, { width })
+      const shown = p.nodes().map((n) => ({
+        botId: n.getAttribute('data-bot-id'), x: px(n, 'left'), y: px(n, 'top'), width: px(n, 'width'), height: px(n, 'height'),
+      }))
+      assert.deepEqual(shown, expected.nodes.map(({ botId, x, y, width, height }) => ({ botId, x, y, width, height })))
+      for (const [i, a] of shown.entries()) {
+        assert.ok(a.x >= 0 && a.x + a.width <= width)
+        for (const b of shown.slice(i + 1)) {
+          assert.ok(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y)
+        }
+      }
+      assert.deepEqual(p.edges('primary').map((e) => e.getAttribute('d')), expected.primaryEdges.map((e) => e.d))
+      assert.deepEqual(p.edges('secondary').map((e) => e.getAttribute('d')), expected.secondaryEdges.map((e) => e.d))
+      const [graph] = p.el.byClass('graph')
+      assert.equal(px(graph, 'height'), expected.height)
+      const [svg] = p.el.byClass('edges')
+      assert.deepEqual([svg.getAttribute('width'), svg.getAttribute('height')], [String(width), String(expected.height)])
+    })
+  }
+}
+
+test('when the panel becomes wider the bots are placed again, as the same elements', () => {
+  const { snapshot, view, id } = demoBoard('hub')
+  const p = openBoard(snapshot, { width: 300 })
+  const before = p.node(id('hub'))
+  p.resize(420)
+  assert.equal(p.node(id('hub')), before)
+  assert.equal(px(before, 'width'), layoutNarrow(view, snapshot.bots, { width: 420 }).nodes[0].width)
+})
+
+test('a two-way relation has an arrow at both ends, a one-way relation at the end it goes to', () => {
+  const mesh = demoBoard('mesh')
+  const lines = openBoard(mesh.snapshot).edges('secondary')
+  assert.equal(lines.length, 5)
+  for (const line of lines) {
+    assert.match(line.getAttribute('marker-start') ?? '', /^url\(#/)
+    assert.equal(line.getAttribute('marker-start'), line.getAttribute('marker-end'))
+  }
+  const layered = openBoard(demoBoard('layered').snapshot)
+  const [line] = layered.edges('secondary')
+  assert.equal(line.getAttribute('marker-start'), null)
+  const marker = /^url\(#(.+)\)$/.exec(line.getAttribute('marker-end') ?? '')![1]
+  assert.equal(layered.el.all((n) => n.tagName === 'marker' && n.id === marker).length, 1)
+})
+
+test('a line of the selected bot is told from the others', () => {
+  const { snapshot, id } = demoBoard('mesh')
+  const p = openBoard(snapshot)
+  p.press(id('bot-e'))
+  assert.deepEqual(p.edges('secondary').map((e) => e.getAttribute('data-selected') !== null), [false, false, false, true, false])
+})
+
+test('every bot line has its name, letter, provider, what it does, its last activity and when the items were read', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  p.at(12 * SECOND)
+  const hub = p.node(id('hub')).visibleText()
+  for (const text of ['H', 'hub', 'claude', '실행 1', '결정 1', '활동 5분 전', '항목 읽음 12초 전']) assert.ok(hub.includes(text), `${text} in ${hub}`)
+  for (const node of p.nodes()) assert.match(node.visibleText(), /항목 읽음 12초 전/)
+  assert.match(p.node(id('bot-b')).visibleText(), /막힘 1/)
+  assert.match(p.node(id('bot-a')).visibleText(), /실패 1/)
+  assert.match(p.node(id('bot-e')).visibleText(), /기다리는 중/)
+  assert.match(p.node(id('bot-d')).visibleText(), /쉬는 중/)
+  assert.doesNotMatch(p.node(id('bot-d')).visibleText(), /실행|결정|막힘|실패/)
+  p.at(3 * MINUTE)
+  assert.match(p.node(id('bot-e')).visibleText(), /항목 읽음 3분 전/)
+})
+
+test('items never read, and a bot with no activity, say so', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard({
+    ...snapshot,
+    sources: snapshot.sources.map((s) => (s.source === 'items' ? { ...s, ok: false, lastOkAt: null } : s)),
+    bots: snapshot.bots.map((b) => ({ ...b, lastActivityAt: null })),
+  })
+  assert.match(p.node(id('hub')).visibleText(), /활동 없음.*항목 아직 안 읽음/)
+})
+
+test('only the reading of the items counts, not a newer reading of something else', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard({
+    ...snapshot,
+    sources: snapshot.sources.map((s) => (s.source === 'items' ? { ...s, lastOkAt: snapshot.builtAt - 2 * HOUR } : s)),
+  })
+  assert.match(p.node(id('hub')).visibleText(), /항목 읽음 2시간 전/)
+})
+
+test('an unusual state that is neither blocked nor failed is marked as a guess', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard({
+    ...snapshot,
+    signals: [
+      { kind: 'orphan-in-progress', botId: id('bot-d'), since: 0 },
+      { kind: 'blocked-agent', botId: id('bot-b'), since: 0 },
+    ],
+  })
+  assert.match(p.node(id('bot-d')).visibleText(), /이상 1 \(추정\)/)
+  assert.doesNotMatch(p.node(id('bot-b')).visibleText(), /이상/)
+})
+
+test('the home button goes to the bot, and is off with its reason when the home is not known', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const bots = snapshot.bots.map((b) => (b.id === id('bot-a') ? { ...b, home: false } : b))
+  const p = openBoard({ ...snapshot, bots })
+  p.el.onlyButton('hub 홈으로 이동').click()
+  const off = p.el.onlyButton('bot-a 홈을 찾지 못해 이동할 수 없음')
+  assert.equal(off.disabled, true)
+  off.click()
+  assert.deepEqual(p.actions, [{ kind: 'bot', botId: id('hub') }])
+  p.dispatch({ type: 'snapshot.received', snapshot, at: 0 })
+  assert.equal(p.el.onlyButton('bot-a 홈으로 이동').disabled, false)
+})
+
+test('a child says its parent, and a pair says its partner, also without the lines', () => {
+  const layered = demoBoard('layered')
+  assert.match(openBoard(layered.snapshot).node(layered.id('worker-1')).visibleText(), /상위: lead-1/)
+  const mesh = demoBoard('mesh')
+  const p = openBoard(mesh.snapshot)
+  assert.match(p.node(mesh.id('bot-a')).visibleText(), /서로 주고받음: bot-b/)
+  assert.match(p.node(mesh.id('bot-b')).visibleText(), /서로 주고받음: bot-a/)
+})
+
+test('the structure has its name, with the number of bots, while the layout is automatic', () => {
+  const names = { flat: '평면형', hub: '허브형', layered: '계층형', mesh: '메시형', isolated: '혼합' }
+  for (const scenario of STRUCTURES) {
+    const { snapshot } = demoBoard(scenario)
+    const [badge] = openBoard(snapshot).el.byClass('structure')
+    assert.equal(badge.visibleText(), `${names[scenario]} · 봇 ${snapshot.bots.length}`)
+  }
+})
+
+const placedAt = (order: number, change: Partial<Layout['bots'][string]> = {}) => ({ parent: null, group: null, order, lastSeenAt: 0, ...change })
+
+function manualLayout(id: (name: string) => string): Layout {
+  return {
+    schema: 1, rev: 4, updatedAt: 0, mode: 'manual', locked: true,
+    groups: [{ id: 'g-1', name: '운영', collapsed: false }, { id: 'g-2', name: '보관', collapsed: true }],
+    bots: {
+      [id('hub')]: placedAt(0, { group: 'g-1' }),
+      [id('bot-a')]: placedAt(0, { parent: id('hub') }),
+      [id('bot-b')]: placedAt(0, { group: 'g-2' }),
+      [id('bot-d')]: placedAt(0),
+      [id('bot-c')]: placedAt(1),
+    },
+  }
+}
+
+const headings = (p: ReturnType<typeof openBoard>) => p.el.byClass('section-title').filter((h) => h.shown()).map((h) => h.visibleText())
+
+test('a manual layout shows its groups, the bots of no group and the unplaced ones, with no structure name', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot, { layout: manualLayout(id) })
+  assert.deepEqual(headings(p), ['운영 (2)', '보관 (1) · 접힘', '그룹 없음 (2)', '미배치 (1)'])
+  assert.deepEqual(p.nodes().map((n) => n.getAttribute('data-bot-id')), ['hub', 'bot-a', 'bot-d', 'bot-c', 'bot-e'].map(id))
+  assert.match(p.node(id('bot-e')).visibleText(), /추정 상위: hub/)
+  assert.equal(p.el.byClass('structure')[0].visibleText(), '봇 6')
+})
+
+test('the automatic layout names the isolated bots only; a layout not received yet, or of a newer schema, is automatic', () => {
+  const { snapshot } = demoBoard('isolated')
+  assert.deepEqual(headings(openBoard(snapshot)), ['연결 없음 (3)'])
+  const newer = { ...manualLayout((name) => demoBoard('isolated').id(name)), schema: 2 }
+  assert.deepEqual(headings(openBoard(snapshot, { layout: newer })), ['연결 없음 (3)'])
+})
+
+test('a section is named by its heading', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot, { layout: manualLayout(id) })
+  for (const group of p.el.byClass('section').filter((s) => s.shown())) {
+    const [heading] = group.byClass('section-title')
+    assert.equal(group.getAttribute('role'), 'group')
+    assert.equal(group.getAttribute('aria-labelledby'), heading.id)
+  }
+})
+
+test('the board only shows: it offers no editing', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const p = openBoard(snapshot, { layout: { ...manualLayout(id), locked: false } })
+  const buttons = p.el.all((n) => n.tagName === 'BUTTON' && n.shown() && n.className !== 'bot-main' && n.className !== 'bot-home')
+  assert.deepEqual(buttons.map((b) => b.accessibleName()), ['관계 그래프', '상태 목록', '보조선 보기'])
+})
+
+test('the secondary lines can be turned off and on again', () => {
+  const p = openBoard(demoBoard('mesh').snapshot)
+  const toggle = p.el.onlyButton('보조선 보기')
+  assert.equal(toggle.getAttribute('aria-pressed'), 'true')
+  toggle.click()
+  assert.deepEqual([toggle.getAttribute('aria-pressed'), p.edges('secondary').length], ['false', 0])
+  toggle.click()
+  assert.equal(p.edges('secondary').length, 5)
+  assert.deepEqual(p.actions, ['secondary', 'secondary'])
+})
+
+test('over eight secondary lines only those of the selected bot are drawn, and it is said how many are not', () => {
+  const { snapshot, id } = demoBoard('hub')
+  const names = ['hub', 'bot-a', 'bot-b', 'bot-c', 'bot-d', 'bot-e']
+  const edges = names.slice(1).flatMap((name) => (['delegates', 'asks'] as const).map((kind) => ({
+    from: id(name), to: id('hub'), kind, score: 1, mutual: false, primary: false, lastAt: 0,
+  })))
+  const p = openBoard({ ...snapshot, graph: { ...snapshot.graph, edges } })
+  const [note] = p.el.byClass('graph-limited')
+  assert.equal(p.edges('secondary').length, 0)
+  assert.match(note.visibleText(), /10개/)
+  p.press(id('bot-c'))
+  assert.equal(p.edges('secondary').length, 2)
+  assert.match(note.visibleText(), /8개/)
+  p.el.onlyButton('보조선 보기').click()
+  assert.equal(note.shown(), false)
+})
+
+test('the view buttons say which view is shown', () => {
+  const p = openBoard(demoBoard('hub').snapshot)
+  const pressed = () => ['관계 그래프', '상태 목록'].map((name) => p.el.onlyButton(name).getAttribute('aria-pressed'))
+  assert.deepEqual(pressed(), ['true', 'false'])
+  p.el.onlyButton('상태 목록').click()
+  assert.deepEqual(pressed(), ['false', 'true'])
+  assert.equal(p.el.byClass('graph')[0].shown(), false)
+  assert.ok(!p.el.byClass('secondary-toggle')[0].shown(), 'there are no lines in the list')
+  p.el.onlyButton('관계 그래프').click()
+  assert.equal(p.el.byClass('graph')[0].shown(), true)
+  assert.deepEqual(p.actions, ['list', 'graph'])
+})
+
+test('what a bot is called never goes into an attribute', () => {
+  const { snapshot } = demoBoard('hub')
+  const name = '"><img src=x onerror=alert(1)>'
+  const p = openBoard({ ...snapshot, bots: snapshot.bots.map((b) => ({ ...b, name })) })
+  for (const el of p.el.all(() => true)) assert.ok(!el.attributeValues().some((v) => v.includes('<img')), el.className)
+  assert.ok(p.nodes()[0].visibleText().includes(name))
+})
+
+test('nothing is written again when nothing changed', () => {
+  const p = openBoard(demoBoard('mesh').snapshot)
+  const writes = () => p.el.all(() => true).reduce((sum, el) => sum + el.textWrites, 0)
+  const [before, line] = [writes(), p.edges('secondary')[0]]
+  p.at(0)
+  assert.equal(writes(), before)
+  assert.equal(p.edges('secondary')[0], line)
+})
+
+test('in English no Korean is left', () => {
+  const { snapshot } = demoBoard('hub')
+  const p = openBoard(snapshot)
+  setLanguage('en')
+  p.at(0)
+  assert.doesNotMatch(p.el.visibleText(), /[가-힣]/)
+  assert.ok(p.el.onlyButton('Relation graph'))
+})

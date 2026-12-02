@@ -36,14 +36,15 @@ export class FakeElement {
   hidden = false
   disabled = false
   tabIndex = 0
+  readonly style: Record<string, string> = {}
   /** How often the text was written: a screen reader hears every write in a live region. */
   textWrites = 0
   #text = ''
   readonly #attributes = new Map<string, string>()
   readonly #listeners = new Map<string, Listener[]>()
 
-  constructor(tagName: string, ownerDocument: FakeDocument) {
-    this.tagName = tagName.toUpperCase()
+  constructor(tagName: string, ownerDocument: FakeDocument, exactTagName = tagName.toUpperCase()) {
+    this.tagName = exactTagName
     this.ownerDocument = ownerDocument
   }
 
@@ -56,7 +57,11 @@ export class FakeElement {
     this.#text = text
   }
   setAttribute(name: string, value: string) {
+    if (name === 'id') this.id = value
     this.#attributes.set(name, value)
+  }
+  attributeValues(): string[] {
+    return [...this.#attributes.values(), this.className, this.id, ...Object.values(this.style)]
   }
   getAttribute(name: string): string | null {
     return this.#attributes.get(name) ?? null
@@ -70,6 +75,19 @@ export class FakeElement {
       node.parent = this
       this.children.push(node)
     }
+  }
+  insertBefore(node: FakeElement, before: FakeElement | null) {
+    if (before === null) return this.append(node)
+    node.remove()
+    node.parent = this
+    this.children.splice(this.children.indexOf(before), 0, node)
+  }
+  /** Everything shown fills the panel. */
+  get clientWidth(): number {
+    return this.shown() ? this.ownerDocument.width : 0
+  }
+  get offsetHeight(): number {
+    return this.shown() ? this.ownerDocument.cardHeight : 0
   }
   replaceChildren(...nodes: FakeElement[]) {
     for (const child of [...this.children]) child.remove()
@@ -112,7 +130,7 @@ export class FakeElement {
     return this.all((el) => el.getAttribute('role') === role)
   }
   byClass(name: string): FakeElement[] {
-    return this.all((el) => el.className.split(' ').includes(name))
+    return this.all((el) => (el.getAttribute('class') ?? el.className).split(' ').includes(name))
   }
   visibleText(): string {
     if (!this.shown()) return ''
@@ -138,12 +156,18 @@ export class FakeElement {
 }
 
 export class FakeDocument {
+  width = 300
+  /** How high a card comes out; a real one depends on its text. */
+  cardHeight = 120
   activeElement: FakeElement | null = null
   readonly documentElement = new FakeElement('html', this)
   readonly body = new FakeElement('body', this)
 
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName, this)
+  }
+  createElementNS(_namespace: string, tagName: string): FakeElement {
+    return new FakeElement(tagName, this, tagName)
   }
 }
 
