@@ -28,6 +28,7 @@ export function correlateItems(items: readonly Item[], flows: readonly Flow[]): 
   linkSameRef(items, 'pr', (ref) => ref.trim().toLowerCase(), linkAs('high'))
   linkSameRef(items, 'dispatch', (ref) => ref.trim(), linkAs('high'))
   linkMadeFor(items, linkAs('medium'))
+  linkNamedTogether(items, flows, linkAs('medium'))
 
   return new Map([...links].map(([uid, others]) => [uid, correlationOf(others)]))
 }
@@ -59,6 +60,31 @@ function linkMadeFor(items: readonly Item[], link: Link): void {
       if (isNear(own.createdAt) || isNear(own.lastActivityAt)) link(made, own)
     }
   }
+}
+
+/**
+ * Two numbers in one mail. A number says which item it is only among the items of the bots the mail
+ * goes between; with no bot there, only when a single item has it.
+ */
+function linkNamedTogether(items: readonly Item[], flows: readonly Flow[], link: Link): void {
+  const itemsOfNumber = byNumber(items)
+  for (const { from, to, itemNumbers } of flows) {
+    const botIds = [from, to].flatMap((party) => (party.kind === 'bot' ? [party.botId] : []))
+    const named = [...new Set(itemNumbers)].map((number) => {
+      const those = itemsOfNumber.get(number) ?? []
+      if (botIds.length > 0) return those.filter((i) => botIds.includes(i.botId))
+      return those.length === 1 ? those : []
+    })
+    for (const [i, those] of named.entries()) {
+      for (const a of those) for (const b of named.slice(i + 1).flat()) link(a, b)
+    }
+  }
+}
+
+function byNumber(items: readonly Item[]): Map<number, Item[]> {
+  const groups = new Map<number, Item[]>()
+  for (const item of items) addTo(groups, item.number, item)
+  return groups
 }
 
 function byBot(items: readonly Item[]): Map<string, Item[]> {

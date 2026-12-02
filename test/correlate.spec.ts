@@ -85,3 +85,32 @@ test('AC-3: a time that is not known is near nothing', () => {
   assert.deepEqual(pairsOf([madeFor({ createdAt: 0 }), makers({ createdAt: 60_000, lastActivityAt: 60_000 })]), [])
   assert.deepEqual(pairsOf([madeFor({ createdAt: 60_000 }), makers({ createdAt: 0, lastActivityAt: 0 })]), [])
 })
+
+const bot = (botId: string): Flow['from'] => ({ kind: 'bot', botId })
+const mail = (itemNumbers: number[], from: Flow['from'], to: Flow['to'] = { kind: 'run' }): Flow => ({
+  id: `mail ${itemNumbers.join()}`, at: AT, kind: 'status', from, to, subject: '', firstLine: '', itemNumbers,
+})
+
+test('AC-3: mail that names two items links them medium, each of either bot it goes between', () => {
+  const items = [
+    item('a', { number: 1, botId: 'x' }), item('b', { number: 2, botId: 'y' }), item('c', { number: 2, botId: 'x' }),
+    item('d', { number: 1, botId: 'z' }), item('e', { number: 3, botId: 'y' }),
+  ]
+  assert.deepEqual(pairsOf(items, [mail([1, 2], bot('x'), bot('y'))]), [['a', 'b', 'medium'], ['a', 'c', 'medium']])
+  assert.deepEqual(pairsOf(items, [mail([1, 2], { kind: 'worker' }, bot('x'))]), [['a', 'c', 'medium']])
+  assert.deepEqual(pairsOf(items, [mail([1, 2, 3], bot('x'), bot('y'))]), [
+    ['a', 'b', 'medium'], ['a', 'c', 'medium'], ['a', 'e', 'medium'], ['b', 'e', 'medium'], ['c', 'e', 'medium'],
+  ])
+  assert.deepEqual(pairsOf(items, [mail([1, 2], bot('y'), { kind: 'run' })]), [], 'neither bot has number 1')
+})
+
+test('AC-3: mail that names one number, or the same one twice, links nothing: two bots may each have that number', () => {
+  const items = [item('a', { number: 5, botId: 'x' }), item('b', { number: 5, botId: 'y' })]
+  for (const numbers of [[], [5], [5, 5], [5, 6]]) assert.deepEqual(pairsOf(items, [mail(numbers, bot('x'), bot('y'))]), [], numbers.join())
+})
+
+test('AC-3: mail between no bots links items only by numbers that one item alone has', () => {
+  const unknown: Flow['from'] = { kind: 'unknown' }
+  const items = [item('a', { number: 1 }), item('b', { number: 2 }), item('c', { number: 3 }), item('d', { number: 3 })]
+  assert.deepEqual(pairsOf(items, [mail([1, 2, 3], unknown, unknown)]), [['a', 'b', 'medium']])
+})
