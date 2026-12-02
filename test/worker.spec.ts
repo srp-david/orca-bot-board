@@ -1,0 +1,1190 @@
+import assert from 'node:assert/strict'
+import { afterEach, test } from 'node:test'
+import type { Layout } from '../src/board/layout.ts'
+import { rawInputFromFixture, type DemoFixture } from '../src/model/demo-input.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
+import { build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
+import type { Snapshot } from '../src/protocol.ts'
+import { setLanguage } from '../src/shared/i18n/index.ts'
+import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
+import { createFakeClock, MINUTE, SECOND, type FakeClock } from './schedule-fakes.ts'
+import { loadFixture } from './snapshot-fixtures.ts'
+import { createFakeOrca, createFixtureReader, type FakeOrca, type Fixture } from './worker-fakes.ts'
+
+const hubFixture = loadFixture('hub')
+const T0 = hubFixture.baseTime
+
+type Mounted = { clock: FakeClock; reader: ReturnType<typeof createFixtureReader>; host: FakeOrca }
+
+type MountOptions = {
+  settings?: Record<string, unknown>
+  delayMs?: number
+  fixture?: Fixture
+  relations?: RelationsSource | 'store'
+  loadDemo?: () => Promise<DemoFixture>
+  prepare?: (host: FakeOrca) => void
+}
+
+let lastClock: FakeClock | undefined
+/** Lets go of whatever a test still holds, so a failed one does not keep deactivate waiting. */
+let letGo: (() => void) | undefined
+
+async function mount(options: MountOptions = {}): Promise<Mounted> {
+  const clock = (lastClock = createFakeClock(T0))
+  const reader = createFixtureReader(clock, options.fixture ?? hubFixture, { delayMs: options.delayMs })
+  setWorkerDeps({
+    clock,
+    reader: () => reader,
+    loadDemo: options.loadDemo ?? (async () => structuredClone(hubFixture)),
+    locale: () => 'ko-KR',
+    relationsSource: options.relations === 'store' ? undefined : (options.relations ?? null),
+  })
+  const host = createFakeOrca(options.settings)
+  options.prepare?.(host)
+  await activate(host.orca as never)
+  await clock.advance(0)
+  return { clock, reader, host }
+}
+
+afterEach(async () => {
+  // A test that failed mid-read leaves one waiting on its clock: let it finish, or deactivate never does.
+  const stopping = deactivate().catch(() => undefined)
+  letGo?.()
+  letGo = undefined
+  await lastClock?.advance(MINUTE)
+  await stopping
+  setWorkerDeps(null)
+  setLanguage('ko')
+})
+
+const isCode = (code: string) => (err: unknown) => (err as { code?: string }).code === code
+const demoSnapshot = (): Snapshot => {
+  const raw = rawInputFromFixture(structuredClone(hubFixture))
+  const relations = infer(ingest(emptyRelationsState(), evidenceFrom(raw), T0), resolveHandles(raw).botIds, T0)
+  return build(raw, relations, T0, null)
+}
+const snapshotOf = async (m: Mounted) => ((await m.host.request('snapshot.get')) as { snapshot: Snapshot }).snapshot
+const fakeRelations = (parts: Partial<RelationsSource>): RelationsSource => ({
+  update: async () => undefined,
+  current: () => ({ relations: null }),
+  flush: async () => undefined,
+  dispose: () => undefined,
+  ...parts,
+})
+const primaryNames = (snapshot: Snapshot) => {
+  const name = new Map(snapshot.bots.map((b) => [b.id, b.name]))
+  return snapshot.graph.edges.filter((e) => e.primary).map((e) => `${name.get(e.from)}->${name.get(e.to)}`).sort()
+}
+const HUB_PRIMARY = ['hub->bot-a', 'hub->bot-b', 'hub->bot-c', 'hub->bot-d', 'hub->bot-e']
+const dataReads = (m: Mounted) => m.reader.calls.filter((c) => !c.query.kind.startsWith('plugin.'))
+/** When each turn started: every turn reads the mail first. */
+const turnStarts = (m: Mounted) => m.reader.calls.filter((c) => c.query.kind === 'orchestration.inbox').map((c) => (c.at - T0) / SECOND)
+
+/** Reports the panel visible every 15 s, as a drawn panel does, for `ms`. */
+async function visibleFor(m: Mounted, ms: number) {
+  for (let left = ms; left > 0; left -= 15 * SECOND) {
+    await m.host.request('presence.report', { panelId: 'frame-1' })
+    await m.clock.advance(Math.min(15 * SECOND, left))
+  }
+}
+
+test('AC-1: in demo mode snapshot.get answers the demo Snapshot, unchanged for its rev, and nothing is read', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  const answer = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.deepEqual(answer, { rev: 1, snapshot: demoSnapshot() })
+  assert.equal(answer.snapshot.score.needsYou, 4, 'the demo has decisions waiting')
+  assert.equal(answer.snapshot.graph.structure, 'hub')
+  assert.deepEqual(primaryNames(answer.snapshot), HUB_PRIMARY)
+  assert.deepEqual(await m.host.request('snapshot.get', { haveRev: 1 }), { rev: 1, unchanged: true })
+
+  await m.host.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'working', receivedAt: T0 })
+  assert.deepEqual(await m.host.request('refresh.now'), { started: false })
+  await m.host.command('refresh')
+  await m.clock.advance(10 * MINUTE)
+  assert.deepEqual(dataReads(m), [])
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+})
+
+test('AC-2: the status bar is updated once per change: decisions, language, the CLI failing', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  const seen = () => m.host.statusUpdates().map((u) => `${u.text}/${u.tone}/${u.tooltip}`)
+  assert.deepEqual(seen(), ['결정 4/accent/결정 대기 4건'])
+
+  await m.clock.advance(5 * MINUTE)
+  m.host.changeSettings({ staleNeedsYouMinutes: 45 })
+  await m.clock.advance(0)
+  assert.equal(seen().length, 1, 'nothing it shows changed')
+
+  m.host.changeSettings({ language: 'en' })
+  await m.clock.advance(0)
+  assert.deepEqual(seen().slice(1), ['Decisions 4/accent/4 decisions waiting'])
+
+  m.reader.failAll(true)
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual(seen().slice(2), [
+    'Bot Board/neutral/0 decisions waiting',
+    'Bot Board/warning/0 decisions waiting · cannot read the Orca CLI',
+  ])
+  for (const update of m.host.statusUpdates()) assert.deepEqual(Object.keys(update).sort(), ['id', 'text', 'tone', 'tooltip'])
+})
+
+test('AC-3: rejected requests are invalid_params and leave the worker as it was', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  const before = await m.host.request('snapshot.get')
+  const rejected: [string, unknown][] = [
+    ['presence.report', { panelId: 'x'.repeat(65) }],
+    ['presence.report', JSON.parse('{"panelId":"p1","__proto__":{"x":1}}')],
+    ['presence.report', { panelId: 'p1', hold: true }],
+    ['snapshot.get', { haveRev: '1' }],
+    ['snapshot.get', { haveRev: 1, constructor: 1 }],
+    ['refresh.now', { force: true }],
+    ['refresh.now', { pad: 'a'.repeat(64 * 1024) }],
+    ['layout.get', { unused: 1 }],
+    ['layout.get', JSON.parse('{"__proto__":{"x":1}}')],
+    ['layout.get', { constructor: 1 }],
+    ['layout.get', { pad: 'a'.repeat(64 * 1024) }],
+    ...[null, 0, '', [], new Map()].map((input): [string, unknown] => ['layout.get', input]),
+  ]
+  const storageReads: string[] = []
+  const storageGet = m.host.orca.storage.get
+  m.host.orca.storage.get = (key) => {
+    storageReads.push(key)
+    return storageGet(key)
+  }
+  for (const [name, input] of rejected) {
+    await assert.rejects(m.host.request(name, input), isCode('invalid_params'), name)
+  }
+  assert.deepEqual(storageReads, [], 'rejected before the stored layout is read')
+  assert.equal(((await m.host.request('layout.get')) as Layout).rev, 0)
+  assert.deepEqual(await m.host.request('layout.get', {}), await m.host.request('layout.get'))
+  assert.deepEqual(await m.host.request('snapshot.get'), before)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'p2' }), { tier: 'off' })
+  await assert.rejects(m.host.request('presence.hold', {}), isCode('unknown_method'), 'presence.hold is not made')
+})
+
+test('AC-4: a new backgroundSeconds times the next turn; 0 stops, 1 to 59 count as 60, out of range is 60', async () => {
+  const cases: [unknown, number | null][] = [
+    [0, null], [1, 60], [59, 60], [60, 60], [90, 90], [600, 600], [601, 60], [-1, 60], [30.5, 60], ['120', 60],
+  ]
+  for (const [value, expected] of cases) {
+    const m = await mount()
+    assert.deepEqual(turnStarts(m), [0])
+    await m.clock.advance(SECOND)
+    m.host.changeSettings({ backgroundSeconds: value })
+    await m.clock.advance(700 * SECOND)
+    assert.deepEqual(turnStarts(m).slice(0, 2), expected === null ? [0] : [0, expected], `backgroundSeconds ${String(value)}`)
+    await deactivate()
+  }
+})
+
+test('AC-4: a new visibleSeconds times the next visible turn', async () => {
+  const m = await mount()
+  await visibleFor(m, 45 * SECOND)
+  assert.deepEqual(turnStarts(m), [0, 20, 40])
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await visibleFor(m, 60 * SECOND)
+  assert.deepEqual(turnStarts(m), [0, 20, 40, 70, 100])
+})
+
+test('AC-4: turning demoData on stops reading and shows the demo; off reads again', async () => {
+  const m = await mount()
+  await m.clock.advance(2 * MINUTE)
+  const readsBefore = dataReads(m).length
+  assert.ok(readsBefore > 0)
+
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  const demo = (await m.host.request('snapshot.get')) as { snapshot: Snapshot }
+  const { rev: _rev, ...demoContent } = demoSnapshot()
+  const { rev: shownRev, ...shown } = demo.snapshot
+  assert.deepEqual(shown, demoContent)
+  await m.clock.advance(10 * MINUTE)
+  assert.equal(dataReads(m).length, readsBefore, 'no reads while demo data is on')
+
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  const live = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.ok(live.rev > shownRev)
+  assert.notEqual(live.snapshot.builtAt, T0, 'built from what was read, at the clock time')
+  await m.clock.advance(MINUTE)
+  assert.ok(dataReads(m).length > readsBefore, 'reading again')
+})
+
+function failingSettings(failing = true) {
+  const state = { failing, askedAtSeconds: [] as number[] }
+  const prepare = (host: FakeOrca) => {
+    const get = host.orca.settings.get
+    host.orca.settings.get = async (key) => {
+      state.askedAtSeconds.push((lastClock!.now() - T0) / SECOND)
+      if (state.failing) throw new Error('settings offline')
+      return await get(key)
+    }
+  }
+  return { state, prepare }
+}
+
+test('AC-1, AC-4: nothing is read until the settings were read once; then they are followed', async () => {
+  for (const demoData of [true, false]) {
+    const { state, prepare } = failingSettings()
+    const m = await mount({ settings: { demoData, language: 'en' }, prepare })
+    assert.equal(m.host.logs.filter((l) => l.includes('settings')).length, 1)
+    assert.ok(m.host.logs.every((l) => !l.includes('settings offline')), 'the failure text stays out of the log')
+    state.failing = false
+    await m.clock.advance(4 * SECOND)
+    assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+    assert.deepEqual(await m.host.request('refresh.now'), { started: false })
+    await m.host.command('refresh')
+    await m.host.emit('workspace.created', {})
+    assert.deepEqual((await snapshotOf(m)).bots, [])
+    assert.deepEqual([dataReads(m), state.askedAtSeconds], [[], [0]])
+
+    await m.clock.advance(SECOND)
+    assert.deepEqual(state.askedAtSeconds, [0, 5])
+    assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: demoData ? 'off' : 'visible' })
+    if (demoData) {
+      const { rev: _rev, ...demo } = demoSnapshot()
+      const { rev: _shownRev, ...shown } = await snapshotOf(m)
+      assert.deepEqual(shown, demo)
+    }
+    await m.clock.advance(3 * MINUTE)
+    if (demoData) assert.deepEqual(dataReads(m), [])
+    else assert.equal(turnStarts(m)[0], 5)
+    assert.equal(m.host.statusUpdates().at(-1)!.text, 'Decisions 4', 'in the language set')
+    assert.deepEqual(state.askedAtSeconds, [0, 5], 'read once, they are not asked for again')
+    await deactivate()
+  }
+})
+
+test('AC-4: settings that cannot be read are asked for again after 5, 10, 20, 40 and then every 60 seconds', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await m.clock.advance(200 * SECOND)
+  assert.deepEqual(state.askedAtSeconds, [0, 5, 15, 35, 75, 135, 195])
+  assert.deepEqual(dataReads(m), [])
+  state.failing = false
+  await m.clock.advance(60 * SECOND)
+  assert.equal(turnStarts(m)[0], 255)
+})
+
+test('AC-4: while the settings are unread, a change asks for them at once', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await m.clock.advance(SECOND)
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await m.clock.advance(SECOND)
+  assert.deepEqual(state.askedAtSeconds, [0, 1])
+  state.failing = false
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual(state.askedAtSeconds, [0, 1, 2], 'no retry is left')
+  assert.equal((await snapshotOf(m)).bots.length, 6)
+  assert.deepEqual(dataReads(m), [])
+})
+
+test('AC-4: an answer that is not an object leaves the settings unread', async () => {
+  let answer: unknown = null
+  const m = await mount({ prepare: (host) => (host.orca.settings.get = async () => answer as never) })
+  await m.clock.advance(SECOND)
+  assert.deepEqual([dataReads(m), await m.host.request('presence.report', { panelId: 'frame-1' })], [[], { tier: 'off' }])
+  answer = { demoData: false }
+  await m.clock.advance(4 * SECOND)
+  assert.equal(turnStarts(m)[0], 5)
+})
+
+test('AC-4: settings that cannot be read again keep the ones in use', async () => {
+  const { state, prepare } = failingSettings(false)
+  const m = await mount({ settings: { visibleSeconds: 30 }, prepare })
+  state.failing = true
+  m.host.changeSettings({ visibleSeconds: 60 })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(turnStarts(m).slice(0, 3), [0, 30, 60])
+  assert.deepEqual(state.askedAtSeconds, [0, 0])
+})
+
+test('AC-8: deactivate while the settings are unread leaves no timer and asks nothing more', async () => {
+  const { state, prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await deactivate()
+  assert.deepEqual([m.clock.pending(), m.host.registered()], [0, 0])
+  await m.clock.advance(5 * MINUTE)
+  assert.deepEqual(state.askedAtSeconds, [0])
+})
+
+function heldSettings(holding = true) {
+  const state = { holding, held: [] as (() => void)[], host: undefined as FakeOrca | undefined }
+  const prepare = (host: FakeOrca) => {
+    state.host = host
+    const get = host.orca.settings.get
+    host.orca.settings.get = async (key) => {
+      const answer = await get(key)
+      if (state.holding) await new Promise<void>((resolve) => state.held.push(resolve))
+      return answer
+    }
+  }
+  letGo = () => {
+    state.holding = false
+    state.held.splice(0).forEach((open) => open())
+  }
+  return { state, prepare }
+}
+
+test('AC-4: a change while the first settings are on their way wins over them', async () => {
+  const { state, prepare } = heldSettings()
+  const mounting = mount({ prepare })
+  await lastClock!.advance(SECOND)
+  state.host!.changeSettings({ demoData: true })
+  letGo!()
+  const m = await mounting
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(dataReads(m), [])
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  assert.deepEqual(await m.host.request('snapshot.get'), { rev: 1, snapshot: demoSnapshot() })
+})
+
+test('AC-4: first settings a change made old are not used, though the read after them fails', async () => {
+  const { state, prepare } = heldSettings()
+  let failing = false
+  const mounting = mount({
+    prepare(host) {
+      prepare(host)
+      const get = host.orca.settings.get
+      host.orca.settings.get = async (key) => {
+        if (failing) throw new Error('settings offline')
+        return await get(key)
+      }
+    },
+  })
+  await lastClock!.advance(SECOND)
+  state.host!.changeSettings({ demoData: true })
+  failing = true
+  letGo!()
+  const m = await mounting
+  await m.clock.advance(4 * SECOND)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  failing = false
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(dataReads(m), [])
+  assert.equal((await snapshotOf(m)).bots.length, 6, 'the demo, from the retry')
+})
+
+test('AC-4: of two changes answered out of order, the later one stays', async () => {
+  const { state, prepare } = heldSettings(false)
+  const m = await mount({ prepare })
+  await m.clock.advance(SECOND)
+  state.holding = true
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await m.clock.advance(SECOND)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(SECOND)
+  for (let i = 0; i < 5 && state.held.length > 0; i++) {
+    state.held.pop()!()
+    await m.clock.advance(SECOND)
+  }
+  const reads = dataReads(m).length
+  await visibleFor(m, 2 * MINUTE)
+  assert.equal(dataReads(m).length, reads)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'off' })
+  assert.equal((await snapshotOf(m)).score.needsYou, 4, 'the demo')
+})
+
+test('AC-4: settings changed while the first demo data loads are followed', async () => {
+  const load = Promise.withResolvers<DemoFixture>()
+  let host: FakeOrca | undefined
+  const mounting = mount({ settings: { demoData: true }, loadDemo: () => load.promise, prepare: (h) => (host = h) })
+  await lastClock!.advance(SECOND)
+  host!.changeSettings({ demoData: false })
+  await lastClock!.advance(SECOND)
+  load.resolve(structuredClone(hubFixture))
+  const m = await mounting
+  await m.clock.advance(MINUTE)
+  assert.ok(dataReads(m).length > 0)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'visible' })
+})
+
+async function turnToDemo() {
+  const loads: PromiseWithResolvers<DemoFixture>[] = []
+  letGo = () => loads.forEach((load) => load.reject(new Error('let go')))
+  const m = await mount({
+    loadDemo: () => {
+      loads.push(Promise.withResolvers<DemoFixture>())
+      return loads.at(-1)!.promise
+    },
+    relations: 'store',
+  })
+  await visibleFor(m, 10 * MINUTE)
+  const live = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.deepEqual([live.snapshot.bots.length, live.snapshot.graph.structure], [6, 'hub'])
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  return { m, loads, live, reads: dataReads(m).length }
+}
+
+const shownLists = (snapshot: Snapshot) =>
+  (['bots', 'items', 'agents', 'automations', 'flows', 'signals'] as const).filter((list) => snapshot[list].length > 0)
+
+async function assertBlank(m: Mounted, afterRev: number) {
+  const { rev, snapshot } = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.ok(rev > afterRev)
+  assert.deepEqual([shownLists(snapshot), snapshot.graph.edges, snapshot.score.needsYou], [[], [], 0])
+  assert.ok(m.host.postsOf('snapshot.changed').some((p) => (p as { rev: number }).rev === rev), 'the panel heard of it')
+}
+
+test('AC-4: turning demoData on takes live data off at once, before the demo has loaded', async () => {
+  const { m, loads, live } = await turnToDemo()
+  await assertBlank(m, live.rev)
+  assert.equal(m.host.statusUpdates().at(-1)!.text, '봇 보드')
+  loads[0]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  const { rev: _rev, ...demo } = demoSnapshot()
+  const { rev: _shownRev, ...shown } = await snapshotOf(m)
+  assert.deepEqual(shown, demo)
+  assert.equal(loads.length, 1)
+})
+
+test('AC-4: a demo that cannot be loaded shows nothing, is logged, and is tried again on a refresh or the next turning on', async () => {
+  const { m, loads, live, reads } = await turnToDemo()
+  loads[0]!.reject(new Error('no such file'))
+  await visibleFor(m, 5 * MINUTE)
+  await assertBlank(m, live.rev)
+  assert.equal(m.host.logs.filter((l) => l.includes('demo')).length, 1)
+  assert.ok(m.host.logs.every((l) => !l.includes('no such file')))
+  assert.deepEqual([dataReads(m).length, loads.length], [reads, 1])
+
+  assert.deepEqual(await m.host.request('refresh.now'), { started: false })
+  loads[1]!.reject(new Error('no such file'))
+  await m.clock.advance(0)
+  await assertBlank(m, live.rev)
+
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  assert.equal((await snapshotOf(m)).bots.length, 6, 'live again')
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  loads[2]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  assert.equal((await snapshotOf(m)).builtAt, T0, 'the demo')
+  await m.host.command('refresh')
+  assert.equal(loads.length, 3, 'once loaded, it is kept')
+})
+
+test('AC-4: a demo loaded after demoData was turned off again is not shown', async () => {
+  const { m, loads } = await turnToDemo()
+  m.host.changeSettings({ demoData: false })
+  await m.clock.advance(0)
+  loads[0]!.resolve(structuredClone(hubFixture))
+  await m.clock.advance(0)
+  assert.notEqual((await snapshotOf(m)).builtAt, T0)
+  assert.equal((await snapshotOf(m)).bots.length, 6)
+})
+
+test('AC-5: presence.report answers the tier and the Scheduler follows it', async () => {
+  const m = await mount()
+  await m.clock.advance(SECOND)
+  assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'visible' })
+  await m.clock.advance(19 * SECOND)
+  assert.deepEqual(turnStarts(m), [0, 20], 'the next turn comes at the visible interval, not 60 s')
+  await m.clock.advance(81 * SECOND)
+  assert.deepEqual(turnStarts(m), [0, 20, 40, 100], 'hidden again 45 s after the last report')
+})
+
+test('AC-5: refresh.now starts once per 30 s and refresh.progress counts up to its total', async () => {
+  const m = await mount()
+  await m.host.request('presence.report', { panelId: 'frame-1' })
+  await m.clock.advance(5 * SECOND)
+  assert.deepEqual(await m.host.request('refresh.now', {}), { started: true })
+  assert.deepEqual(await m.host.request('refresh.now'), { started: false, retryAfterMs: 30_000 })
+  await visibleFor(m, 3 * MINUTE)
+  const progress = m.host.postsOf('refresh.progress') as { done: number; total: number }[]
+  // mail, bot list, agent status and the items of each of the 6 bots
+  assert.equal(progress[0]!.total, 9)
+  assert.deepEqual(progress.map((p) => p.done), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+  assert.ok(progress.every((p) => p.total === 9))
+})
+
+test('AC-5: refresh.progress gets to its total when a bot leaves the list meanwhile', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: unknown[] } }
+  list.result.bots = list.result.bots.slice(0, 2)
+  const m = await mount({ fixture })
+  await visibleFor(m, 10 * MINUTE + 10 * SECOND) // the bucket is full: the refresh reads its whole plan
+  list.result.bots.pop()
+  assert.deepEqual(await m.host.request('refresh.now'), { started: true })
+  await visibleFor(m, 3 * MINUTE)
+  assert.equal((await snapshotOf(m)).bots.length, 1)
+  assert.deepEqual(m.host.postsOf('refresh.progress').at(-1), { done: 4, total: 4 })
+})
+
+test('AC-5: a bot that leaves before the rest of the refresh is read goes out of the total, unread', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string }[] } }
+  const m = await mount({ fixture })
+  assert.equal((await snapshotOf(m)).bots.length, 6)
+  const left = list.result.bots.pop()!
+  const before = m.reader.calls.length
+  assert.deepEqual(await m.host.request('refresh.now'), { started: true })
+  await visibleFor(m, 15 * MINUTE)
+  const progress = m.host.postsOf('refresh.progress') as { done: number; total: number }[]
+  assert.deepEqual([progress[0], progress.at(-1)], [{ done: 0, total: 9 }, { done: 8, total: 8 }])
+  assert.deepEqual(progress.map((p) => p.done), progress.map((p) => p.done).sort((a, b) => a - b))
+  assert.ok(m.reader.calls.slice(before).every(({ query }) => query.kind !== 'bot.item.list' || query.bot !== left.id))
+})
+
+test('AC-5: snapshot.changed is posted when the rev moves, never for the same rev', async () => {
+  const m = await mount()
+  await visibleFor(m, 15 * MINUTE)
+  const revs = (m.host.postsOf('snapshot.changed') as { rev: number }[]).map((p) => p.rev)
+  assert.ok(revs.length > 1)
+  assert.deepEqual(revs, revs.map((_, i) => i + 2), 'one post per new rev, in order')
+  const latest = (await m.host.request('snapshot.get')) as { rev: number }
+  assert.equal(latest.rev, revs.at(-1))
+
+  const readsBefore = dataReads(m).length
+  await visibleFor(m, 3 * MINUTE)
+  assert.ok(dataReads(m).length > readsBefore)
+  assert.equal(m.host.postsOf('snapshot.changed').length, revs.length)
+})
+
+test('AC-5: every answer and every post has been through JSON once', async (t) => {
+  const parsed = new WeakSet<object>()
+  const parse = JSON.parse
+  t.mock.method(JSON, 'parse', (text: string) => {
+    const value = parse(text) as unknown
+    if (typeof value === 'object' && value !== null) parsed.add(value)
+    return value
+  })
+  const m = await mount()
+  m.host.orca.panels.post = (event, payload) => {
+    assert.ok(parsed.has(payload as object), `post ${event}`)
+    m.host.posts.push({ event, payload })
+  }
+  const answers: [string, unknown][] = [
+    ['presence.report', { panelId: 'frame-1' }], ['snapshot.get', undefined], ['layout.get', undefined], ['refresh.now', undefined],
+    ['layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } }],
+  ]
+  for (const [name, input] of answers) assert.ok(parsed.has((await m.host.handle(name, input)) as object), name)
+  await visibleFor(m, 2 * MINUTE)
+  const { rev } = (await m.host.request('snapshot.get')) as { rev: number }
+  const unchanged = (await m.host.handle('snapshot.get', { haveRev: rev })) as object
+  assert.deepEqual([unchanged, parsed.has(unchanged)], [{ rev, unchanged: true }, true], 'unchanged')
+  assert.deepEqual([...new Set(m.host.posts.map((p) => p.event))].sort(), ['layout.changed', 'refresh.progress', 'snapshot.changed'])
+})
+
+test('AC-6: what the Scheduler reads becomes the Snapshot the demo data would give', async () => {
+  const m = await mount()
+  await visibleFor(m, 15 * MINUTE)
+  const { snapshot } = (await m.host.request('snapshot.get')) as { snapshot: Snapshot }
+  const demo = demoSnapshot()
+  assert.deepEqual(snapshot.bots, demo.bots)
+  assert.deepEqual(snapshot.score, demo.score)
+  assert.deepEqual(snapshot.flows, demo.flows)
+  assert.deepEqual(snapshot.agents, demo.agents)
+  assert.deepEqual(snapshot.automations, demo.automations)
+  assert.deepEqual(snapshot.items.map((i) => i.uid), demo.items.map((i) => i.uid))
+})
+
+test('AC-6: the Scheduler plans from the Snapshot: every bot', async () => {
+  const m = await mount()
+  await visibleFor(m, 3 * MINUTE)
+  const itemBots = new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.item.list' ? [c.query.bot] : [])))
+  assert.deepEqual([...itemBots].sort(), demoSnapshot().bots.map((b) => b.id).sort())
+})
+
+const WORKSPACE = { workspaceId: 'w', kind: 'worktree', path: '/demo/ws-1', branch: 'b' }
+const EVENTS: [string, unknown][] = [
+  ['agent.status.changed', { workspaceId: 'w', paneKey: 'p', state: 'working', receivedAt: T0 }],
+  ['workspace.created', WORKSPACE],
+  ['workspace.removed', WORKSPACE],
+]
+for (const [event, payload] of EVENTS) {
+  test(`AC-6: ${event} brings worktree ps forward to the next turn`, async () => {
+    const m = await mount()
+    await visibleFor(m, 3 * MINUTE)
+    const at = (kind: string) => m.reader.calls.filter((c) => c.query.kind === kind).map((c) => c.at)
+    while (at('worktree.ps').at(-1) !== at('orchestration.inbox').at(-1)) await visibleFor(m, 5 * SECOND)
+    const before = at('worktree.ps').at(-1)!
+    await m.host.emit(event, payload)
+    await visibleFor(m, 30 * SECOND)
+    const nextTurn = at('orchestration.inbox').find((t) => t > before)!
+    assert.ok(nextTurn - before < 60 * SECOND)
+    assert.ok(at('worktree.ps').includes(nextTurn), 'worktree ps in the next turn')
+  })
+}
+
+test('AC-6: by default the relations.v1 store is updated with what was read and its relations are shown', async () => {
+  const m = await mount({ relations: 'store' })
+  await visibleFor(m, 15 * MINUTE)
+  const answer = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+  assert.equal(answer.snapshot.graph.structure, 'hub')
+  assert.deepEqual(primaryNames(answer.snapshot), HUB_PRIMARY)
+  assert.equal(answer.rev, (m.host.postsOf('snapshot.changed') as { rev: number }[]).at(-1)!.rev, 'the panel heard of it')
+  const stored = m.host.storage.get('relations.v1') as { schema: number; pairs: Record<string, unknown> }
+  assert.equal(stored.schema, 1)
+  assert.ok(Object.keys(stored.pairs).length > 0)
+})
+
+test('AC-6: relations wait until every known bot had its chats read once, well or not', async () => {
+  const fixture = structuredClone(hubFixture)
+  const ids = demoSnapshot().bots.map((b) => b.id)
+  delete fixture.responses[`bot chats --bot ${ids.at(-1)} --json`]
+  const given: string[][] = []
+  const m = await mount({ fixture, relations: fakeRelations({ update: async (raw) => void given.push(Object.keys(raw.chats ?? {}).sort()) }) })
+  const chatsTried = () => new Set(m.reader.calls.flatMap((c) => (c.query.kind === 'bot.chats' ? [c.query.bot] : [])))
+  while (chatsTried().size < ids.length) {
+    assert.deepEqual(given, [], `${chatsTried().size} of ${ids.length} bots' chats read`)
+    await visibleFor(m, 5 * SECOND)
+  }
+  await visibleFor(m, MINUTE)
+  assert.ok(given.length > 0, 'a failed read counts: the others are not held up')
+  for (const chats of given) assert.deepEqual(chats, [...ids].sort())
+})
+
+test('AC-6: with no bots at all there is nothing to wait for', async () => {
+  const fixture = structuredClone(hubFixture)
+  fixture.responses['bot list --json'] = { ok: true, result: { bots: [] } }
+  let updates = 0
+  const m = await mount({ fixture, relations: fakeRelations({ update: async () => void updates++ }) })
+  await m.clock.advance(MINUTE)
+  assert.ok(updates > 0)
+})
+
+test('AC-6: a bot that joins holds relations back until its chats were read; its mail is counted then', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
+  const everyone = list.result.bots
+  const bots = everyone.filter((b) => b.name !== 'bot-e')
+  list.result.bots = bots
+  const inbox = Object.entries(fixture.responses).find(([k]) => k.startsWith('orchestration inbox '))![1] as { result: { messages: unknown[] } }
+  const messages = inbox.result.messages
+  inbox.result.messages = []
+  const m = await mount({ fixture, relations: 'store' })
+  await visibleFor(m, 10 * MINUTE)
+  list.result.bots = everyone
+  while (!(await snapshotOf(m)).bots.some((b) => b.name === 'bot-e')) await visibleFor(m, 5 * SECOND)
+  inbox.result.messages = messages
+  await visibleFor(m, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(m)), HUB_PRIMARY)
+})
+
+type Mail = { id: string; sequence: number; type: string; from_handle: string; to_handle: string }
+
+function movingHub() {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string; chats: { count: number } }[] } }
+  const inbox = Object.entries(fixture.responses).find(([k]) => k.startsWith('orchestration inbox '))![1] as { result: { messages: Mail[] } }
+  const everyone = list.result.bots
+  const messages = inbox.result.messages
+  const chatsOf = (name: string) => {
+    const id = everyone.find((b) => b.name === name)!.id
+    return (fixture.responses[`bot chats --bot ${id} --json`] as { result: { chats: { id: string }[] } }).result.chats
+  }
+  const handleOf = (name: string) => `orca_session_id:${chatsOf(name)[0]!.id}`
+  const mail = (sequence: number, from: string, to: string, type = 'handoff'): Mail => ({
+    ...structuredClone(messages[0]!), id: `msg-${sequence}`, sequence, type, from_handle: from, to_handle: to,
+  })
+  return { fixture, list: list.result, inbox: inbox.result, everyone, messages, chatsOf, handleOf, mail }
+}
+
+const NOBODYS_CHAT = '00000000-0000-4000-8000-0000000fffff'
+const NOBODY = `orca_session_id:${NOBODYS_CHAT}`
+
+async function untilNext(m: Mounted, kind: string, later: (ms: number) => Promise<void> = (ms) => visibleFor(m, ms)) {
+  const count = () => m.reader.calls.filter((c) => c.query.kind === kind).length
+  for (const before = count(); count() === before; ) await later(SECOND)
+}
+
+const givenSequences = (raw: RawInput) => (raw.inbox?.data?.messages ?? []).map((m) => m.sequence)
+
+test('AC-6: a bot and its mail that come together are counted as when the bot came first', async () => {
+  const outcomes = []
+  for (const mailFirst of [false, true]) {
+    const hub = movingHub()
+    hub.list.bots = hub.everyone.filter((b) => b.name !== 'bot-e')
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 10 * MINUTE)
+    hub.list.bots = hub.everyone
+    if (mailFirst) {
+      hub.inbox.messages = hub.messages
+      const changedAt = m.reader.calls.length
+      await untilNext(m, 'bot.list')
+      const kinds = m.reader.calls.slice(changedAt).map((c) => c.query.kind)
+      assert.ok(kinds.indexOf('orchestration.inbox') < kinds.indexOf('bot.list'), 'the mail came before the list')
+    } else {
+      while ((await snapshotOf(m)).bots.length < 6) await visibleFor(m, 5 * SECOND)
+      hub.inbox.messages = hub.messages
+    }
+    await visibleFor(m, 15 * MINUTE)
+    const names = primaryNames(await snapshotOf(m))
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    outcomes.push({ names, lastSequence, pairs: Object.keys(pairs).sort() })
+  }
+  assert.deepEqual(outcomes[0]!.names, HUB_PRIMARY)
+  assert.equal(outcomes[0]!.lastSequence, 9)
+  assert.deepEqual(outcomes[1], outcomes[0])
+})
+
+test('AC-6: mail with an address nobody has waits for the bot list after it, then goes with what came meanwhile', async () => {
+  for (const panel of ['visible', 'hidden']) {
+    const hub = movingHub()
+    const given: RawInput[] = []
+    const m = await mount({ fixture: hub.fixture, relations: fakeRelations({ update: async (raw) => void given.push(raw) }) })
+    const later = (ms: number) => (panel === 'visible' ? visibleFor(m, ms) : m.clock.advance(ms))
+    await visibleFor(m, 15 * MINUTE)
+    assert.ok(givenSequences(given.at(-1)!).includes(9), 'nothing to wait for')
+    await later(2 * MINUTE)
+
+    const before = given.length
+    const changedAt = m.reader.calls.length
+    const since = () => m.reader.calls.slice(changedAt).map((c) => c.query.kind)
+    hub.inbox.messages = [hub.mail(10, NOBODY, hub.handleOf('hub')), hub.mail(11, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    while (!since().includes('orchestration.inbox')) await later(100)
+    hub.inbox.messages = [hub.mail(12, hub.handleOf('bot-c'), hub.handleOf('bot-d'))]
+    const listedAfter = () => since().indexOf('bot.list', since().indexOf('orchestration.inbox'))
+    for (let i = 0; i < 3000 && listedAfter() < 0; i++) {
+      assert.deepEqual(given.slice(before).filter((raw) => givenSequences(raw).some((n) => n > 9)), [], panel)
+      await later(100)
+    }
+    assert.ok(listedAfter() >= 0)
+    await later(MINUTE)
+    const counted = given.slice(before).map((raw) => givenSequences(raw).filter((n) => n > 9)).filter((ns) => ns.length > 0)
+    assert.deepEqual(counted[0]!.slice(0, 2), [10, 11], `${panel}: kept, though the mailbox has moved on`)
+    assert.ok(counted.flat().includes(12))
+    await deactivate()
+  }
+})
+
+test('AC-6: mail after the one that waits goes with it, each once, and known mail goes at once again', async () => {
+  const hub = movingHub()
+  const given: RawInput[] = []
+  const m = await mount({ fixture: hub.fixture, relations: fakeRelations({ update: async (raw) => void given.push(raw) }) })
+  await visibleFor(m, 15 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, NOBODY, hub.handleOf('hub'), 'question')]
+  await visibleFor(m, 5 * MINUTE)
+  assert.deepEqual(givenSequences(given.at(-1)!), [10])
+  hub.inbox.messages = [hub.mail(11, hub.handleOf('bot-a'), hub.handleOf('bot-b')), hub.mail(12, NOBODY, NOBODY, 'worker_done')]
+  const after = given.length
+  await untilNext(m, 'orchestration.inbox')
+  assert.deepEqual(givenSequences(given[after]!), [11, 12], 'mail that is no evidence does not wait')
+})
+
+test('AC-6: with mail from nobody always coming in, relations still move on and a new bot is still counted', async () => {
+  const hub = movingHub()
+  hub.list.bots = hub.everyone.filter((b) => b.name !== 'bot-e')
+  hub.inbox.messages = hub.messages.slice(0, 4)
+  const m = await mount({ fixture: hub.fixture, relations: 'store' })
+  let sequence = 9
+  let movedOnAt: number | undefined
+  for (let i = 0; i < 60; i++) {
+    hub.inbox.messages = [hub.mail(++sequence, NOBODY, hub.handleOf('hub'), 'status')]
+    if (i === 30) hub.inbox.messages.push(hub.mail(++sequence, hub.handleOf('hub'), hub.handleOf('bot-e')))
+    if (i === 30) await untilNext(m, 'orchestration.inbox')
+    if (i === 30) hub.list.bots = hub.everyone
+    await untilNext(m, 'orchestration.inbox')
+    const stored = m.host.storage.get('relations.v1') as { lastSequence: number } | undefined
+    if (stored && stored.lastSequence > 9) movedOnAt ??= i
+  }
+  assert.ok(movedOnAt !== undefined, 'before the mail stopped')
+  hub.inbox.messages = []
+  await visibleFor(m, 15 * MINUTE)
+  assert.ok(primaryNames(await snapshotOf(m)).includes('hub->bot-e'))
+  await deactivate()
+  assert.equal((m.host.storage.get('relations.v1') as { lastSequence: number }).lastSequence, sequence)
+})
+
+test('AC-6: mail of a new chat of a known bot waits until that chat is read', async () => {
+  const hub = movingHub()
+  hub.inbox.messages = []
+  const m = await mount({ fixture: hub.fixture, relations: 'store' })
+  await visibleFor(m, 10 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, hub.handleOf('hub'), NOBODY)]
+  const chats = hub.chatsOf('bot-e')
+  chats.push({ ...structuredClone(chats[0]!), id: NOBODYS_CHAT })
+  hub.everyone.find((b) => b.name === 'bot-e')!.chats.count++
+  await visibleFor(m, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(m)), ['hub->bot-e'])
+})
+
+for (const order of [['bot-c', 'bot-d'], ['bot-d', 'bot-c']]) {
+  test(`AC-6: mail to a new chat two bots share makes neither of them a relation, chats read ${order.join(' then ')}`, async () => {
+    const hub = movingHub()
+    const targets = order.map((name) => hub.everyone.find((b) => b.name === name)!)
+    hub.list.bots = [...hub.everyone.filter((b) => !targets.includes(b)), ...targets]
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    assert.deepEqual(primaryNames(await snapshotOf(m)), [])
+
+    hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), NOBODY)]
+    let mailRead = false
+    const chatsRead: string[] = []
+    const read = m.reader.read
+    m.reader.read = (query) => {
+      if (query.kind === 'orchestration.inbox') mailRead = true
+      if (query.kind === 'bot.list' && mailRead && targets.every((b) => hub.chatsOf(b.name).every((c) => c.id !== NOBODYS_CHAT))) {
+        for (const bot of targets) {
+          bot.chats.count++
+          hub.chatsOf(bot.name).push({ ...structuredClone(hub.chatsOf(bot.name)[0]!), id: NOBODYS_CHAT })
+        }
+        chatsRead.length = 0
+      }
+      if (query.kind === 'bot.chats') chatsRead.push(query.bot)
+      return read(query)
+    }
+    await visibleFor(m, 15 * MINUTE)
+    assert.deepEqual([...new Set(chatsRead)].filter((id) => targets.some((b) => b.id === id)), targets.map((b) => b.id))
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    assert.deepEqual({ lastSequence, pairs }, { lastSequence: 51, pairs: {} })
+  })
+}
+
+test('AC-6: a chat count that moved before the mail came does not hold it back', async () => {
+  const outcomes = []
+  for (const movedBefore of [false, true]) {
+    const hub = movingHub()
+    hub.inbox.messages = [hub.mail(50, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    const hidden = (ms: number) => m.clock.advance(ms)
+    await hidden(3 * MINUTE)
+    if (movedBefore) hub.everyone.find((b) => b.name === 'bot-c')!.chats.count++
+    await untilNext(m, 'bot.list', hidden)
+    await untilNext(m, 'bot.list', hidden)
+    const before = m.reader.calls.length
+    hub.inbox.messages = [hub.mail(51, NOBODY, hub.handleOf('bot-a'))]
+    await hidden(30 * MINUTE)
+    assert.ok(m.reader.calls.slice(before).every((c) => c.query.kind !== 'bot.chats'))
+    await deactivate()
+    outcomes.push((m.host.storage.get('relations.v1') as { lastSequence: number }).lastSequence)
+  }
+  assert.deepEqual(outcomes, [51, 51])
+})
+
+test('AC-6: mail that waits does not hold back the mail before it, counted before a bot of it leaves', async () => {
+  const outcomes = []
+  const [sender, receiver] = ['bot-a', 'bot-b'].map((name) => movingHub().everyone.find((b) => b.name === name)!.id)
+  for (const strangerAfter of [false, true]) {
+    const hub = movingHub()
+    hub.inbox.messages = []
+    const m = await mount({ fixture: hub.fixture, relations: 'store' })
+    await visibleFor(m, 12 * MINUTE)
+    assert.deepEqual((await snapshotOf(m)).graph.edges, [])
+
+    hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+    if (strangerAfter) hub.inbox.messages.push(hub.mail(52, hub.handleOf('bot-a'), NOBODY))
+    let mailRead = false
+    let left = false
+    const read = m.reader.read
+    m.reader.read = (query) => {
+      if (query.kind === 'orchestration.inbox') mailRead = true
+      if (query.kind === 'bot.list' && mailRead && !left) {
+        hub.list.bots = hub.everyone.filter((b) => b.id !== receiver)
+        left = true
+      }
+      return read(query)
+    }
+    await visibleFor(m, 5 * MINUTE)
+    assert.equal((await snapshotOf(m)).bots.length, 5)
+    hub.list.bots = hub.everyone
+    await visibleFor(m, 10 * MINUTE)
+    await deactivate()
+    const { lastSequence, pairs } = m.host.storage.get('relations.v1') as { lastSequence: number; pairs: object }
+    outcomes.push({ lastSequence, pairs: Object.keys(pairs) })
+  }
+  const pairs = [`${sender}|${receiver}`]
+  assert.deepEqual(outcomes, [{ lastSequence: 51, pairs }, { lastSequence: 52, pairs }])
+})
+
+test('AC-6: the mail before mail that waits is updated alone, again after a failure, and then not repeated', async () => {
+  const hub = movingHub()
+  const attempts: { sequences: number[]; failed: boolean }[] = []
+  let failing = false
+  const m = await mount({
+    fixture: hub.fixture,
+    relations: fakeRelations({
+      async update(raw) {
+        attempts.push({ sequences: givenSequences(raw), failed: failing })
+        if (!failing) return
+        failing = false
+        throw new Error('storage offline')
+      },
+    }),
+  })
+  await visibleFor(m, 15 * MINUTE)
+  const before = attempts.length
+  hub.inbox.messages = [hub.mail(51, hub.handleOf('bot-a'), hub.handleOf('bot-b')), hub.mail(52, NOBODY, hub.handleOf('bot-a'))]
+  failing = true
+  const readsFrom = m.reader.calls.length
+  await untilNext(m, 'bot.list')
+  const kinds = m.reader.calls.slice(readsFrom).map((c) => c.query.kind)
+  assert.ok(kinds.lastIndexOf('bot.list') - kinds.indexOf('orchestration.inbox') > 2, 'reads came in while the mail waited')
+  await visibleFor(m, 5 * MINUTE)
+  const withNew = attempts.slice(before).filter(({ sequences }) => sequences.includes(51))
+  assert.deepEqual(withNew.slice(0, 3), [
+    { sequences: [51], failed: true },
+    { sequences: [51], failed: false },
+    { sequences: [51, 52], failed: false },
+  ])
+})
+
+test('AC-6: mail the mailbox no longer shows is kept for the next update when one fails', async () => {
+  const hub = movingHub()
+  let failing = true
+  const given: RawInput[] = []
+  const m = await mount({
+    fixture: hub.fixture,
+    relations: fakeRelations({
+      async update(raw) {
+        if (failing) throw new Error('storage offline')
+        given.push(raw)
+      },
+    }),
+  })
+  await visibleFor(m, 15 * MINUTE)
+  hub.inbox.messages = [hub.mail(10, hub.handleOf('bot-a'), hub.handleOf('bot-b'))]
+  await untilNext(m, 'orchestration.inbox')
+  failing = false
+  await untilNext(m, 'orchestration.inbox')
+  assert.deepEqual(givenSequences(given[0]!), [1, 2, 3, 4, 5, 6, 7, 8, 10])
+})
+
+test('AC-6: relation updates run one at a time, each on the reads of its moment, and each result is shown', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
+  const everyone = list.result.bots
+  list.result.bots = everyone.filter((b) => b.name !== 'bot-e')
+  const [from, to] = everyone.map((b) => b.id)
+  const gates: (() => void)[] = []
+  let held = true
+  letGo = () => {
+    held = false
+    gates.forEach((open) => open())
+  }
+  const given: { raw: RawInput; then: RawInput }[] = []
+  let running = 0
+  let relations: Relations | null = null
+  const m = await mount({
+    fixture,
+    relations: fakeRelations({
+      async update(raw, now) {
+        given.push({ raw, then: structuredClone(raw) })
+        assert.equal(++running, 1, 'one at a time')
+        await new Promise<void>((resolve) => (held ? gates.push(resolve) : resolve()))
+        running--
+        relations = { edges: [{ from, to, kind: 'delegates', score: gates.length, mutual: false, primary: true, lastAt: now }], structure: 'hub' }
+      },
+      current: () => ({ relations }),
+    }),
+  })
+  const edgeScores = async () => (await snapshotOf(m)).graph.edges.map((e) => e.score)
+  for (let i = 0; i < 100 && gates.length === 0; i++) await visibleFor(m, 5 * SECOND)
+  await visibleFor(m, MINUTE)
+  assert.equal(given.length, 1, 'reads went on, the next updates wait')
+  assert.deepEqual(await edgeScores(), [], 'a Snapshot without the update still going on')
+
+  list.result.bots = everyone
+  await visibleFor(m, 10 * MINUTE)
+  assert.equal((await snapshotOf(m)).bots.length, everyone.length)
+  for (let i = 0; i < 1000 && running > 0; i++) {
+    gates.at(-1)!()
+    await m.clock.advance(0)
+    assert.deepEqual(await edgeScores(), [gates.length - running], "the finished update's result")
+  }
+  assert.ok(given.length > 2)
+  for (const { raw, then } of given) {
+    assert.deepEqual(raw, then, 'what an update was given does not change under it')
+    assert.deepEqual(Object.keys(raw.chats!).sort(), raw.bots!.data!.bots.map((b) => b.id).sort())
+  }
+  assert.deepEqual([given[0]!.raw, given.at(-1)!.raw].map((raw) => raw.bots!.data!.bots.length), [5, 6])
+})
+
+test('AC-6: a relation update that fails is logged and the worker goes on', async () => {
+  let updates = 0
+  const m = await mount({
+    relations: fakeRelations({
+      update: async () => {
+        updates++
+        throw new Error('storage offline')
+      },
+      current: () => ({ relations: { edges: [], structure: 'mixed' } }),
+    }),
+  })
+  await visibleFor(m, 10 * MINUTE)
+  assert.ok(updates > 1, 'the next updates still come')
+  assert.ok(m.host.logs.some((l) => l.includes('relations')))
+  assert.ok(m.host.logs.every((l) => !l.includes('storage offline')), 'the failure text stays out of the log')
+  assert.equal((await snapshotOf(m)).graph.structure, 'mixed')
+})
+
+test('AC-6: an update that ends while the demo shows leaves the demo as it is', async () => {
+  const gate = Promise.withResolvers<void>()
+  letGo = gate.resolve
+  let updates = 0
+  const m = await mount({
+    relations: fakeRelations({
+      update: () => {
+        updates++
+        return gate.promise
+      },
+      current: () => ({ relations: { edges: [], structure: 'mixed' } }),
+    }),
+  })
+  for (let i = 0; i < 100 && updates === 0; i++) await visibleFor(m, 5 * SECOND)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  const shown = await m.host.request('snapshot.get')
+  gate.resolve()
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(await m.host.request('snapshot.get'), shown)
+  assert.equal((await snapshotOf(m)).graph.structure, 'hub')
+})
+
+test('AC-6: the first layout edit starts from the inferred main hierarchy', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  const { snapshot } = (await m.host.request('snapshot.get')) as { snapshot: Snapshot }
+  const idOf = (name: string) => snapshot.bots.find((b) => b.name === name)!.id
+  const { layout } = (await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })) as { layout: Layout }
+  const parents = Object.fromEntries(snapshot.bots.map((b) => [b.name, layout.bots[b.id]!.parent]))
+  const hub = idOf('hub')
+  assert.deepEqual(parents, { hub: null, 'bot-a': hub, 'bot-b': hub, 'bot-c': hub, 'bot-d': hub, 'bot-e': hub })
+})
+
+test('AC-7: togglePanel opens its own panel while hidden and closes the right sidebar while visible', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  await m.host.command('togglePanel')
+  assert.deepEqual(m.reader.calls.map((c) => c.query), [{ kind: 'plugin.list' }, { kind: 'plugin.open', key: 'local.bot-board' }])
+  assert.deepEqual(m.host.calls.filter((c) => c.method === 'commands.run'), [])
+
+  await m.host.request('presence.report', { panelId: 'frame-1' })
+  await m.host.command('togglePanel')
+  assert.deepEqual(m.host.calls.filter((c) => c.method === 'commands.run'), [
+    { method: 'commands.run', params: { action: 'sidebar.right.toggle' } },
+  ])
+  assert.equal(m.reader.calls.length, 2, 'closing reads nothing')
+
+  await m.clock.advance(46 * SECOND)
+  await m.host.command('togglePanel')
+  assert.deepEqual(m.reader.calls.at(-1)!.query, { kind: 'plugin.open', key: 'local.bot-board' })
+  const methods = new Set(m.host.calls.map((c) => c.method))
+  assert.deepEqual([...methods].sort(), ['commands.run', 'settings.get', 'statusBar.update'])
+})
+
+test('AC-7: the refresh command refreshes as refresh.now does', async () => {
+  const m = await mount()
+  await m.clock.advance(5 * SECOND)
+  await m.host.command('refresh')
+  assert.deepEqual(m.host.postsOf('refresh.progress')[0], { done: 0, total: 9 })
+  assert.deepEqual(await m.host.request('refresh.now'), { started: false, retryAfterMs: 30_000 })
+})
+
+test('AC-8: deactivate waits for the read going on, stops every timer, saves, then lets go of everything', async () => {
+  const order: string[] = []
+  const relations: RelationsSource = {
+    update: async (raw: RawInput) => void order.push(`update:${raw.bots!.data!.bots.length}/${Object.keys(raw.chats ?? {}).length}`),
+    current: () => ({ relations: null }),
+    flush: async () => void order.push('flush'),
+    dispose: () => undefined,
+  }
+  const m = await mount({ delayMs: 2 * SECOND, relations })
+  await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })
+  await visibleFor(m, 10 * MINUTE)
+  assert.ok(order.length > 0 && order.every((o) => o === 'update:6/6'), "relations start once every bot's chats were read")
+
+  await m.host.request('refresh.now')
+  await m.clock.advance(SECOND)
+  assert.equal(m.reader.inFlight(), 1, 'a read is going on')
+  let done = false
+  const stopping = deactivate().then(() => (done = true))
+  await assert.rejects(m.host.request('snapshot.get'), isCode('unavailable'))
+  await m.clock.advance(0)
+  assert.equal(done, false, 'deactivate waits for the read')
+  order.push('read still going')
+  await m.clock.advance(SECOND)
+  await stopping
+  assert.equal(m.reader.inFlight(), 0)
+  assert.equal(order.at(-1), 'flush', 'relations are saved last')
+  assert.equal(m.clock.pending(), 0, 'no timer left')
+  assert.equal(m.host.registered(), 0, 'no handler, command or subscription left')
+  assert.equal((m.host.storage.get('layout.v1') as { rev: number }).rev, 1, 'the layout was saved')
+
+  const calls = m.host.calls.length
+  const reads = m.reader.calls.length
+  const posts = m.host.posts.length
+  m.host.changeSettings({ visibleSeconds: 30 })
+  await m.host.emit('agent.status.changed', { workspaceId: null, paneKey: 'p', state: 'working', receivedAt: T0 })
+  await m.clock.advance(10 * MINUTE)
+  assert.deepEqual([m.host.calls.length, m.reader.calls.length, m.host.posts.length], [calls, reads, posts], 'nothing after deactivate')
+
+  const again = await mount({ settings: { demoData: true } })
+  assert.deepEqual(await again.host.request('snapshot.get', { haveRev: 1 }), { rev: 1, unchanged: true })
+  assert.equal(((await again.host.request('layout.get')) as { rev: number }).rev, 0)
+})
+
+test('AC-8: deactivate waits for the relation update going on, then saves the layout and the relations, then disposes', async () => {
+  const order: string[] = []
+  const gate = Promise.withResolvers<void>()
+  letGo = gate.resolve
+  const m = await mount({
+    relations: fakeRelations({
+      async update() {
+        order.push('update')
+        await gate.promise
+        order.push('updated')
+      },
+      current: () => ({ relations: { edges: [], structure: order.includes('updated') ? 'mixed' : 'flat' } }),
+      flush: async () => void order.push(`flush, handlers ${m.host.registered() > 0 ? 'still there' : 'gone'}`),
+      dispose: () => void order.push('dispose'),
+    }),
+  })
+  m.host.orca.storage.set = async (key) => void order.push(`set ${key}`)
+  for (let i = 0; i < 100 && order.length === 0; i++) await visibleFor(m, 5 * SECOND)
+  const reads = m.reader.calls.length
+  await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })
+  const posts = m.host.posts.length
+  let done = false
+  const stopping = deactivate().then(() => (done = true))
+  await m.clock.advance(MINUTE)
+  assert.equal(done, false, 'deactivate waits for the update')
+  assert.deepEqual(order, ['update'])
+  gate.resolve()
+  await stopping
+  assert.deepEqual(order.filter((o) => !o.startsWith('update')), ['set layout.v1', 'flush, handlers still there', 'dispose'])
+  assert.equal(order.filter((o) => o === 'update').length, order.filter((o) => o === 'updated').length)
+  assert.deepEqual([m.reader.calls.length, m.host.posts.length], [reads, posts], 'nothing read or posted after')
+  assert.equal(m.host.registered(), 0)
+})
+
+test('AC-8: relations that cannot be saved are reported, and everything is still let go of', async () => {
+  let disposed = 0
+  const m = await mount({
+    relations: fakeRelations({
+      flush: async () => {
+        throw new Error('storage offline')
+      },
+      dispose: () => void disposed++,
+    }),
+  })
+  await assert.rejects(deactivate(), /storage offline/)
+  assert.equal(disposed, 1)
+  assert.equal(m.host.registered(), 0)
+  assert.equal(m.clock.pending(), 0)
+})
+
+test('AC-8: the next activation goes on from the relations deactivate saved', async () => {
+  const first = await mount({ relations: 'store' })
+  await visibleFor(first, 15 * MINUTE)
+  await deactivate()
+  const saved = first.host.storage.get('relations.v1')
+  assert.ok(saved)
+
+  const fixture = structuredClone(hubFixture)
+  for (const [command, response] of Object.entries(fixture.responses)) {
+    if (command.startsWith('orchestration inbox ')) (response as { result: { messages: unknown[] } }).result.messages = []
+  }
+  const again = await mount({ fixture, relations: 'store' })
+  again.host.storage.set('relations.v1', saved)
+  await visibleFor(again, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(again)), HUB_PRIMARY)
+})

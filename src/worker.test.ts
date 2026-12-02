@@ -2,19 +2,103 @@
 import { assert, hostError, mockHost, mountWorker, test } from 'orca/testing'
 import { LAYOUT_ERROR_CODES, LAYOUT_SCHEMA, type Layout } from './board/layout.ts'
 import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
+import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
+import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
+import { build, resolveHandles } from './model/snapshot.ts'
+import type { Snapshot } from './protocol.ts'
+import type { Query } from './reader/allowlist.ts'
 import * as main from './worker'
+import { createFakeClock } from '../test/schedule-fakes.ts'
+import hub from '../demo/fixtures/hub.json' with { type: 'json' }
+
+/** No test here runs the real orca CLI: every read fails at once, and is counted. The Scheduler's
+ *  clock only moves when a test moves it, so no real timer is left running. The demo fixture is
+ *  loaded the way the worker loads it in Orca. */
+const reads: Query[] = []
+const failingReader = () => ({
+  read: async (query: Query) => {
+    reads.push(query)
+    return { ok: false as const, error: { code: 'not_found' as const, message: 'no orca in tests' } }
+  },
+})
+let clock = createFakeClock()
+main.setWorkerDeps({ clock, reader: failingReader })
+
+function fresh() {
+  clock = createFakeClock()
+  reads.length = 0
+  main.setWorkerDeps({ clock, reader: failingReader })
+  return clock
+}
+
+const dataReads = () => reads.filter((q) => !q.kind.startsWith('plugin.'))
+const statusUpdates = (host: ReturnType<typeof mockHost>) =>
+  host.callsOf('statusBar.update').map((p) => {
+    const { text, tone, tooltip } = p as { text: string; tone: string; tooltip: string }
+    return `${text}/${tone}/${tooltip}`
+  })
+
+test('AC-1: in demo mode snapshot.get answers the demo Snapshot and unchanged for its rev, with no reads', async () => {
+  fresh()
+  const worker = await mountWorker(main, { host: mockHost({ settings: { demoData: true } }) })
+  try {
+    const demo = hub as DemoFixture
+    const raw = rawInputFromFixture(demo)
+    const relations = infer(ingest(emptyRelationsState(), evidenceFrom(raw), demo.baseTime), resolveHandles(raw).botIds, demo.baseTime)
+    const expected = build(raw, relations, demo.baseTime, null)
+    const answer = (await worker.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+    assert.deepEqual(answer, { rev: expected.rev, snapshot: expected })
+    assert.equal(answer.snapshot.graph.structure, 'hub')
+    assert.equal(answer.snapshot.graph.edges.filter((e) => e.primary).length, 5)
+    assert.deepEqual(await worker.request('snapshot.get', { haveRev: expected.rev }), { rev: expected.rev, unchanged: true })
+    assert.deepEqual(await worker.request('refresh.now'), { started: false })
+    await clock.advance(10 * 60_000)
+    assert.deepEqual(dataReads(), [])
+    assert.deepEqual(worker.refusals, [])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('AC-2: the status bar shows the decisions waiting once, with numbers only in its tooltip', async () => {
+  fresh()
+  const host = mockHost({ settings: { demoData: true } })
+  const worker = await mountWorker(main, { host })
+  try {
+    await clock.advance(5 * 60_000)
+    assert.deepEqual(statusUpdates(host), ['결정 4/accent/결정 대기 4건'])
+    assert.deepEqual(host.callsOf('statusBar.update'), [{ id: 'board', text: '결정 4', tone: 'accent', tooltip: '결정 대기 4건' }])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('AC-2: reads that keep failing turn the status bar to the warning tone once', async () => {
+  fresh()
+  const host = mockHost()
+  const worker = await mountWorker(main, { host })
+  try {
+    await clock.advance(10 * 60_000)
+    assert.ok(dataReads().length > 4, 'it kept reading')
+    assert.deepEqual(statusUpdates(host), ['봇 보드/neutral/결정 대기 0건', '봇 보드/warning/결정 대기 0건 · Orca CLI를 읽지 못함'])
+  } finally {
+    await worker.deactivate()
+  }
+})
 
 const BOT_1 = '00000000-0000-4000-8000-000000000001'
 const BOT_2 = '00000000-0000-4000-8000-000000000002'
 
-test('the worker activates and deactivates without asking the host for anything', async () => {
+const layoutPosts = (worker: { posts: readonly { event: string }[] }) => worker.posts.filter((p) => p.event.startsWith('layout.'))
+
+test('the worker activates and deactivates asking the host only for its settings and the status bar', async () => {
   const host = mockHost()
   const worker = await mountWorker(main, { host })
   assert.deepEqual(worker.refusals, [])
-  assert.deepEqual(worker.posts, [])
+  assert.deepEqual(layoutPosts(worker), [])
   assert.deepEqual(host.data().storage, {})
   await worker.deactivate()
-  assert.deepEqual(host.calls, [])
+  assert.deepEqual([...new Set(host.calls.map((c) => c.method))].sort(), ['settings.get', 'statusBar.update'])
 })
 
 test('AC-8: layout.get returns layout, layout.apply succeeds and posts layout.changed, conflict rejects', async () => {
@@ -44,7 +128,7 @@ test('AC-8: layout.get returns layout, layout.apply succeeds and posts layout.ch
     assert.equal(applied.layout.rev, 1)
     assert.equal(applied.layout.mode, 'manual')
     assert.equal(applied.layout.groups[0].name, 'Ops')
-    assert.deepEqual(worker.posts, [{ event: 'layout.changed', payload: { rev: 1 } }])
+    assert.deepEqual(layoutPosts(worker), [{ event: 'layout.changed', payload: { rev: 1 } }])
 
     // Conflict (stale baseRev 0) -> rejects with code 'conflict' and posts nothing new
     await assert.rejects(
@@ -57,7 +141,7 @@ test('AC-8: layout.get returns layout, layout.apply succeeds and posts layout.ch
         return e.code === 'conflict'
       },
     )
-    assert.equal(worker.posts.length, 1)
+    assert.equal(layoutPosts(worker).length, 1)
 
     // Shape error -> rejects with code 'invalid_params'
     await assert.rejects(
@@ -148,7 +232,7 @@ test('AC-8 + AC-6: worker refuses edits on unknown newer schema without overwrit
         )
       },
     )
-    assert.deepEqual(worker.posts, [])
+    assert.deepEqual(layoutPosts(worker), [])
   } finally {
     await worker.deactivate()
   }
@@ -180,7 +264,7 @@ test('layout.apply rejects unknown keys as invalid_params before checking baseRe
 
     const after = (await worker.request('layout.get')) as Layout
     assert.equal(after.rev, 0, 'no rejected request changed the layout')
-    assert.deepEqual(worker.posts, [])
+    assert.deepEqual(layoutPosts(worker), [])
   } finally {
     await worker.deactivate()
   }
