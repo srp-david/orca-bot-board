@@ -77,18 +77,50 @@ export function notificationOf(decisions: readonly StaleDecision[], bots: Snapsh
   return { title, body: t('notify.many', { count: decisions.length, bots: told, minutes }) }
 }
 
-export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier {
-  let sent: Sent | null = null
-  let mayWrite = false
+export function createNotifier({ host, storage, clock, log }: NotifierDeps): Notifier {
+  const sent: Sent = new Map()
+  let store: 'unread' | 'ours' | 'newer' = 'unread'
+  let unsaved = false
   let lastSentAt = -Infinity
 
-  async function load(): Promise<Sent> {
-    const stored = parseStored(await storage.get(NOTIFY_STORAGE_KEY))
-    if (stored === 'newer') return new Map()
-    mayWrite = true
+  /** Until a read succeeds nothing is written: it would lose the keys stored before. */
+  async function load(): Promise<void> {
+    if (store !== 'unread') return
+    let stored: Stored
+    try {
+      stored = parseStored(await storage.get(NOTIFY_STORAGE_KEY))
+    } catch {
+      log('the notifications sent before could not be read; a later check tries again')
+      return
+    }
+    store = stored === 'newer' ? 'newer' : 'ours'
+    if (stored === 'newer') return
     const now = clock.now()
-    for (const at of stored.values()) if (at <= now) lastSentAt = Math.max(lastSentAt, at)
-    return stored
+    for (const [key, at] of stored) {
+      if (at <= now) lastSentAt = Math.max(lastSentAt, at)
+      if (!sent.has(key)) sent.set(key, at)
+    }
+  }
+
+  async function save(): Promise<void> {
+    if (store !== 'ours' || !unsaved) return
+    try {
+      await storage.set(NOTIFY_STORAGE_KEY, toStored(sent))
+      unsaved = false
+    } catch {
+      log('the notifications sent could not be saved; a later check tries again')
+    }
+  }
+
+  async function show(decisions: readonly StaleDecision[], bots: Snapshot['bots']): Promise<boolean> {
+    try {
+      const { delivered } = await host.call('notifications.show', notificationOf(decisions, bots))
+      if (delivered !== false) return true
+    } catch {
+      // Logged below, as one that is not delivered.
+    }
+    log('a notification could not be shown; a later check tries again')
+    return false
   }
 
   return {
@@ -96,15 +128,15 @@ export function createNotifier({ host, storage, clock }: NotifierDeps): Notifier
       if (!settings.notifyStaleDecisions || settings.demoData || !host.has('notifications.show')) return
       const stale = staleDecisions(snapshot, settings.staleNeedsYouMinutes)
       if (stale.length === 0) return
-      sent ??= await load()
-      const told = sent
-      const untold = stale.filter(({ item }) => !told.has(notifyKey(item)))
+      await load()
+      const untold = stale.filter(({ item }) => !sent.has(notifyKey(item)))
       const now = clock.now()
-      if (untold.length === 0 || now - lastSentAt < COOLDOWN_MS) return
-      await host.call('notifications.show', notificationOf(untold, snapshot.bots))
-      lastSentAt = now
-      for (const { item } of untold) told.set(notifyKey(item), now)
-      if (mayWrite) await storage.set(NOTIFY_STORAGE_KEY, toStored(told))
+      if (untold.length > 0 && now - lastSentAt >= COOLDOWN_MS && (await show(untold, snapshot.bots))) {
+        lastSentAt = now
+        for (const { item } of untold) sent.set(notifyKey(item), now)
+        unsaved = true
+      }
+      await save()
     },
   }
 }

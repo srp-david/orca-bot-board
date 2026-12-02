@@ -30,7 +30,13 @@ function start(stored?: unknown) {
     return await get(key)
   }
   const { storage, log } = host.orca
-  const notifier = createNotifier({ host: host.orca.host as never, storage, clock, log, stopping: () => false })
+  const notifier = createNotifier({
+    host: host.orca.host as never,
+    storage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value) },
+    clock,
+    log,
+    stopping: () => false,
+  })
   const shown = () => host.callsOf('notifications.show').map((c) => c.params as { title: string; body: string })
   return { clock, host, reads, notifier, shown }
 }
@@ -286,4 +292,54 @@ test('#20 AC-3: a value of a newer schema stays as it is; the session keeps its 
   await n.notifier.check(hub(), settingsOf())
   assert.equal(n.shown().length, 1)
   assert.deepEqual(n.host.storage.get('notify.v1'), newer)
+})
+
+const offline = async (): Promise<never> => {
+  throw new Error('offline at /demo/hub')
+}
+
+test('#20: a notification that fails or is not delivered is not counted as told', async () => {
+  for (const fail of [offline, async () => ({ delivered: false })]) {
+    const n = start()
+    const call = n.host.orca.host.call
+    n.host.orca.host.call = fail as never
+    await n.notifier.check(hub(), settingsOf())
+    assert.equal(n.host.storage.has('notify.v1'), false)
+    assert.equal(n.host.logs.length, 1)
+    assert.ok(!n.host.logs[0]!.includes('offline'), 'the failure text stays out of the log')
+    n.host.orca.host.call = call
+    await n.notifier.check(hub(), settingsOf())
+    assert.deepEqual([n.shown(), keysOf(n).length], [[ONE_OF_HUB], 1])
+  }
+})
+
+test('#20: a storage that cannot be read does not stop notifications, and what it holds is not lost', async () => {
+  const old = `${second!.uid}:${second!.question!.eventId}`
+  const n = start({ schema: 1, sent: { [old]: T0 - LATER } })
+  const get = n.host.orca.storage.get
+  n.host.orca.storage.get = offline
+  await n.notifier.check(hub(), settingsOf())
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual(n.shown(), [ONE_OF_HUB])
+  assert.ok(n.host.logs.length > 0 && n.host.logs.every((l) => !l.includes('offline')))
+
+  n.host.orca.storage.get = get
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(0, 14), settingsOf())
+  assert.equal(n.shown().length, 1, 'the one stored is not told of again')
+  assert.deepEqual(keysOf(n), [old, `${first!.uid}:${first!.question!.eventId}`])
+})
+
+test('#20: what cannot be saved is not told of again in the session, and is saved by a later check', async () => {
+  const n = start()
+  const set = n.host.orca.storage.set
+  n.host.orca.storage.set = offline
+  await n.notifier.check(hub(), settingsOf())
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(), settingsOf())
+  assert.equal(n.shown().length, 1)
+  assert.ok(n.host.logs.length > 0 && n.host.logs.every((l) => !l.includes('offline')))
+  n.host.orca.storage.set = set
+  await n.notifier.check(hub(), settingsOf())
+  assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [`${first!.uid}:${first!.question!.eventId}`]: T0 } })
 })
