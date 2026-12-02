@@ -491,9 +491,9 @@ test('what the panel loads, also from outside its own folder, uses no Node modul
   const load = (file: string) => {
     if (loaded.has(file)) return
     loaded.add(file)
-    for (const [, from] of readRepoFile(file).matchAll(/^(?:import|export)\s+(?!type)[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
+    for (const [, from] of readRepoFile(file).matchAll(/^(?:import|export)\s+(?!type\b)[^'"]*?from\s+['"]([^'"]+)['"]/gm)) {
       assert.match(from, /^\.\.?\//, `${file} imports ${from}`)
-      load(join(dirname(file), from).replaceAll('\', '/'))
+      load(join(dirname(file), from).replaceAll('\\', '/'))
     }
   }
   load('src/panel/main.ts')
