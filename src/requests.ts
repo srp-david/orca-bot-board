@@ -147,7 +147,10 @@ const MAX_ITEM_NUMBER = 999_999_999
 
 export type ItemHistoryDeps = { history(botId: string, number: number): Promise<ItemHistoryAnswer> }
 
-/** `item.history { botId, number }` → one item's history. The oldest events that do not fit are left out. */
+/**
+ * `item.history { botId, number }` → one item's history. The oldest events that do not fit are left out,
+ * then all that is said of the question: an id that was cut could name another question.
+ */
 export async function handleItemHistory(input: unknown, deps: ItemHistoryDeps): Promise<ItemHistoryAnswer> {
   const { botId, number } = fieldsOf(input, ['botId', 'number'], false)
   if (typeof botId !== 'string' || !isValidBotId(botId)) throw invalid('botId is not a bot id')
@@ -157,5 +160,6 @@ export async function handleItemHistory(input: unknown, deps: ItemHistoryDeps): 
   let answer = await deps.history(botId, number)
   const fits = () => new TextEncoder().encode(JSON.stringify(answer)).length <= MAX_ANSWER_BYTES
   while (answer.events.length > 0 && !fits()) answer = { ...answer, events: answer.events.slice(1), more: true }
+  if (!fits()) answer = { events: [], more: answer.more }
   return toJson(answer)
 }

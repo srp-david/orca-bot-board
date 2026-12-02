@@ -276,6 +276,32 @@ test('item.history fits its answer in 1 MiB: the oldest events are left out, and
   assert.deepEqual(await answerOf(over), { events: [over.events[1]], more: true })
 })
 
+test('item.history never answers more than 1 MiB: what is said of the question is left out whole when it does not fit', async () => {
+  const MIB = 1_048_576
+  const event: HistoryEvent = { id: 'ev-1', at: 1, kind: 'comment', actor: 'user', text: '' }
+  const answerOf = async (given: ItemHistoryAnswer) => {
+    const answer = await handleItemHistory({ botId: BOT, number: 1 }, { history: async () => given })
+    assert.ok(Buffer.byteLength(JSON.stringify(answer)) <= MIB)
+    return answer
+  }
+  const metadata: Partial<ItemHistoryAnswer>[] = [
+    { questionEventId: 'x'.repeat(MIB), questionText: 'q', questionTruncated: true },
+    { questionEventId: '가'.repeat(MIB / 2) },
+    { questionEventId: 'ev-1', questionText: 'x'.repeat(MIB) },
+    { questionEventId: 'ev-1', questionText: '\u0001'.repeat(MIB / 2), questionTruncated: true },
+  ]
+  for (const given of metadata) {
+    assert.deepEqual(await answerOf({ events: [], more: false, ...given }), { events: [], more: false })
+    assert.deepEqual(await answerOf({ events: [], more: true, ...given }), { events: [], more: true })
+    assert.deepEqual(await answerOf({ events: [event], more: false, ...given }), { events: [], more: true })
+  }
+
+  const around = Buffer.byteLength(JSON.stringify({ events: [], more: false, questionEventId: '' }))
+  const exact = { events: [], more: false, questionEventId: 'x'.repeat(MIB - around) }
+  assert.deepEqual(await answerOf(exact), exact)
+  assert.deepEqual(await answerOf({ ...exact, questionEventId: `${exact.questionEventId}x` }), { events: [], more: false })
+})
+
 test('what item.history throws is passed on', async () => {
   const unavailable = Object.assign(new Error('unavailable'), { code: 'unavailable' })
   await assert.rejects(handleItemHistory({ botId: BOT, number: 1 }, { history: () => Promise.reject(unavailable) }), unavailable)
