@@ -227,3 +227,213 @@ test('a layout that could not be read rejects, and keeps what is shown', async (
   assert.deepEqual(p.shown(), p.stored())
   await p.do({ kind: 'groupCreate', name: 'x' })
 })
+
+test('undo takes the last edits back, the newest first, to where each bot and group stood', async () => {
+  const p = await ready()
+  const steps: LayoutOp[] = [
+    { kind: 'setParent', botId: B, parentId: D },
+    { kind: 'setGroup', botId: C, groupId: 'g-2' },
+    { kind: 'setParent', botId: C, parentId: A, index: 0 },
+    { kind: 'setGroup', botId: D, groupId: null, index: 0 },
+    { kind: 'groupRename', groupId: 'g-1', name: 'renamed' },
+    { kind: 'groupMove', groupId: 'g-2', index: 0 },
+    { kind: 'groupCollapse', groupId: 'g-2', collapsed: false },
+    { kind: 'groupCreate', name: 'three' },
+  ]
+  const looks = [look(p.shown())]
+  for (const op of steps) {
+    await p.do(op)
+    looks.push(look(p.shown()))
+  }
+  assert.equal(p.seen.undoable, 'edit')
+  for (const before of looks.slice(0, -1).reverse()) {
+    await p.undo()
+    assert.deepEqual(look(p.shown()), before)
+    assert.deepEqual(p.shown(), p.stored())
+  }
+  assert.equal(p.seen.undoable, null)
+  const sent = p.applied().length
+  await p.undo()
+  assert.equal(p.applied().length, sent, 'an undo is not itself undone, and there is nothing left')
+})
+
+test('undo of the first edit of an automatic layout goes back to automatic', async () => {
+  const p = await ready({ ...createEmptyLayout(), rev: 2 })
+  await p.do({ kind: 'setParent', botId: B, parentId: D })
+  assert.equal(p.shown().mode, 'manual')
+  await p.undo()
+  assert.deepEqual(p.applied().at(-1), { kind: 'reset' })
+  assert.deepEqual(look(p.shown()), { mode: 'auto', groups: [], bots: {} })
+  assert.equal(p.seen.undoable, null, 'this reset is an undo, not one to restore')
+})
+
+test('placing an unplaced bot and setting the lock are not undone: there is no opposite edit', async () => {
+  const { [D]: _, ...placed } = manual().bots
+  const p = await ready(manual({ bots: placed }))
+  await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'renamed' })
+  await p.do({ kind: 'place', botId: D, target: { kind: 'parent', parentId: A } })
+  await p.do({ kind: 'setLocked', locked: false })
+  await p.undo()
+  assert.deepEqual(p.applied().at(-1), { kind: 'groupRename', groupId: 'g-1', name: 'one' })
+  assert.equal(p.shown().bots[D].parent, A)
+  assert.equal(p.seen.undoable, null)
+})
+
+test('the last 20 edits are kept', async () => {
+  const p = await ready()
+  for (let i = 1; i <= 21; i++) await p.do({ kind: 'groupRename', groupId: 'g-1', name: `name ${i}` })
+  for (let i = 0; i < 25; i++) await p.undo()
+  assert.equal(p.shown().groups[0].name, 'name 1')
+  assert.equal(p.applied().length, 41)
+})
+
+test('undo of a deleted group makes it again: name, order, fold and its root bots, in their order', async () => {
+  const p = await ready(manual({
+    bots: { [A]: entry(0, { group: 'g-1' }), [B]: entry(0, { parent: A }), [C]: entry(1, { group: 'g-1' }), [D]: entry(0) },
+    groups: [{ id: 'g-1', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: false }],
+  }))
+  await p.do({ kind: 'groupDelete', groupId: 'g-1' })
+  assert.deepEqual([p.shown().bots[A].group, p.shown().bots[C].group], [null, null])
+  await p.undo()
+  assert.deepEqual(p.shown().groups, [{ id: 'g-3', name: 'one', collapsed: true }, { id: 'g-2', name: 'two', collapsed: false }])
+  assert.deepEqual(look(p.shown()).bots, {
+    [A]: { parent: null, group: 'g-3', order: 0 }, [B]: { parent: A, group: null, order: 0 },
+    [C]: { parent: null, group: 'g-3', order: 1 }, [D]: { parent: null, group: null, order: 0 },
+  })
+  assert.equal(p.seen.undoable, null)
+})
+
+test('older edits of a group that was made again go to the new one', async () => {
+  const p = await ready()
+  await p.do(
+    { kind: 'groupRename', groupId: 'g-1', name: 'renamed' }, { kind: 'setGroup', botId: D, groupId: null }, { kind: 'groupDelete', groupId: 'g-1' },
+  )
+  for (let i = 0; i < 3; i++) await p.undo()
+  assert.deepEqual(p.shown().groups, [{ id: 'g-3', name: 'one', collapsed: false }, { id: 'g-2', name: 'two', collapsed: true }])
+  assert.equal(p.shown().bots[D].group, 'g-3')
+})
+
+test('two groups made again do not mix up their older edits, also when one gets an id the other had', async () => {
+  const p = await ready(manual({
+    groups: [
+      { id: 'g-1', name: 'one', collapsed: false }, { id: 'g-2', name: 'two', collapsed: false }, { id: 'g-3', name: 'three', collapsed: false },
+    ],
+    bots: { [A]: entry(0), [B]: entry(1), [C]: entry(2), [D]: entry(3) },
+  }))
+  await p.do(
+    { kind: 'groupRename', groupId: 'g-1', name: 'one renamed' }, { kind: 'groupRename', groupId: 'g-3', name: 'three renamed' },
+    { kind: 'groupDelete', groupId: 'g-3' }, { kind: 'groupDelete', groupId: 'g-1' },
+  )
+  for (let i = 0; i < 4; i++) await p.undo()
+  assert.deepEqual(p.shown().groups.map((g) => g.name), ['one', 'two', 'three'])
+})
+
+test('an undo asked for while an edit is being sent undoes that edit', async () => {
+  const p = await ready()
+  p.hold()
+  p.edits.edit({ kind: 'groupRename', groupId: 'g-1', name: 'x' })
+  p.edits.undo()
+  await p.release()
+  await p.settle()
+  assert.deepEqual(p.applied().map((op) => (op as { name: string }).name), ['x', 'one'])
+  assert.equal(p.seen.undoable, null)
+})
+
+test('a reset can be restored once; it leaves nothing older to undo', async () => {
+  const p = await ready()
+  await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'x' })
+  const before = look(p.shown())
+  await p.do({ kind: 'reset' })
+  assert.deepEqual([p.shown().mode, p.seen.undoable], ['auto', 'reset'])
+  p.hold()
+  p.edits.undo()
+  assert.deepEqual(look(p.shown()), before, 'shown before the worker answers')
+  await p.release()
+  assert.deepEqual(p.applied().at(-1), { kind: 'restoreBackup' })
+  assert.deepEqual(look(p.shown()), before)
+  assert.equal(p.seen.undoable, null)
+})
+
+test('a new reset takes the place of the one before it', async () => {
+  const p = await ready()
+  await p.do({ kind: 'reset' }, { kind: 'groupCreate', name: 'x' }, { kind: 'reset' })
+  await p.undo()
+  assert.deepEqual(p.shown().groups.map((g) => g.name), ['x'])
+  assert.equal(p.seen.undoable, null)
+})
+
+for (const op of [{ kind: 'groupCreate', name: 'x' }, { kind: 'setLocked', locked: false }] as LayoutOp[]) {
+  test(`${op.kind} after a reset ends the restoring, as the worker drops the backup then`, async () => {
+    const p = await ready()
+    await p.do({ kind: 'reset' }, op)
+    assert.equal(p.seen.undoable, op.kind === 'setLocked' ? null : 'edit')
+    for (let i = 0; i < 3; i++) await p.undo()
+    assert.ok(!p.applied().some((o) => o.kind === 'restoreBackup'))
+    assert.equal(p.shown().mode, 'auto')
+    assert.deepEqual(p.seen.failed, [])
+  })
+}
+
+test('an undo the worker could not save stays to be tried again', async () => {
+  const p = await ready()
+  await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'x' })
+  p.refuse.push('timeout')
+  await p.undo()
+  assert.deepEqual([p.shown().groups[0].name, p.seen.failed.length, p.seen.undoable], ['x', 1, 'edit'])
+  await p.undo()
+  assert.deepEqual([p.shown().groups[0].name, p.seen.undoable], ['one', null])
+})
+
+for (const op of [{ kind: 'groupRename', groupId: 'g-1', name: 'mine' }, { kind: 'reset' }] as LayoutOp[]) {
+  test(`an edit of another panel ends the undo of ${op.kind}, so that it is not overwritten`, async () => {
+    const p = await ready()
+    await p.do(op)
+    assert.notEqual(p.seen.undoable, null)
+    await p.edits.pull()
+    assert.notEqual(p.seen.undoable, null, 'its own rev is not another panel')
+    p.elsewhere({ kind: 'groupCreate', name: 'theirs' })
+    await p.edits.pull()
+    assert.equal(p.seen.undoable, null)
+    const sent = p.applied().length
+    await p.undo()
+    assert.equal(p.applied().length, sent)
+  })
+}
+
+test('edits that waited while another panel edited are not sent over it', async () => {
+  const p = await ready()
+  p.elsewhere({ kind: 'groupRename', groupId: 'g-1', name: 'theirs' })
+  p.hold()
+  const pulled = p.edits.pull()
+  p.edits.edit({ kind: 'groupRename', groupId: 'g-1', name: 'mine' })
+  assert.equal(p.shown().groups[0].name, 'mine')
+  await p.release()
+  await pulled
+  assert.deepEqual(p.applied(), [])
+  assert.equal(p.shown().groups[0].name, 'theirs')
+})
+
+test('a conflict ends what could be undone', async () => {
+  const p = await ready()
+  await p.do({ kind: 'groupRename', groupId: 'g-1', name: 'mine' })
+  p.elsewhere({ kind: 'groupCreate', name: 'theirs' })
+  p.edits.edit({ kind: 'groupCreate', name: 'x' })
+  await p.settle()
+  assert.equal(p.seen.undoable, null)
+})
+
+test('an undo that conflicts takes nothing from the other panel', async () => {
+  const p = await ready()
+  await p.do({ kind: 'groupDelete', groupId: 'g-1' })
+  p.elsewhere({ kind: 'groupCreate', name: 'theirs' })
+  await p.undo()
+  assert.deepEqual(p.shown().groups.map((g) => g.name), ['two', 'theirs'])
+  assert.equal(p.seen.undoable, null)
+})
+
+test('an edit with no way back, to a parent that is gone, is not offered to undo', async () => {
+  const gone = bots(5)[4]
+  const p = await ready(manual({ bots: { ...manual().bots, [B]: entry(0, { parent: gone }) } }))
+  await p.do({ kind: 'setParent', botId: B, parentId: D })
+  assert.equal(p.seen.undoable, null)
+})
