@@ -68,9 +68,10 @@ function botDropAt(
   const strip = { x: 0, y: result.height, width: result.width, height: STRIP_HEIGHT }
   if (hasStrip(result) && isIn(strip, point)) return drop({ parentId: null, groupId: null }, { kind: 'strip' })
 
-  const node = result.nodes.find((n) => isIn(withGaps(n), point))
+  const section = result.sections.find((s) => s.kind !== 'unplaced' && isIn(headOf(s, result), point))
+  const onHeading = section !== undefined && section.headerHeight > 0
+  const node = onHeading ? undefined : result.nodes.find((n) => isIn(withGaps(n), point))
   if (node === undefined) {
-    const section = result.sections.find((s) => s.kind !== 'unplaced' && isIn(headOf(s, result), point))
     if (section === undefined) return null
     return drop({ parentId: null, groupId: section.kind === 'group' ? section.id : null }, { kind: 'box', ...headOf(section, result) })
   }

@@ -92,6 +92,38 @@ test('on a group head, folded or not: a root of that group, at the end', () => {
   assert.deepEqual(opAt(s, bot('hub'), onHead(s, 'g-2')), root('hub', 'g-2'))
 })
 
+test('a head ends where its first bot starts: not a pixel of it is the gap before that bot', () => {
+  const s = scene(manual({ [id('bot-d')]: at(1, { group: 'g-1' }) }), 350)
+  const [{ y, headerHeight, nodes: [first] }] = s.result.sections
+  assert.deepEqual([y, headerHeight, first.y], [0, 28, 28])
+  for (let down = 0; down < 28; down += 0.5) {
+    for (const x of [0, first.x, first.x + first.width / 2, first.x + first.width, 350]) {
+      assert.deepEqual(opAt(s, bot('bot-a'), { x, y: down }), root('bot-a', 'g-1'), `${x}, ${down}`)
+      assert.deepEqual(opAt(s, bot('hub'), { x, y: down }), root('hub', 'g-1'), `its own first root, ${x}, ${down}`)
+    }
+  }
+  assert.deepEqual(opAt(s, bot('bot-a'), { x: 20, y: 28 }), root('bot-a', 'g-1', 0))
+  assert.equal(opAt(s, bot('hub'), { x: 20, y: 28 }), null, 'itself')
+  for (const down of [26, 27]) {
+    assert.deepEqual(dropAt(bot('bot-a'), { x: 20, y: down }, s)?.mark, { kind: 'box', x: 0, y: 0, width: 350, height: 28 })
+  }
+})
+
+test('the head of "no group" is not the gap before its first bot either; where there is no head, that gap stays', () => {
+  const s = scene(manual())
+  const ungrouped = s.result.sections.find((g) => g.kind === 'ungrouped')!
+  const lowest = { x: 20, y: ungrouped.y + ungrouped.headerHeight - 1 }
+  assert.deepEqual(opAt(s, bot('bot-a'), lowest), root('bot-a', null))
+  assert.deepEqual(opAt(s, bot('bot-a'), { x: 20, y: lowest.y + 1 }), root('bot-a', null, 0))
+  const auto = scene({ schema: 1, rev: 0, updatedAt: 0, mode: 'auto', locked: true, groups: [], bots: {} })
+  const [{ headerHeight, nodes: [first] }] = auto.result.sections
+  assert.equal(headerHeight, 0)
+  const other = auto.result.nodes.findLast((n) => n.depth === 1)!
+  assert.deepEqual(dropAt({ kind: 'bot', botId: other.botId }, { x: first.x + 20, y: first.y - 1 }, auto)?.op, {
+    kind: 'setGroup', botId: other.botId, groupId: null, index: 0,
+  })
+})
+
 test('on "no group": a root of no group; when no bot is there, in the strip under the board', () => {
   const s = scene(manual())
   assert.deepEqual(opAt(s, bot('bot-a'), onHead(s, 'ungrouped')), root('bot-a', null))

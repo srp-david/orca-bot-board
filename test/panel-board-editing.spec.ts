@@ -235,6 +235,34 @@ test('a drop in a gap, of an unplaced bot, and of a group, each ask for their ed
   }
 })
 
+for (const down of [26, 27]) {
+  test(`a drop on the lower end of a group head (${down}) goes to the end of the group, of its first root too`, () => {
+    const layout = manual()
+    const dropOnHead = (p: Opened, name: string) => {
+      const point = { clientX: 20, clientY: 100 + down }
+      const drag = dragFrom(p.handle(name))
+      drag.to(point)
+      assert.equal(p.mark()?.getAttribute('data-kind'), 'box')
+      assert.deepEqual(p.ops, [])
+      drag.up(point)
+      assert.deepEqual(p.ops, [{ kind: 'setGroup', botId: id(name), groupId: 'g-1' }])
+      return boardViewOf(snapshot, p.state().layout).groups[0].roots.map((r) => r.botId)
+    }
+    assert.deepEqual(dropOnHead(open({ layout }), 'bot-d'), [id('hub'), id('bot-d')])
+    const both = { ...layout, bots: { ...layout.bots, [id('bot-d')]: at(1, { group: 'g-1' }) } }
+    assert.deepEqual(dropOnHead(open({ layout: both }), 'hub'), [id('bot-d'), id('hub')])
+  })
+}
+
+test('a drop at the top of the first bot of a group, under the head, goes before that bot', () => {
+  const p = open()
+  const point = { clientX: 20, clientY: 128 }
+  const drag = dragFrom(p.handle('bot-d'))
+  drag.to(point)
+  drag.up(point)
+  assert.deepEqual(p.ops, [{ kind: 'setGroup', botId: id('bot-d'), groupId: 'g-1', index: 0 }])
+})
+
 test('when every bot is in a group there is a strip to drop on for no group, while editing only', () => {
   const layout = manual()
   layout.bots[id('bot-d')].group = 'g-1'
