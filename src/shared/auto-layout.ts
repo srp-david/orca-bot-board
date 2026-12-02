@@ -374,9 +374,11 @@ const unplacedNode = ({ botId }: UnplacedBot): BoardNode => ({ botId, children: 
 
 const suggestionHeight = ({ suggestedParent }: UnplacedBot) => (suggestedParent === null ? 0 : SUGGESTION_HEIGHT)
 
+type BottomY = number
+
 type SectionFill = {
-  tree(section: LayoutSection, roots: readonly BoardNode[], top: number): number
-  unplaced(section: LayoutSection, top: number): number
+  tree(section: LayoutSection, roots: readonly BoardNode[], top: number): BottomY
+  unplaced(section: LayoutSection, top: number): BottomY
 }
 
 type SectionHead = Pick<LayoutSection, 'kind'> & Partial<Pick<LayoutSection, 'id' | 'title' | 'collapsed' | 'headerHeight' | 'unplaced'>>
@@ -386,7 +388,7 @@ function stackSections(board: BoardView, fill: SectionFill): { sections: LayoutS
   const sections: LayoutSection[] = []
   let y = 0
 
-  function addSection(head: SectionHead, botCount: number, place: (section: LayoutSection, top: number) => number) {
+  function addSection(head: SectionHead, botCount: number, place: (section: LayoutSection, top: number) => BottomY) {
     const section: LayoutSection = {
       id: head.kind, title: '', collapsed: false, headerHeight: SECTION_HEADER_HEIGHT, unplaced: [], ...head, botCount, y, height: 0, nodes: [],
     }
