@@ -814,6 +814,157 @@ button:hover {
   border-inline-start: 1px solid var(--orca-border);
 }
 
+/* Editing the board (docs/design.md 7) */
+
+.edit-toggle,
+.edit-tool,
+.sheet-item,
+.sheet-close {
+  border-color: var(--orca-border);
+}
+
+.edit-toggle[aria-pressed="true"] {
+  font-weight: 600;
+  color: var(--orca-primary-foreground);
+  background: var(--orca-primary);
+}
+
+.edit-toggle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.edit-tools,
+.sheet-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.edit-sheet {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-height: 60vh;
+  margin-top: 8px;
+  padding: 8px;
+  overflow: auto;
+  border: 1px solid var(--orca-primary);
+  border-radius: var(--orca-radius);
+  color: var(--orca-popover-foreground);
+  background: var(--orca-popover);
+}
+
+.sheet-title {
+  font-weight: 600;
+}
+
+.sheet-rule {
+  color: var(--orca-muted-foreground);
+}
+
+.sheet-input {
+  width: 100%;
+  padding: 2px 6px;
+  border: 1px solid var(--orca-input);
+  border-radius: var(--orca-radius);
+  font: inherit;
+  color: var(--orca-foreground);
+  background: var(--orca-background);
+}
+
+.sheet-item {
+  max-width: 100%;
+  text-align: start;
+}
+
+.sheet-item[aria-disabled="true"] {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.node-tools {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  display: flex;
+  gap: 2px;
+}
+
+.section-tools {
+  inset: 0 0 auto auto;
+  padding-top: 2px;
+}
+
+.graph[data-editing] .section-title {
+  padding-inline-end: 56px;
+}
+
+.graph[data-editing] .bot-title {
+  padding-inline-end: 52px;
+}
+
+.edit-handle,
+.edit-menu {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  line-height: 24px;
+  text-align: center;
+}
+
+.edit-handle {
+  border-radius: var(--orca-radius);
+  color: var(--orca-muted-foreground);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+.edit-handle:active {
+  cursor: grabbing;
+}
+
+.bot-node[data-drop-invalid] {
+  opacity: 0.4;
+}
+
+.bot-node[data-dragging] {
+  border-style: dashed;
+}
+
+.drop-mark {
+  position: absolute;
+  border-radius: var(--orca-radius);
+  pointer-events: none;
+}
+
+.drop-mark[data-kind="box"] {
+  border: 2px solid var(--orca-primary);
+}
+
+.drop-mark[data-kind="line"] {
+  background: var(--orca-primary);
+}
+
+.drop-strip {
+  padding: 0 8px;
+  overflow: hidden;
+  border: 1px dashed var(--orca-border);
+  border-radius: var(--orca-radius);
+  line-height: 34px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--orca-muted-foreground);
+}
+
+.drop-strip[data-drop] {
+  border-color: var(--orca-primary);
+}
+
 /* Motion (docs/design.md 14) */
 
 html[data-animations="off"] *,

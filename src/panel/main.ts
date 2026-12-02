@@ -1,15 +1,18 @@
 // Panel entry: joins the frame API, the state and the views (docs/design.md 8.5, 9, 11).
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
-import type { Layout } from '../board/layout.ts'
+import type { LayoutAnswer } from '../board/layout-store.ts'
+import type { Layout, LayoutOp } from '../board/layout.ts'
 import type { ItemHistoryAnswer, NavigateAnswer, NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
 import { setLanguage } from '../shared/i18n/index.ts'
 import { createPanelAvatarCache } from './avatars.ts'
+import { createBoardEdit } from './board-edit.ts'
 import {
   createUiStorage, initialState, parseSettings, reduce, screenLanguage, type PanelEvent,
   type PanelSettings, type PanelState,
 } from './store.ts'
+import { editContextOf } from './views/board-model.ts'
 import { createDecisions } from './views/decisions.ts'
 import { createHeader } from './views/header.ts'
 import { createScoreboard } from './views/scoreboard.ts'
@@ -67,6 +70,13 @@ export function bootPanel(env: PanelEnv): Panel {
     toggleSecondaryEdges: () => dispatch({ type: 'secondaryEdges.toggled' }),
     selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
     navigate: (target) => void worker.navigate(target).catch(() => undefined),
+    editing: {
+      toggle: () => dispatch({ type: 'editing.toggled' }),
+      edit: (op) => worker.edit(op),
+      undo: () => worker.undo(),
+      openSheet: (sheet) => dispatch({ type: 'sheet.opened', sheet }),
+      closeSheet: () => dispatch({ type: 'sheet.closed' }),
+    },
   }, decisions)
   document.body.append(scoreboard.el, header.el, ...tabPanels.els)
 
@@ -192,10 +202,17 @@ type WorkerLink = Disposable & {
   connect(): Promise<void>
   retryLater(): void
   refresh(): Promise<void>
+  edit(op: LayoutOp): boolean
+  undo(): void
   reportWhenDue(): void
   itemHistory(botId: string, number: number): Promise<ItemHistoryAnswer>
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
+
+/** How a write of the layout went. Null: the worker, or the place among its writes, was not told. */
+type Write = { worker: string | null; rev: number; failed: boolean; seq: number | null }
+
+const NOT_TOLD = { worker: null, rev: -1, failed: false, seq: -1 }
 
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
 
@@ -207,6 +224,11 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   /** A worker that started again counts revs from 1: a rev from before it says nothing. */
   let haveRev: number | null = null
 
+  let refused = false
+  /** The newest write that the worker of the layout told of. An edit is taken before it is written (design 11). */
+  let lastWrite: Write & { seq: number } = NOT_TOLD
+  let toldSinceAsked: Write[] = []
+
   const pullSnapshot = coalesced(async () => {
     const snapshot = snapshotIn(await plugin.request('snapshot.get', haveRev === null ? {} : { haveRev }))
     if (snapshot === null) return
@@ -214,10 +236,83 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     dispatch({ type: 'snapshot.received', snapshot, at: env.now() })
   })
 
-  const pullLayout = coalesced(async () => {
-    const layout = (await plugin.request('layout.get')) as unknown as Layout
-    dispatch({ type: 'layout.received', layout })
+  const edits = createBoardEdit({
+    get: readLayout,
+    apply: async (baseRev, op) => layoutIn(await plugin.request('layout.apply', { baseRev, op })),
+    context() {
+      const { snapshot } = state()
+      return snapshot === null ? null : editContextOf(snapshot, env.now())
+    },
+    changed(layout, undoable) {
+      if (undoable !== state().undoable) dispatch({ type: 'undo.changed', undoable })
+      dispatch({ type: 'layout.received', layout })
+    },
+    saved() {
+      refused = false
+      tellSaveFailed()
+    },
+    failed(error) {
+      refused = true
+      tellSaveFailed()
+      if (isUnreachable(error)) lost()
+    },
+    readFailed: layoutUnread,
   })
+  const pullLayout = coalesced(edits.pull)
+
+  function tellSaveFailed() {
+    const failed = refused || lastWrite.failed
+    if (failed !== state().saveFailed) dispatch({ type: 'save.changed', failed })
+  }
+
+  function isOfOtherWorker({ worker }: Write): boolean {
+    return worker !== null && lastWrite.worker !== null && worker !== lastWrite.worker
+  }
+
+  function keepNewest(write: Write) {
+    if (isOfOtherWorker(write)) return
+    const { worker, rev, failed, seq } = write
+    if (seq === null ? rev < lastWrite.rev : seq <= lastWrite.seq) return
+    lastWrite = { worker: worker ?? lastWrite.worker, rev, failed, seq: seq ?? lastWrite.seq }
+  }
+
+  function heardOfWrite(write: Write) {
+    toldSinceAsked.push(write)
+    const other = isOfOtherWorker(write)
+    keepNewest(write)
+    tellSaveFailed()
+    // Another worker is one that is gone, or one that started again: what is read tells which.
+    if (other || write.rev > (state().layout?.rev ?? write.rev)) void pullOrReconnect(pullLayout, layoutUnread)
+  }
+
+  /** What is answered is of the worker of now, unless one that the panel did not know yet told of a write meanwhile. */
+  async function readLayout(): Promise<Layout> {
+    for (;;) {
+      const known = lastWrite.worker
+      const told: Write[] = (toldSinceAsked = [])
+      const { saveState, ...layout } = (await plugin.request('layout.get')) as unknown as LayoutAnswer
+      if (saveState === undefined) {
+        if (told.length === 0) forgetFailure(layout.rev)
+      } else {
+        if (told.some(({ worker }) => worker !== null && worker !== known && worker !== saveState.worker)) continue
+        if (saveState.worker !== lastWrite.worker || saveState.seq >= lastWrite.seq) lastWrite = saveState
+      }
+      told.forEach(keepNewest)
+      tellSaveFailed()
+      return layout
+    }
+  }
+
+  /** A worker that does not answer how its last write went tells again of a failed one before it answers. */
+  function forgetFailure(readRev: number) {
+    if (readRev < lastWrite.rev) lastWrite = { ...lastWrite, rev: readRev, failed: false }
+    else if (connecting) lastWrite = { ...lastWrite, failed: false }
+  }
+
+  function layoutUnread(error: unknown) {
+    if (isUnreachable(error)) lost()
+    else retryLater()
+  }
 
   let connecting = false
   let retryAfterConnecting = false
@@ -259,9 +354,17 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
 
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
-  onPost('layout.changed', () =>
-    void pullOrReconnect(pullLayout, (error) => (isUnreachable(error) ? lost() : retryLater())),
-  )
+  onPost('layout.changed', (payload) => {
+    const { rev, saveFailed, saveSeq, saveWorker } = (payload ?? {}) as Record<string, unknown>
+    if (typeof rev === 'number' && typeof saveFailed === 'number') {
+      heardOfWrite({
+        worker: typeof saveWorker === 'string' ? saveWorker : null,
+        rev,
+        failed: saveFailed !== 0,
+        seq: typeof saveSeq === 'number' ? saveSeq : null,
+      })
+    } else void pullOrReconnect(pullLayout, layoutUnread)
+  })
   onPost('refresh.progress', (payload) => {
     const { done, total } = (payload ?? {}) as Record<string, unknown>
     if (typeof done === 'number' && typeof total === 'number') dispatch({ type: 'progress', done, total })
@@ -281,6 +384,8 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
         if (isUnreachable(error)) lost()
       }
     },
+    edit: edits.edit,
+    undo: edits.undo,
     reportWhenDue() {
       const now = env.now()
       if (now - reportedAt < REPORT_MS) return
@@ -327,6 +432,12 @@ function historyIn(answer: unknown): ItemHistoryAnswer {
   const history = answer as ItemHistoryAnswer | null
   if (!Array.isArray(history?.events)) throw new Error('item.history answered without events')
   return history
+}
+
+function layoutIn(answer: unknown): Layout {
+  const { layout } = (answer ?? {}) as { layout?: Layout }
+  if (typeof layout !== 'object' || layout === null) throw new Error('layout.apply answered without a layout')
+  return layout
 }
 
 const UNREACHABLE_CODES = ['unavailable', 'timeout', 'unknown_method']

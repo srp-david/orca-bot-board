@@ -1,9 +1,10 @@
 // The plugin's worker. Orca calls activate(orca) once when the worker starts.
 // It only wires modules together (docs/design.md 4.1).
+import { randomUUID } from 'node:crypto'
 import type { Disposable, OrcaWorkerApi, PluginEventName } from 'orca/worker'
 import { createAvatarsStore, type AvatarsStore } from './avatars.ts'
 import { parseLayoutApplyInput } from './board/layout.ts'
-import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
+import { createLayoutStore, type LayoutAnswer, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { parseBotItemShow, type RawBotItemShow } from './model/guards.ts'
 import { itemHistoryOf } from './model/history.ts'
@@ -20,6 +21,7 @@ import { handleAvatarGet, handleItemHistory, handleLayoutGet, handleNavigate, ha
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
+import { inferredGraphOf } from './shared/auto-layout.ts'
 import { setLanguage } from './shared/i18n/index.ts'
 import { createStatusBar } from './status-bar.ts'
 
@@ -68,11 +70,8 @@ export function setWorkerDeps(next: Partial<WorkerDeps> | null): void {
 }
 
 const snapshotLayoutContext = (snapshot: Snapshot): StoreContext => {
-  const { edges } = snapshot.graph
-  const ids = snapshot.bots.map((b) => b.id)
-  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
-  for (const e of edges) if (e.primary) parent[e.to] = e.from
-  return { knownBotIds: ids, graph: { bots: ids, parent, edges } }
+  const graph = inferredGraphOf(snapshot)
+  return { knownBotIds: graph.bots, graph }
 }
 
 /** What one activation owns; deactivate closes it. */
@@ -119,7 +118,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const { clock, reader: makeReader, loadDemo, locale, platform, relationsSource, avatars: makeAvatars = createAvatarsStore } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
-  const post = (event: WorkerPost, payload: Record<string, number>) => orca.panels.post(event, toJson(payload))
+  const workerId = randomUUID()
+  const post = (event: WorkerPost, payload: Record<string, number | string>) => orca.panels.post(event, toJson(payload))
 
   const refuseWhileStopping = (): void => {
     if (current.stopping) throw workerError('unavailable', 'unavailable: worker is shutting down')
@@ -131,11 +131,20 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
+  const unsubscribeSaves = store.onSaveState(({ rev, failed, seq }) => {
+    if (current.stopping) return
+    post('layout.changed', { rev, saveFailed: failed ? 1 : 0, saveSeq: seq, saveWorker: workerId })
+  })
+  own({ dispose: unsubscribeSaves })
 
   own(
     orca.panels.handle('layout.get', async (input) => {
       refuseWhileStopping()
-      return await handleLayoutGet(input, { load: () => store.load() })
+      const layout = await handleLayoutGet(input, { load: () => store.load() })
+      // A worker that stops tells no panel how its last write went, so it must not answer as if all went well.
+      refuseWhileStopping()
+      const last = store.lastSave() ?? { seq: 0, rev: layout.rev, failed: false }
+      return toJson<LayoutAnswer>({ ...layout, saveState: { worker: workerId, ...last } })
     }),
   )
 

@@ -1,6 +1,8 @@
 // What the board shows of a snapshot, before any element (docs/design.md 3.3, 6.5).
 import { createEmptyLayout, resolveBoard, type BoardView, type Layout } from '../../board/layout.ts'
 import type { Agent, Automation, Bot, Item, Signal, Snapshot } from '../../protocol.ts'
+import { inferredGraphOf } from '../../shared/auto-layout.ts'
+import type { EditContext } from '../board-edit.ts'
 import type { BoardFilter } from '../store.ts'
 
 /** What a bot is in, the first that fits (design 3.3). */
@@ -86,12 +88,13 @@ export function rememberLast<A extends readonly unknown[], R>(compute: (...args:
   }
 }
 
-/** The worker resolves edits over the same graph (snapshotLayoutContext in worker.ts). */
-export function boardViewOf({ bots, graph, builtAt }: Snapshot, layout: Layout | null): BoardView {
-  const ids = bots.map((b) => b.id)
-  const parent: Record<string, string | null> = Object.fromEntries(ids.map((id) => [id, null]))
-  for (const e of graph.edges) if (e.primary) parent[e.to] = e.from
-  return resolveBoard({ bots: ids, parent, edges: graph.edges }, layout ?? createEmptyLayout(), builtAt)
+export function boardViewOf(snapshot: Snapshot, layout: Layout | null): BoardView {
+  return resolveBoard(inferredGraphOf(snapshot), layout ?? createEmptyLayout(), snapshot.builtAt)
+}
+
+export function editContextOf(snapshot: Snapshot, now: number): EditContext {
+  const graph = inferredGraphOf(snapshot)
+  return { knownBotIds: graph.bots, graph, now }
 }
 
 export function itemsReadAt(snapshot: Snapshot): number | null {
