@@ -6,7 +6,7 @@ import { LAYOUT_BACKUP_KEY, LAYOUT_STORAGE_KEY } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
 import { agentKey, build, resolveHandles } from './model/snapshot.ts'
-import type { Snapshot } from './protocol.ts'
+import type { ItemHistoryAnswer, Snapshot } from './protocol.ts'
 import type { Query } from './reader/allowlist.ts'
 import * as main from './worker'
 import { createFakeClock, MINUTE, SECOND } from '../test/schedule-fakes.ts'
@@ -475,7 +475,7 @@ async function mountLive(results: Record<string, unknown>, avatars: main.WorkerD
   await readEverything(worker, clock)
   const { snapshot } = (await worker.request('snapshot.get')) as { snapshot: Snapshot }
   const listed = navigationCalls(host).length
-  return { worker, host, snapshot, worktrees, newCalls: () => navigationCalls(host).slice(listed) }
+  return { worker, host, snapshot, worktrees, clock, reader, newCalls: () => navigationCalls(host).slice(listed) }
 }
 
 test('#13 AC-3, AC-5: navigate opens the home of a bot through allowed host calls only, refused by none', async () => {
@@ -594,6 +594,42 @@ test('#16 AC-5: avatar.get takes at most 8 keys of known shape, and in demo mode
     ]
     for (const input of rejected) await assert.rejects(worker.request('avatar.get', input as never), isInvalidParams)
     assert.deepEqual([avatars.synced, avatars.asked], [[], []])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#9 AC-4: item.history reads one item only when asked, and refuses an item of another bot', async () => {
+  const { worker, host, snapshot, clock, reader } = await mountLive({})
+  try {
+    const shows = () => reader.calls.filter((c) => c.query.kind === 'bot.item.show').map((c) => c.query)
+    assert.deepEqual(shows(), [])
+    await clock.advance(10 * MINUTE + 15 * SECOND)
+    const [first, second] = snapshot.bots
+    const answer = (await worker.request('item.history', { botId: first.id, number: 1 })) as ItemHistoryAnswer
+    assert.deepEqual(answer.events.map((e) => [e.id, e.kind, e.actor]), [['ev_1_1', 'made', first.name], ['ev_1_2', 'status', first.name]])
+    assert.equal(answer.more, false)
+    assert.deepEqual(shows(), [{ kind: 'bot.item.show', item: '1' }])
+    await assert.rejects(worker.request('item.history', { botId: second.id, number: 1 }), isInvalidParams)
+    assert.deepEqual([worker.refusals, host.refusals], [[], []])
+  } finally {
+    await worker.deactivate()
+  }
+})
+
+test('#9 AC-4: in demo mode item.history answers from the demo without reading, and bad input is invalid_params', async () => {
+  fresh()
+  const worker = await mountWorker(main, { host: mockHost({ settings: { demoData: true } }) })
+  try {
+    const botId = rawInputFromFixture(hub as DemoFixture).bots!.data!.bots[0].id
+    const answer = (await worker.request('item.history', { botId, number: 1 })) as ItemHistoryAnswer
+    assert.deepEqual(answer.events.map((e) => e.id), ['ev_1_1', 'ev_1_2'])
+    assert.deepEqual(await worker.request('item.history', { botId, number: 2 }), { events: [], more: false })
+    for (const input of [{}, { botId, number: 0 }, { botId: 'hub', number: 1 }, { botId, number: 1, extra: 1 }]) {
+      await assert.rejects(worker.request('item.history', input as never), isInvalidParams)
+    }
+    assert.deepEqual(dataReads(), [])
+    assert.deepEqual(worker.refusals, [])
   } finally {
     await worker.deactivate()
   }

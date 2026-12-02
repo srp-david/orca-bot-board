@@ -39,6 +39,12 @@ export type Scheduler = {
   setSettings(settings: SchedulerSettings): void
   refreshNow(): RefreshOutcome
   notifyEvent(kind: SchedulerEvent): void
+  /**
+   * One read the person asked for (design 8.4), outside the turns: it takes a token and its place in
+   * the window and the lane as every read does. Null, with nothing read, when there is no token or
+   * room now, or nothing is read at all.
+   */
+  readNow(query: Query): Promise<Result | null>
   stop(): Promise<void>
   onRaw(cb: (read: RawRead) => void): void
 }
@@ -221,14 +227,17 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
     return run
   }
 
-  async function read(query: Query, planned: number): Promise<void> {
-    let result: Result
+  async function readOut(query: Query): Promise<Result> {
     started.push(clock.now())
     try {
-      result = await reader.read(query)
+      return await reader.read(query)
     } catch {
-      result = { ok: false, error: { code: 'cli_error', message: 'read failed' } }
+      return { ok: false, error: { code: 'cli_error', message: 'read failed' } }
     }
+  }
+
+  async function read(query: Query, planned: number): Promise<void> {
+    const result = await readOut(query)
     const at = clock.now()
     const key = keyOf(query)
     lastRead.set(key, ++reads)
@@ -465,6 +474,11 @@ export function createScheduler(deps: SchedulerDeps): Scheduler {
       }).catch(() => undefined)
       wake()
       return { started: true }
+    },
+    async readNow(query) {
+      const mayReadNow = () => mayRead() && msUntilRoom() === 0 && bucket().available() > 0
+      if (!mayReadNow()) return null
+      return await exclusive(async () => (mayReadNow() && bucket().tryTake() ? await readOut(query) : null))
     },
     notifyEvent() {
       worktreeSoon = true

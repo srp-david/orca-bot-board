@@ -4,7 +4,7 @@ import type { Layout } from '../src/board/layout.ts'
 import { rawInputFromFixture, type DemoFixture } from '../src/model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
 import { agentKey, build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
-import type { Snapshot } from '../src/protocol.ts'
+import type { ItemHistoryAnswer, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
 import { createFakeClock, MINUTE, SECOND, type FakeClock } from './schedule-fakes.ts'
@@ -1563,3 +1563,165 @@ for (const what of ['sync', 'get'] as const) {
     assert.equal(m.host.registered(), 0)
   })
 }
+
+const HUB_BOT = HUB_IDS[0]!
+const asksHistory = (m: Mounted, input: unknown = { botId: HUB_BOT, number: 1 }) => m.host.request('item.history', input) as Promise<ItemHistoryAnswer>
+const shows = (m: Mounted) => m.reader.calls.filter((c) => c.query.kind === 'bot.item.show')
+const HUB_HISTORY: ItemHistoryAnswer = {
+  events: [
+    { id: 'ev_1_1', at: 1790841300000, kind: 'made', actor: 'hub', text: '배포 창 일정 확정' },
+    { id: 'ev_1_2', at: 1790842500000, kind: 'status', actor: 'hub', text: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?' },
+  ],
+  more: false,
+  questionEventId: 'ev_1_2',
+  questionText: '모든 사전 점검이 끝났습니다. 배포 시간대를 결정해 주세요.\n배포 창을 언제로 잡을까요?',
+}
+
+test('#9 AC-4: bot item show is read only when asked for, once each time, and the panel gets the history', async () => {
+  const m = await mount()
+  await visibleFor(m, 5 * MINUTE)
+  await m.host.request('refresh.now')
+  await m.host.command('refresh')
+  await m.clock.advance(20 * SECOND)
+  assert.deepEqual(shows(m), [], 'opening, polling and refreshing never read an item')
+  await m.host.request('presence.report', { panelId: 'frame-1' })
+  assert.deepEqual(await asksHistory(m), HUB_HISTORY)
+  assert.deepEqual(shows(m).map((c) => c.query), [{ kind: 'bot.item.show', item: '1' }])
+  const snapshot = await snapshotOf(m)
+  assert.equal(snapshot.sources.find((s) => s.source === 'itemDetails')?.lastOkAt, null, 'what was asked for is not a part of the board')
+})
+
+test('#9 AC-4: without a token left nothing is read, and asking again later reads', async () => {
+  const m = await mount()
+  await visibleFor(m, MINUTE)
+  let refused: unknown
+  for (let i = 0; i < 40 && refused === undefined; i++) await asksHistory(m).catch((error: unknown) => (refused = error))
+  assert.ok(isCode('unavailable')(refused))
+  const before = shows(m).length
+  await assert.rejects(asksHistory(m), isCode('unavailable'))
+  assert.equal(shows(m).length, before)
+  await m.clock.advance(6 * SECOND)
+  assert.deepEqual(await asksHistory(m), HUB_HISTORY)
+})
+
+test('#9 AC-4: a read that fails, or an output that is no item, is unavailable; asking again reads again', async () => {
+  const broken = structuredClone(hubFixture)
+  broken.responses['bot item show 2 --json'] = { ok: true, result: { item: null, events: [] } }
+  const m = await mount({ fixture: broken })
+  await visibleFor(m, 10 * MINUTE)
+  m.reader.failAll(true)
+  await assert.rejects(asksHistory(m), isCode('unavailable'))
+  m.reader.failAll(false)
+  await assert.rejects(asksHistory(m, { botId: HUB_IDS[1]!, number: 2 }), isCode('unavailable'))
+  assert.deepEqual(await asksHistory(m), HUB_HISTORY)
+  assert.equal(shows(m).length, 3)
+})
+
+test('#9 AC-4: an item of another bot, or of nobody, is not told', async () => {
+  const orphan = structuredClone(hubFixture)
+  const shown = orphan.responses['bot item show 3 --json'] as { result: { item: { owner: unknown } } }
+  shown.result.item.owner = null
+  const m = await mount({ fixture: orphan })
+  await visibleFor(m, 10 * MINUTE)
+  await assert.rejects(asksHistory(m, { botId: HUB_IDS[1]!, number: 1 }), isCode('invalid_params'))
+  await assert.rejects(asksHistory(m, { botId: HUB_IDS[2]!, number: 3 }), isCode('invalid_params'))
+})
+
+test('#9 AC-4: bad input is invalid_params and reads nothing', async () => {
+  const m = await mount()
+  await visibleFor(m, 10 * MINUTE)
+  const bad: unknown[] = [
+    undefined, {}, { botId: 'hub', number: 1 }, { botId: HUB_BOT, number: 0 }, { botId: HUB_BOT, number: 1, extra: 1 },
+    { botId: HUB_BOT, number: 1_000_000_000 },
+  ]
+  for (const input of bad) await assert.rejects(m.host.request('item.history', input), isCode('invalid_params'), JSON.stringify(input))
+  assert.deepEqual(shows(m), [])
+})
+
+test('#9 AC-4: in demo mode the demo answers, and nothing is read', async () => {
+  const m = await mount({ settings: { demoData: true } })
+  assert.deepEqual(await asksHistory(m), HUB_HISTORY)
+  const none = { events: [], more: false }
+  assert.deepEqual(await asksHistory(m, { botId: HUB_IDS[1]!, number: 1 }), none, 'the item of another bot')
+  assert.deepEqual(await asksHistory(m, { botId: HUB_BOT, number: 999 }), none, 'not in the demo')
+  await assert.rejects(asksHistory(m, { botId: HUB_BOT, number: 0 }), isCode('invalid_params'))
+  assert.deepEqual(m.reader.calls, [])
+})
+
+test('#9 AC-4: demo data that cannot be loaded is unavailable, and asked for again the next time', async () => {
+  let failing = true
+  const m = await mount({
+    settings: { demoData: true },
+    loadDemo: async () => {
+      if (failing) throw new Error('/demo/hub is broken')
+      return structuredClone(hubFixture)
+    },
+  })
+  await assert.rejects(asksHistory(m), isCode('unavailable'))
+  failing = false
+  assert.equal((await asksHistory(m)).questionText, HUB_HISTORY.questionText)
+  assert.deepEqual(m.reader.calls, [])
+})
+
+test('#9 AC-4: before the settings were read nothing is read: they may say to read nothing', async () => {
+  const { prepare } = failingSettings()
+  const m = await mount({ prepare })
+  await assert.rejects(asksHistory(m), isCode('unavailable'))
+  assert.deepEqual(m.reader.calls, [])
+})
+
+async function untilRead(m: Mounted) {
+  for (let i = 0; i < 60 && shows(m).length === 0; i++) await m.clock.advance(SECOND)
+  assert.equal(shows(m).length, 1)
+}
+
+test('#9 AC-4: a real answer that comes back while the demo shows is dropped', async () => {
+  const m = await mount({ delayMs: 5 * SECOND })
+  await visibleFor(m, 2 * MINUTE)
+  const dropped = assert.rejects(asksHistory(m), isCode('unavailable'))
+  await untilRead(m)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(5 * SECOND)
+  await dropped
+})
+
+test('#9 AC-4: deactivate waits for a history on its way, and refuses new asks', async () => {
+  const m = await mount({ delayMs: 5 * SECOND })
+  await visibleFor(m, 2 * MINUTE)
+  const asking = asksHistory(m)
+  let answered = false
+  void asking.finally(() => (answered = true)).catch(() => undefined)
+  await untilRead(m)
+  let stopped = false
+  const stopping = deactivate().then(() => (stopped = true))
+  await m.clock.advance(SECOND)
+  assert.deepEqual([answered, stopped], [false, false])
+  await assert.rejects(asksHistory(m), isCode('unavailable'))
+  await m.clock.advance(MINUTE)
+  await stopping
+  assert.deepEqual(await asking, HUB_HISTORY)
+  assert.equal(m.host.registered(), 0)
+})
+
+test('#9 AC-4: deactivate waits for demo data on its way', async () => {
+  let loads = 0
+  const held = Promise.withResolvers<void>()
+  letGo = () => held.resolve()
+  const m = await mount({
+    settings: { demoData: true },
+    loadDemo: async () => {
+      if (loads++ === 0) throw new Error('not yet')
+      await held.promise
+      return structuredClone(hubFixture)
+    },
+  })
+  const asking = asksHistory(m)
+  await m.clock.advance(0)
+  let stopped = false
+  const stopping = deactivate().then(() => (stopped = true))
+  await m.clock.advance(MINUTE)
+  assert.equal(stopped, false)
+  held.resolve()
+  await stopping
+  assert.equal((await asking).questionText, HUB_HISTORY.questionText)
+})

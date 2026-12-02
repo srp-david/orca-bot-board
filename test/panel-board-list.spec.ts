@@ -5,7 +5,7 @@ import { initialState, reduce, type BoardFilter, type PanelEvent, type PanelStat
 import { createTabPanels } from '../src/panel/views/tab-panels.ts'
 import type { Agent, Automation, Bot, NavigateTarget, Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
-import { FakeDocument, asDocument, asFake, demoBoard } from './panel-fakes.ts'
+import { FakeDocument, asDocument, asFake, demoBoard, noDecisions } from './panel-fakes.ts'
 
 afterEach(() => setLanguage('ko'))
 
@@ -30,7 +30,7 @@ function openList(snapshot: Snapshot, ...events: PanelEvent[]) {
     toggleSecondaryEdges: () => dispatch({ type: 'secondaryEdges.toggled' }),
     selectBot: (botId) => dispatch({ type: 'bot.selected', botId }),
     navigate: (target) => void targets.push(target),
-  })
+  }, noDecisions(document))
   document.body.append(...panels.els.map(asFake))
   panels.update(state, snapshot.builtAt)
   const root = document.body

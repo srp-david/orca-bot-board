@@ -5,16 +5,18 @@ import { createAvatarsStore, type AvatarsStore } from './avatars.ts'
 import { parseLayoutApplyInput } from './board/layout.ts'
 import { createLayoutStore, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
+import { parseBotItemShow, type RawBotItemShow } from './model/guards.ts'
+import { itemHistoryOf } from './model/history.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from './model/relations.ts'
 import { createRelationsStore } from './model/relations-store.ts'
 import { build, resolveHandles, type RawInput, type Relations } from './model/snapshot.ts'
 import { createNavigator } from './navigate.ts'
 import { createPanelToggle, type PanelToggle } from './open-panel.ts'
-import type { Snapshot } from './protocol.ts'
+import type { ItemHistoryAnswer, Snapshot } from './protocol.ts'
 import { createRawCollector, createRelationMail, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
-import { handleAvatarGet, handleLayoutGet, handleNavigate, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
+import { handleAvatarGet, handleItemHistory, handleLayoutGet, handleNavigate, handlePresenceReport, handleRefreshNow, handleSnapshotGet, toJson, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { DEFAULT_SETTINGS, resolveLanguage, watchSettings, type WorkerSettings } from './settings.ts'
@@ -271,6 +273,29 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     return Object.fromEntries(keys.map((key) => [key, null]))
   }
 
+  const demoShow = async (number: number): Promise<RawBotItemShow | null> => {
+    const fixture = demo ?? (await loadDemo().catch(() => null))
+    if (fixture === null || !settings.demoData) throw workerError('unavailable', 'unavailable: demo data could not be read')
+    const parsed = parseBotItemShow(fixture.responses[`bot item show ${number} --json`])
+    return parsed.ok ? parsed.value : null
+  }
+  const liveShow = async (number: number): Promise<RawBotItemShow> => {
+    const result = (await scheduler?.readNow({ kind: 'bot.item.show', item: String(number) })) ?? null
+    const parsed = result?.ok ? parseBotItemShow(result.data) : null
+    if (!parsed?.ok || settings.demoData) throw workerError('unavailable', 'unavailable: the item could not be read now')
+    return parsed.value
+  }
+  const historyOf = async (botId: string, number: number): Promise<ItemHistoryAnswer> => {
+    const ofDemo = settings.demoData
+    const show = await (ofDemo ? demoShow(number) : liveShow(number))
+    if (show?.item.owner?.botId !== botId) {
+      if (ofDemo) return { events: [], more: false }
+      throw workerError('invalid_params', 'invalid_params: the item is not of this bot')
+    }
+    return itemHistoryOf(show, new Map(snapshot.bots.map((b) => [b.id, b.name])))
+  }
+  const historiesOnTheirWay = new Set<Promise<unknown>>()
+
   const startReading = () => {
     scheduler = createScheduler({
       clock,
@@ -375,6 +400,14 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       return await handleAvatarGet(input, { get: picturesOf })
     }),
   )
+  own(
+    orca.panels.handle('item.history', async (input) => {
+      refuseWhileStopping()
+      const answering = handleItemHistory(input, { history: historyOf })
+      historiesOnTheirWay.add(answering)
+      return await answering.finally(() => historiesOnTheirWay.delete(answering))
+    }),
+  )
 
   const panel: PanelToggle = createPanelToggle({
     visible: () => presence.state() === 'visible',
@@ -412,6 +445,7 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       await relating
       await syncing
       await Promise.allSettled(picturesOnTheirWay)
+      await Promise.allSettled(historiesOnTheirWay)
       await statusBar.show(snapshot)
     },
   })

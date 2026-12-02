@@ -2,8 +2,8 @@
 // and answers with plain JSON. A bad input is `invalid_params`, and nothing has happened by then.
 import { isAvatarKey } from './avatars.ts'
 import { isValidBotId, type Layout } from './board/layout.ts'
-import type { How, NavigateTarget } from './navigate.ts'
-import type { Snapshot } from './protocol.ts'
+import type { How } from './navigate.ts'
+import type { ItemHistoryAnswer, NavigateTarget, Snapshot } from './protocol.ts'
 import type { RefreshOutcome } from './schedule/scheduler.ts'
 
 export type WorkerErrorCode = 'invalid_params' | 'unavailable' | 'conflict'
@@ -141,4 +141,25 @@ export async function handleAvatarGet(input: unknown, deps: AvatarGetDeps): Prom
     size += added
   }
   return toJson({ avatars })
+}
+
+const MAX_ITEM_NUMBER = 999_999_999
+
+export type ItemHistoryDeps = { history(botId: string, number: number): Promise<ItemHistoryAnswer> }
+
+/**
+ * `item.history { botId, number }` → one item's history. The oldest events that do not fit are left out,
+ * then all that is said of the question: an id that was cut could name another question.
+ */
+export async function handleItemHistory(input: unknown, deps: ItemHistoryDeps): Promise<ItemHistoryAnswer> {
+  const { botId, number } = fieldsOf(input, ['botId', 'number'], false)
+  if (typeof botId !== 'string' || !isValidBotId(botId)) throw invalid('botId is not a bot id')
+  if (!(typeof number === 'number' && Number.isSafeInteger(number) && number >= 1 && number <= MAX_ITEM_NUMBER)) {
+    throw invalid('number is not a whole number of 1 to 999999999')
+  }
+  let answer = await deps.history(botId, number)
+  const fits = () => new TextEncoder().encode(JSON.stringify(answer)).length <= MAX_ANSWER_BYTES
+  while (answer.events.length > 0 && !fits()) answer = { ...answer, events: answer.events.slice(1), more: true }
+  if (!fits()) answer = { events: [], more: answer.more }
+  return toJson(answer)
 }
