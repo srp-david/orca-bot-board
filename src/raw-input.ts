@@ -63,7 +63,6 @@ export type RawCollector = {
 
 export function createRawCollector(): RawCollector {
   const raw: RawInput = {}
-  /** Each bot's chat count in the last bot list. */
   const chatCount = new Map<string, number | null>()
   const chatsMoved = new Set<string>()
 
@@ -120,7 +119,6 @@ export function createRawCollector(): RawCollector {
 /** The mail that is relation evidence (design 6.2). */
 const RELATION_MAIL: readonly string[] = ['handoff', 'status', 'question']
 
-/** How much mail waits at most; the lowest sequences go first. */
 export const WAITING_MAIL_MAX = 500
 
 export type RelationMail = {
@@ -140,12 +138,9 @@ export type RelationMail = {
  * of chats were tried, well or not. Whoever is still unknown then is not waited for any more.
  */
 export function createRelationMail(collector: RawCollector): RelationMail {
-  /** Numbers the reads, so one can be told to be after another. */
   let reads = 0
   let countedUpTo = -1
-  /** Bots whose chats are to be tried, by the bot list that first showed it. */
   const chatsDue = new Map<string, number>()
-  /** Mail not counted yet, by sequence; `listed` is the first good bot list after it came. */
   const waiting = new Map<number, { message: RawInboxMessage; listed: number | null }>()
 
   const bySequence = (a: { sequence: number }, b: { sequence: number }) => a.sequence - b.sequence

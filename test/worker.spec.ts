@@ -22,7 +22,6 @@ type MountOptions = {
   fixture?: Fixture
   relations?: RelationsSource | 'store'
   loadDemo?: () => Promise<DemoFixture>
-  /** What to change about the host before the worker starts on it. */
   prepare?: (host: FakeOrca) => void
 }
 
@@ -212,7 +211,6 @@ test('AC-4: turning demoData on stops reading and shows the demo; off reads agai
   assert.ok(dataReads(m).length > readsBefore, 'reading again')
 })
 
-/** Makes `settings.get` fail while `failing` is on, and notes when it was asked, in seconds. */
 function failingSettings(failing = true) {
   const state = { failing, askedAt: [] as number[] }
   const prepare = (host: FakeOrca) => {
@@ -313,7 +311,6 @@ test('AC-8: deactivate while the settings are unread leaves no timer and asks no
   assert.deepEqual(state.askedAt, [0])
 })
 
-/** Holds back each answer of `settings.get`, read when it was asked, until the test lets it go. */
 function heldSettings(holding = true) {
   const state = { holding, held: [] as (() => void)[], host: undefined as FakeOrca | undefined }
   const prepare = (host: FakeOrca) => {
@@ -405,7 +402,6 @@ test('AC-4: settings changed while the first demo data loads are followed', asyn
   assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: 'visible' })
 })
 
-/** Live data on the board, then demo data turned on with a loader the test answers. */
 async function turnToDemo() {
   const loads: PromiseWithResolvers<DemoFixture>[] = []
   letGo = () => loads.forEach((load) => load.reject(new Error('let go')))
@@ -657,7 +653,6 @@ test('AC-6: a bot that joins holds relations back until its chats were read; its
 
 type Mail = { id: string; sequence: number; type: string; from_handle: string; to_handle: string }
 
-/** The hub demo, with a bot list, mail and chats the test changes as it goes. */
 function movingHub() {
   const fixture = structuredClone(hubFixture)
   const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string; chats: { count: number } }[] } }
@@ -678,7 +673,6 @@ function movingHub() {
 const NOBODYS_CHAT = '00000000-0000-4000-8000-0000000fffff'
 const NOBODY = `orca_session_id:${NOBODYS_CHAT}`
 
-/** Runs until `kind` is read once more. */
 async function untilNext(m: Mounted, kind: string) {
   const count = () => m.reader.calls.filter((c) => c.query.kind === kind).length
   for (const before = count(); count() === before; ) await visibleFor(m, SECOND)

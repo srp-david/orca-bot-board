@@ -53,7 +53,6 @@ export type SettingsWatch = {
   dispose(): void
 }
 
-/** Until the settings were read once, they are asked for again after this long, then twice as long. */
 const RETRY_FIRST_MS = 5_000
 const RETRY_MAX_MS = 60_000
 

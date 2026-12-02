@@ -80,7 +80,6 @@ type WorkerPost = 'layout.changed' | 'refresh.progress' | 'snapshot.changed'
 
 type Running = {
   relations: RelationsSource | null
-  /** Stops reading and waits for everything going on. */
   stop(): Promise<void>
 }
 
@@ -152,7 +151,6 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     }),
   )
 
-  // Watched before the first read, so no change is missed while it is on its way.
   const watch = watchSettings(orca.settings, clock, (message) => orca.log(message))
   own(watch)
   const firstSettings = await watch.first()
