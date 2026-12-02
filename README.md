@@ -28,6 +28,37 @@ Orca가 설치할 때 물어보는 권한은 여섯 가지입니다.
 - `trusted-worker`라서 worker는 사용자 계정 권한으로 도는 Node 프로세스입니다. 아래의 `orca` 읽기 명령과 아바타 그림 읽기에 씁니다.
 - `host.call`로 부르는 이름이 허용 목록 밖에 있으면 `test/host-calls.spec.ts`가 실패합니다.
 
+## 읽는 것과 하지 않는 것
+
+데이터는 `orca` CLI의 읽기 명령으로만 읽습니다. 실행하는 명령은 아래 11개뿐이고 [src/reader/allowlist.ts](src/reader/allowlist.ts)에 모양째로 적혀 있습니다. 앞의 아홉은 데이터 읽기, 뒤의 둘은 상태바를 눌러 자기 패널을 여는 화면 이동입니다. 여기 없는 모양은 실행 전에 거절합니다.
+
+| 명령 | 읽는 것과 쓰는 때 |
+|---|---|
+| `bot list --json` | 봇 목록 |
+| `bot item list --bot <UUID> [--status <상태>] [--limit <1-100>] [--cursor <커서>] --json` | 봇의 항목 |
+| `bot item show <항목 번호> --json` | 항목 하나의 지난 대화. "지난 대화 보기"를 누를 때만 |
+| `bot work list --bot <UUID> --json` | 봇이 시작한 작업 |
+| `bot chats --bot <UUID> --json` | 봇의 채팅. 메일 주소를 봇으로 풀 때 씀 |
+| `worktree ps --limit <1-500> --json` | 작업공간과 에이전트 상태 |
+| `automations list --json` | 자동화 |
+| `orchestration inbox --limit <1-100> --full --json` | 봇 사이의 최근 메일 |
+| `orchestration worker-list [--limit <1-100>] --json` | 감독 작업자 |
+| `plugin list --json` | 화면 이동: 이 플러그인의 키 찾기 |
+| `plugin open <이 플러그인의 키> --panel board --json` | 화면 이동: 자기 패널 열기 |
+
+- `<상태>`는 `planned`·`in-progress`·`waiting`·`needs-you`·`done`·`canceled` 중 하나, `<항목 번호>`는 1~9자리 숫자입니다. 봇 이름, 메일 내용, 경로는 인자에 들어가지 않습니다.
+- shell 없이 절대 경로와 인자 배열로 한 번에 하나씩 실행합니다.
+
+하지 않는 것:
+
+- 메일을 소비하거나 보내지 않습니다: `orchestration check`, `orchestration send`, `orchestration reply`.
+- 항목을 만들거나 고치지 않습니다: `bot item add`, `bot item set`, `bot item comment`, `bot item done`, `bot item cancel`.
+- 작업자와 자동화를 만들거나 멈추지 않습니다: `orchestration worker-start`, `orchestration worker-stop`, `automations create`, `automations edit`, `automations remove`.
+- 터미널에 입력하지 않습니다: `terminal send`. 권한 확인을 대신 누르지 않습니다.
+- 네트워크 요청을 하지 않고 사용 기록을 모으지 않습니다. 자기 저장소 밖에 파일을 쓰지 않습니다.
+
+`src/`에 쓰기 명령이나 `orca-reader.ts` 밖의 프로세스 실행이 들어가면 `test/write-commands.spec.ts`가 실패합니다.
+
 ## 구조
 
 - `package.json`이 없습니다. 의존성도, 설치 스크립트도, 빌드 단계도 없습니다.

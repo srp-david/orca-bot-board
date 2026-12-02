@@ -2,6 +2,7 @@
 // missing, made up or written differently fails here.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { commandArgs, type Query } from '../src/reader/allowlist.ts'
 import { readRepoFile } from './guards.ts'
 
 type Manifest = { capabilities: { kind: string }[] }
@@ -44,6 +45,54 @@ function permissionProblems(markdown: string): string[] {
   ]
 }
 
+/** A value each query field takes, and how README.md writes it; null is a number, written as its range. */
+const FIELDS: Record<string, { value: string | number; written: string | null }> = {
+  bot: { value: '00000000-0000-4000-8000-000000000001', written: '<UUID>' },
+  status: { value: 'needs-you', written: '<상태>' },
+  limit: { value: 7, written: null },
+  cursor: { value: 'c:42', written: '<커서>' },
+  item: { value: '42', written: '<항목 번호>' },
+  key: { value: 'local.bot-board', written: '<이 플러그인의 키>' },
+}
+
+/** Untyped on purpose: the fields come from the text of allowlist.ts. */
+const argsOf = (query: object) => {
+  const result = commandArgs(query as Query)
+  return result.ok ? result.args : null
+}
+
+/** The whole numbers `field` takes, as `<1-100>`; the widest range today ends at 500. */
+function writtenRange(query: object, field: string): string {
+  const taken = Array.from({ length: 2000 }, (_, n) => n).filter((n) => argsOf({ ...query, [field]: n }) !== null)
+  assert.equal(taken.length, taken[taken.length - 1] - taken[0] + 1, `${field} takes a range`)
+  return `<${taken[0]}-${taken[taken.length - 1]}>`
+}
+
+/** A command as README.md writes it, from what commandArgs makes of a query with every field set. */
+function writtenCommand(kind: string, fields: readonly string[]): string {
+  const query = { kind, ...Object.fromEntries(fields.map((f) => [f, FIELDS[f].value])) }
+  const args = argsOf(query)
+  assert.ok(args, `${kind} takes ${fields.join(', ')}`)
+  const words = [...args]
+  for (const field of fields) {
+    const at = words.indexOf(String(FIELDS[field].value))
+    const written = FIELDS[field].written ?? writtenRange(query, field)
+    const isOptional = argsOf({ ...query, [field]: undefined }) !== null
+    words.splice(isOptional ? at - 1 : at, isOptional ? 2 : 1, isOptional ? `[${words[at - 1]} ${written}]` : written)
+  }
+  return words.join(' ')
+}
+
+const queryTypes = [...readRepoFile('src/reader/allowlist.ts').matchAll(/\| \{\s*kind: '([\w.]+)'([^}]*)\}/g)]
+const allowedCommands = queryTypes.map(([, kind, rest]) =>
+  writtenCommand(kind, Array.from(rest.matchAll(/(\w+)\??:/g), ([, field]) => field)),
+)
+
+function commandProblems(markdown: string): string[] {
+  const rows = tableRows(markdown, '| 명령 | 읽는 것과 쓰는 때 |')
+  return differences(rows.map(([command]) => command), allowedCommands.map(code))
+}
+
 /** `markdown` with `from`, which is in it exactly once, replaced. */
 function edited(markdown: string, from: string | RegExp, to: string): string {
   assert.equal(markdown.split(from).length, 2, `${from} is in README.md once`)
@@ -64,4 +113,30 @@ test('a permission left out, made up, written twice or not explained is found', 
   assert.deepEqual(problemsWith('| `agent:read` | a | |\n'), ['empty cell: `agent:read`'])
   assert.deepEqual(problemsWith('| `agent:read` | — | b |\n'), ['empty cell: `agent:read`'])
   assert.deepEqual(problemsWith('| `agent:read` | a |\n'), ['empty cell: `agent:read`'])
+})
+
+test('the README command table is the commands allowlist.ts makes, argument by argument', () => {
+  assert.equal(allowedCommands.length, 11)
+  assert.deepEqual(commandProblems(readme), [])
+})
+
+test('a command left out, made up or written with other arguments is found', () => {
+  const problemsWith = (from: string | RegExp, to: string) => commandProblems(edited(readme, from, to))
+  assert.deepEqual(problemsWith(/^\| `bot chats .*\n/m, ''), ['missing: `bot chats --bot <UUID> --json`'])
+  assert.deepEqual(problemsWith(/^(?=\| `bot chats )/m, '| `bot delete --json` | x |\n'), ['unknown: `bot delete --json`'])
+  assert.deepEqual(problemsWith('--panel board --json`', '--panel other --json`'), [
+    'missing: `plugin open <이 플러그인의 키> --panel board --json`',
+    'unknown: `plugin open <이 플러그인의 키> --panel other --json`',
+  ])
+  const changed: [string, string][] = [
+    [' --full --json`', ' --json`'],
+    ['[--status <상태>]', '--status <상태>'],
+    ['[--cursor <커서>] ', ''],
+    ['bot chats --bot <UUID>', 'bot chats --bot <이름>'],
+    ['bot chats --bot <UUID> --json', 'bot chats --bot <UUID>'],
+    ['worktree ps --limit <1-500>', 'worktree ps --limit <1-501>'],
+    ['worktree ps --limit <1-500>', 'worktree ps [--limit <1-500>]'],
+    ['worker-list [--limit <1-100>]', 'worker-list [--limit <0-100>]'],
+  ]
+  for (const [from, to] of changed) assert.equal(problemsWith(from, to).length, 2, `${from} → ${to}`)
 })
