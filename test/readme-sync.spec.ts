@@ -79,6 +79,8 @@ const WRITTEN: Record<QueryField, string | null> = {
   key: '<이 플러그인의 키>',
 }
 
+const fieldsOf = (query: Query): string[] => Object.keys(query).filter((field) => field !== 'kind')
+
 /** Untyped on purpose: it is also asked about queries with a field left out or out of range. */
 const argsOf = (query: object) => {
   const result = commandArgs(query as Query)
@@ -97,9 +99,8 @@ function writtenCommand(query: Required<Query>): string {
   const args = argsOf(query)
   assert.ok(args, `${query.kind} is allowed`)
   const words = [...args]
-  for (const [field, value] of Object.entries(query)) {
-    if (field === 'kind') continue
-    const at = words.indexOf(String(value))
+  for (const field of fieldsOf(query)) {
+    const at = words.indexOf(String((query as Record<string, unknown>)[field]))
     const written = WRITTEN[field as QueryField] ?? writtenRange(query, field)
     const isOptional = argsOf({ ...query, [field]: undefined }) !== null
     words.splice(isOptional ? at - 1 : at, isOptional ? 2 : 1, isOptional ? `[${words[at - 1]} ${written}]` : written)
@@ -137,9 +138,7 @@ function queryProblems(source: string): string[] {
     if (kind === undefined) notRead.push(`not read: ${entry}`)
     else inShapes.push(kind)
   }
-  const inTable = Object.entries(QUERIES).map(([kind, query]) =>
-    signature(kind, Object.keys(query).filter((field) => field !== 'kind')),
-  )
+  const inTable = Object.values(QUERIES).map((query) => signature(query.kind, fieldsOf(query)))
   return [
     ...notRead,
     ...differences(inTable, inType),
@@ -235,8 +234,21 @@ test('a command left out, made up or written with other arguments is found', () 
   for (const [from, to] of changed) assert.equal(problemsWith(from, to).length, 2, `${from} → ${to}`)
 })
 
+/** What queryProblems reads of allowlist.ts, for QUERIES and in one known way of writing. */
+const sampleSource = [
+  'export type Query =',
+  ...Object.values(QUERIES).map((query) => `  | { ${[`kind: '${query.kind}'`, ...fieldsOf(query).map((f) => `${f}: string`)].join('; ')} }`),
+  '',
+  "export type QueryKind = Query['kind']",
+  'const SHAPES: Shapes = {',
+  ...Object.keys(QUERIES).map((kind) => `  '${kind}': {\n    fields: {},\n  },`),
+  '}',
+  '',
+].join('\n')
+
 test('a command that only allowlist.ts has is found, however it is written there', () => {
-  const problemsWith = (from: string, to: string) => queryProblems(edited(allowlistSource, from, to))
+  assert.deepEqual(queryProblems(sampleSource), [])
+  const problemsWith = (from: string, to: string) => queryProblems(edited(sampleSource, from, to))
   const list = "  | { kind: 'plugin.list' }\n"
   const added: [string, string][] = [
     ["  | { kind: 'bot.extra' }\n", 'bot.extra()'],
@@ -263,7 +275,7 @@ test('a command that only allowlist.ts has is found, however it is written there
 })
 
 test('quotes, spaces and comments in allowlist.ts that change no command are no problem', () => {
-  const problemsWith = (from: string, to: string) => queryProblems(edited(allowlistSource, from, to))
+  const problemsWith = (from: string, to: string) => queryProblems(edited(sampleSource, from, to))
   assert.deepEqual(problemsWith("  | { kind: 'bot.list' }\n", '  | { kind: "bot.list" }\n'), [])
   assert.deepEqual(problemsWith("  | { kind: 'bot.list' }\n", "  | {kind:'bot.list'} // the bots | { kind: 'x' }\n"), [])
   assert.deepEqual(problemsWith("  'bot.list': {", '  "bot.list": {'), [])
