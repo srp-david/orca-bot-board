@@ -1941,3 +1941,84 @@ test('#20: deactivate waits for a notification on its way and saves that it was 
   await m.clock.advance(10 * MINUTE)
   assert.equal(m.host.calls.length, calls)
 })
+
+/** The hub demo where item 2 says in its title that it comes after item 1. */
+function linkedFixture(): Fixture {
+  const fixture = structuredClone(hubFixture)
+  for (const [command, reply] of Object.entries(fixture.responses)) {
+    if (!command.startsWith('bot item list ')) continue
+    const { items } = (reply as { result: { items: { number: number; title: string }[] } }).result
+    for (const item of items) if (item.number === 2) item.title += ' #1'
+  }
+  return fixture
+}
+
+const linksIn = ({ items }: Snapshot) =>
+  items.flatMap((i) => (i.related.length > 0 ? [[i.number, i.related.map((uid) => items.find((o) => o.uid === uid)!.number), Object.values(i.relatedConfidence!)]] : []))
+
+const LINKS = [[1, [2], ['low']], [2, [1], ['low']]]
+
+const linkedMount = (settings: Record<string, unknown>) => {
+  const fixture = linkedFixture()
+  return mount({ settings, fixture, loadDemo: async () => structuredClone(fixture) })
+}
+
+for (const demoData of [true, false]) {
+  const kind = demoData ? 'demo' : 'live'
+
+  test(`#19 AC-1: correlateItems is off unless the setting is true: the ${kind} snapshot has no links`, async () => {
+    for (const correlateItems of [undefined, false, 'true', 1, null]) {
+      const m = await linkedMount({ demoData, ...(correlateItems === undefined ? {} : { correlateItems }) })
+      if (!demoData) await visibleFor(m, 2 * MINUTE)
+      const snapshot = await snapshotOf(m)
+      assert.equal(snapshot.items.length, 7)
+      assert.ok(snapshot.items.every((i) => i.related.length === 0 && !Object.hasOwn(i, 'relatedConfidence')), String(correlateItems))
+      await deactivate()
+    }
+  })
+
+  test(`#19 AC-2: turning correlateItems on and off shows the links of the ${kind} snapshot at once, with nothing read for it and no number changed`, async () => {
+    const m = await linkedMount({ demoData })
+    if (!demoData) await visibleFor(m, 2 * MINUTE)
+    const reads = dataReads(m).length
+    const off = await snapshotOf(m)
+    const change = async (correlateItems: boolean) => {
+      const before = m.host.postsOf('snapshot.changed').length
+      m.host.changeSettings({ correlateItems })
+      await m.clock.advance(0)
+      const { rev, snapshot } = (await m.host.request('snapshot.get')) as { rev: number; snapshot: Snapshot }
+      return { rev, snapshot, posts: m.host.postsOf('snapshot.changed').slice(before) }
+    }
+    const on = await change(true)
+    assert.deepEqual(linksIn(on.snapshot), LINKS)
+    assert.deepEqual([on.rev, on.posts], [off.rev + 1, [{ rev: off.rev + 1 }]])
+    assert.deepEqual([on.snapshot.score, on.snapshot.signals, on.snapshot.bots], [off.score, off.signals, off.bots])
+    assert.deepEqual([(await change(true)).rev, (await change(true)).posts], [on.rev, []])
+    const again = await change(false)
+    assert.deepEqual(again.snapshot.items, off.items)
+    assert.deepEqual(again.posts, [{ rev: on.rev + 1 }])
+    assert.equal(dataReads(m).length, reads)
+  })
+
+  test(`#19: correlateItems on from the start links the ${kind} snapshot, and still does after a later read or another setting`, async () => {
+    const m = await linkedMount({ demoData, correlateItems: true })
+    if (!demoData) await visibleFor(m, 2 * MINUTE)
+    assert.deepEqual(linksIn(await snapshotOf(m)), LINKS)
+    m.host.changeSettings({ staleNeedsYouMinutes: 5 })
+    await m.clock.advance(MINUTE)
+    assert.deepEqual(linksIn(await snapshotOf(m)), LINKS)
+  })
+}
+
+test('#19: a change of correlateItems that comes with the demo being turned on or off is followed', async () => {
+  const m = await linkedMount({ demoData: true })
+  m.host.changeSettings({ demoData: false, correlateItems: true })
+  await visibleFor(m, MINUTE)
+  assert.deepEqual(linksIn(await snapshotOf(m)), LINKS)
+  m.host.changeSettings({ demoData: true, correlateItems: false })
+  await m.clock.advance(0)
+  assert.deepEqual(linksIn(await snapshotOf(m)), [])
+  m.host.changeSettings({ correlateItems: true })
+  await m.clock.advance(0)
+  assert.deepEqual(linksIn(await snapshotOf(m)), LINKS)
+})
