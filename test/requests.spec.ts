@@ -1,5 +1,3 @@
-// AC-3, AC-5 (#7): each panel request checks its input, does its one thing and answers with plain
-// JSON (docs/design.md 9). A rejected request is `invalid_params` and changes nothing.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { build } from '../src/model/snapshot.ts'

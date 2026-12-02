@@ -1,5 +1,3 @@
-// AC-6 (#7): the Scheduler's reads become a RawInput for `build`, and the latest Snapshot tells the
-// Scheduler which bots there are, which are urgent and whose chat count moved (docs/design.md 8.3).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'

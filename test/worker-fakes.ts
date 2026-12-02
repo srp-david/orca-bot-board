@@ -1,6 +1,4 @@
-// Fakes for the worker tests: an `orca` object (OrcaWorkerApi) that records what the worker asks
-// of the host, and a Reader that answers from a demo fixture. Every answer and post is checked to
-// survive JSON as it is, as Orca requires (docs/design.md 9).
+// Every answer and post is checked to survive JSON as it is, as Orca requires (docs/design.md 9).
 import assert from 'node:assert/strict'
 import type { Query } from '../src/reader/allowlist.ts'
 import type { Result } from '../src/reader/orca-reader.ts'

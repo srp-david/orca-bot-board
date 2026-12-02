@@ -1,5 +1,3 @@
-// AC-2 (#7): the status bar's text, tone and tooltip (docs/design.md 3.5), and that it is updated
-// only when one of them changes.
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { build, type RawInput } from '../src/model/snapshot.ts'

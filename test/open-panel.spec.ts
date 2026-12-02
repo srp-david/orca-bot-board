@@ -1,5 +1,3 @@
-// AC-7 (#7): the status bar and `togglePanel` open this plugin's panel, or close the right sidebar
-// while the panel is visible (docs/design.md 3.5, 12.1).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createPanelToggle, ownPluginKey } from '../src/open-panel.ts'

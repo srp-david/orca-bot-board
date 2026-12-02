@@ -1,6 +1,3 @@
-// #7: src/worker.ts wired over a fake host (OrcaWorkerApi), a fake clock and a Reader that answers
-// from the hub demo. Each test drives the worker as Orca would: activate, panel requests, commands,
-// events, settings changes, deactivate.
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
