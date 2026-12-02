@@ -760,3 +760,64 @@ test('wide, manual: no relation changes the saved order', () => {
     assert.deepEqual(layers(layWide(board({ mode: 'manual', ungrouped, edges }), { width })), [['r', 's', 'q'], ['c', 'a', 'b', 'd'], ['a2', 'a1']])
   }
 })
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide at ${width}px: every structure and many sections, whichever card is open, over nothing and the same each time`, () => {
+    for (const { view, bots } of [
+      ...(['large', ...STRUCTURES] as const).map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]) {
+      const once = layWide(view, { width, selectedBotId: bots[0].id, card: { botId: bots[0].id, height: 300 } }, bots)
+      assertApart(once, width)
+      assert.deepEqual(layWide(view, { width, selectedBotId: bots[0].id, card: { botId: bots[0].id, height: 300 } }, bots), once)
+    }
+  })
+}
+
+test('every structure fits at every width from the threshold on', () => {
+  for (const scenario of STRUCTURES) {
+    const { view, snapshot } = demoBoard(scenario)
+    for (let width = 400; width <= 1400; width += 7) assertApart(layoutBoard(view, snapshot.bots, { width }), width)
+  }
+})
+
+function twoHundredMutual(): { view: BoardView; bots: Bot[] } {
+  const { view, bots } = twoHundred('tree')
+  return { bots, view: { ...view, edges: view.edges.map((e) => ({ ...e, mutual: true })) } }
+}
+
+function twoHundredManual(): { view: BoardView; bots: Bot[] } {
+  const { view, bots } = twoHundred('tree')
+  const [{ children }] = view.ungrouped
+  const groups = children.slice(0, 3).map((root, i) => ({ id: `g-${i}`, name: 'x', collapsed: false, roots: [root] }))
+  return { bots, view: { ...view, mode: 'manual', groups, ungrouped: [{ botId: 'b0', children: children.slice(3) }] } }
+}
+
+const demoLarge = (): { view: BoardView; bots: Bot[] } => {
+  const { view, snapshot } = demoBoard('large')
+  return { view, bots: snapshot.bots }
+}
+
+for (const [shape, make] of [
+  ['tree', () => twoHundred('tree')], ['star', () => twoHundred('star')], ['flat', () => twoHundred('flat')],
+  ['mesh', twoHundredMutual], ['manual', twoHundredManual], ['large demo', demoLarge],
+] as const) {
+  for (const width of WIDE_WIDTHS) {
+    test(`wide: 200 bots (${shape}) at ${width}px are laid out within 16ms, over nothing and inside the panel`, (t) => {
+      const { view, bots } = make()
+      const options = { width, selectedBotId: bots[0].id }
+      for (let i = 0; i < 50; i++) layoutWide(view, bots, options)
+      const times = Array.from({ length: 21 }, () => {
+        const start = performance.now()
+        layoutWide(view, bots, options)
+        return performance.now() - start
+      }).sort((a, b) => a - b)
+      t.diagnostic(`median ${times[10].toFixed(3)}ms, worst ${times[20].toFixed(3)}ms`)
+      assert.ok(times[10] <= 16, `median ${times[10]}ms`)
+      const result = layoutWide(view, bots, options)
+      assert.equal(result.nodes.length, bots.length)
+      assert.deepEqual(result, layoutWide(view, [...bots].reverse(), options), 'the same whatever order the bots come in')
+      assertApart(result, width)
+    })
+  }
+}
