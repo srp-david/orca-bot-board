@@ -19,7 +19,7 @@ export type CardView = {
   item: Item
   bot: Bot | undefined
   /** The Snapshot cut some questions short to fit. */
-  shortened: boolean
+  someShortened: boolean
   now: number
 }
 
@@ -111,7 +111,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
 
   function update(next: CardView) {
     view = next
-    const { item, bot, shortened, now } = next
+    const { item, bot, someShortened, now } = next
     const { question } = item
     drawAvatar(bot)
     setText(name, bot?.name ?? t('decisions.unknownBot'))
@@ -134,7 +134,7 @@ export function createCard(document: Document, idPrefix: string, deps: CardDeps)
 
     const history = deps.history.get(item)
     const answer = history?.kind === 'read' ? history.answer : null
-    const shown = question === null ? null : questionText(question, shortened, answer)
+    const shown = question === null ? null : questionText(question, someShortened, answer)
     cutBadge.hidden = shown === null || shown.cut === 'none'
     setText(cutBadge, t('decisions.cut'))
     wholeToggle.el.hidden = shown === null

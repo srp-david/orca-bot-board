@@ -62,7 +62,7 @@ export function createDecisions(document: Document, deps: DecisionsDeps): Decisi
     const els = items.map((item) => {
       const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, { ...deps, history })
       cards.set(item.uid, card)
-      card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), shortened: snapshot.truncated.questions, now })
+      card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), someShortened: snapshot.truncated.questions, now })
       return card.el
     })
     setChildren(cardList, els)
