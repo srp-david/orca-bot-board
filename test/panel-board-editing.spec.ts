@@ -9,7 +9,7 @@ import { boardViewOf, editContextOf } from '../src/panel/views/board-model.ts'
 import { createTabPanels } from '../src/panel/views/tab-panels.ts'
 import { layoutNarrow } from '../src/shared/auto-layout.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
-import { FakeDocument, asDocument, asFake, STRUCTURES, demoBoard, type FakeElement } from './panel-fakes.ts'
+import { FakeDocument, asDocument, asFake, STRUCTURES, demoBoard, noDecisions, type FakeElement } from './panel-fakes.ts'
 
 afterEach(() => setLanguage('ko'))
 
@@ -70,7 +70,7 @@ function open({ layout = manual() as Layout | null, editing = true, events = [] 
         },
       },
     } : {}),
-  })
+  }, noDecisions(document))
   const root = document.body
   root.append(...panels.els.map(asFake))
   panels.update(state, snapshot.builtAt)
