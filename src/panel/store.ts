@@ -1,5 +1,5 @@
 // The panel's state and what its views show (docs/design.md 3, 5.4, 11). No DOM here.
-import type { Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
+import type { Score, Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
 
 export type Tab = 'decisions' | 'board' | 'flows'
 export const TABS: readonly Tab[] = ['decisions', 'board', 'flows']
@@ -36,6 +36,10 @@ export type PanelState = {
   settings: PanelSettings
   ui: UiState
   boardFilter: BoardFilter
+  /** A refresh going on: how much has been read again. */
+  progress: { done: number; total: number } | null
+  /** When a refresh was last refused because everything had just been read. */
+  refusedAt: number | null
   /** A layout edit (#15) that could not be saved. */
   saveFailed: boolean
   /** When the panel first saw each source that is failing now fail. */
@@ -46,6 +50,8 @@ export type PanelEvent =
   | { type: 'connected' }
   | { type: 'lost' }
   | { type: 'snapshot.received'; snapshot: Snapshot; at: number }
+  | { type: 'progress'; done: number; total: number }
+  | { type: 'refresh.refused'; at: number }
   | { type: 'settings.changed'; settings: PanelSettings }
   | { type: 'save.changed'; failed: boolean }
   | { type: 'ui.restored'; ui: UiState }
@@ -60,6 +66,8 @@ export function initialState(): PanelState {
     settings: DEFAULT_SETTINGS,
     ui: DEFAULT_UI,
     boardFilter: null,
+    progress: null,
+    refusedAt: null,
     saveFailed: false,
     firstFailedAt: {},
   }
@@ -70,7 +78,7 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
     case 'connected':
       return { ...state, connection: 'connected' }
     case 'lost':
-      return { ...state, connection: 'waiting' }
+      return { ...state, connection: 'waiting', progress: null }
     case 'snapshot.received':
       return {
         ...state,
@@ -79,6 +87,10 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
           event.snapshot.sources.filter(isFailing).map((s) => [s.source, state.firstFailedAt[s.source] ?? event.at]),
         ),
       }
+    case 'progress':
+      return { ...state, progress: event.done < event.total ? { done: event.done, total: event.total } : null }
+    case 'refresh.refused':
+      return { ...state, refusedAt: event.at }
     case 'settings.changed':
       return { ...state, settings: event.settings }
     case 'save.changed':
@@ -98,6 +110,32 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
 
 function changedFromDefault(ui: UiState): Partial<UiState> {
   return Object.fromEntries(Object.entries(ui).filter(([key, value]) => value !== DEFAULT_UI[key as keyof UiState]))
+}
+
+// --- Scoreboard and update time ---------------------------------------------------------------
+
+/** The providers with something running, the busiest first. */
+export function busyProviders(score: Score): { provider: string; count: number }[] {
+  return Object.entries(score.byProvider)
+    .map(([provider, count]) => ({ provider, count }))
+    .filter(({ count }) => count > 0)
+    .sort((a, b) => b.count - a.count || (a.provider < b.provider ? -1 : 1))
+}
+
+export type Updated =
+  | { kind: 'justRead' }
+  | { kind: 'progress'; done: number; total: number }
+  | { kind: 'unread' }
+  | { kind: 'ago'; ms: number }
+
+const JUST_READ_MS = 3_000
+
+/** What stands by the refresh button (design 8.4). */
+export function updatedView(state: PanelState, now: number): Updated {
+  if (state.refusedAt !== null && now - state.refusedAt < JUST_READ_MS) return { kind: 'justRead' }
+  if (state.progress !== null) return { kind: 'progress', ...state.progress }
+  const readAt = (state.snapshot?.sources ?? []).flatMap((s) => s.lastOkAt ?? [])
+  return readAt.length === 0 ? { kind: 'unread' } : { kind: 'ago', ms: Math.max(0, now - Math.max(...readAt)) }
 }
 
 // --- The quiet header line --------------------------------------------------------------------
