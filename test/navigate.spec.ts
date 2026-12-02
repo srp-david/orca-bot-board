@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { RawWorktree } from '../src/model/guards.ts'
-import type { RawInput } from '../src/model/snapshot.ts'
+import type { RawWorker, RawWorktree } from '../src/model/guards.ts'
+import { agentKey, type RawInput } from '../src/model/snapshot.ts'
 import { createNavigator, findHomeWorkspace, normalizePath } from '../src/navigate.ts'
 
 test('AC-4: on Windows separators, case, a trailing separator, `.` and `..` make no difference', () => {
@@ -167,4 +167,141 @@ test('AC-3: findHomeWorkspace is the one workspace at the path, or null', () => 
   assert.equal(findHomeWorkspace(HOME_A, [at('w1', HOME_A), at('w2', 'c:\\demo\\bots\\A')], 'win32'), null)
   assert.equal(findHomeWorkspace(HOME_A, [], 'win32'), null)
   assert.equal(findHomeWorkspace('', [at('w1', ''), at('w2', '.')], 'win32'), null)
+})
+
+const agent = (paneKey: string) => ({ paneKey, state: 'working' }) as RawWorktree['agents'][number]
+const worker = (dispatchId: string, patch: Partial<RawWorker> = {}): RawWorker => ({
+  dispatchId,
+  taskId: null,
+  agent: null,
+  state: 'ready',
+  liveness: null,
+  outcome: null,
+  workspace: null,
+  terminal: null,
+  terminalState: null,
+  host: null,
+  ...patch,
+})
+const work = (id: string, dispatchId: string | null, workspace: string | null) => ({ id, dispatchId, workspace, state: 'working' })
+const WS = 'C:/demo/ws-1'
+const workspaceOne = worktree({ path: WS, agents: [agent('pane-1')] })
+const workersOf = (...workers: RawWorker[]) => ({ workers: read({ workers }) })
+const workOf = (...items: ReturnType<typeof work>[]) => ({ work: { [BOT_A]: read({ items }) } }) as unknown as Partial<RawInput>
+const toAgent = (kind: 'agent' | 'worker', sourceId: string) => ({ kind: 'agent', key: agentKey(kind, sourceId) }) as const
+
+const LIST = { 'workspace.list': listOf('C:\\demo', 'c:\\demo\\WS-1') }
+const FOCUSES = { 'terminal.focus': { focused: true }, ...LIST, ...OPENS }
+const OPENED_WS: [string, unknown][] = [['workspace.list', undefined], ['workspace.open', { workspaceId: 'ws-1' }]]
+const focusOf = (terminalId: string): [string, unknown] => ['terminal.focus', { terminalId }]
+
+const withTerminal: [string, RawInput, ReturnType<typeof toAgent>, string][] = [
+  ['an agent', rawOf([homeOfA, workspaceOne]), toAgent('agent', 'pane-1'), 'pane-1'],
+  [
+    'a worker',
+    rawOf([workspaceOne], workersOf(worker('ctx-0'), worker('ctx-1', { terminal: 'term-1', workspace: workspaceOne.worktreeId }))),
+    toAgent('worker', 'ctx-1'),
+    'term-1',
+  ],
+]
+for (const [who, raw, target, terminalId] of withTerminal) {
+  test(`AC-2: ${who} goes to its terminal, and no workspace is opened then`, async () => {
+    const { calls, navigator } = navigatorOver(FOCUSES, raw)
+    assert.deepEqual(await navigator.go(target), { how: 'terminal' })
+    assert.deepEqual(calls, [focusOf(terminalId)])
+  })
+
+  test(`AC-2: ${who} whose terminal is not focused goes to its workspace instead`, async () => {
+    for (const focus of [{ focused: false }, OFFLINE, undefined, { ok: true }]) {
+      const { calls, navigator } = navigatorOver({ ...FOCUSES, 'terminal.focus': focus }, raw)
+      assert.deepEqual(await navigator.go(target), { how: 'workspace' })
+      assert.deepEqual(calls, [focusOf(terminalId), ...OPENED_WS])
+    }
+    const { calls, navigator } = navigatorOver({ ...LIST, ...OPENS }, raw)
+    assert.deepEqual(await navigator.go(target), { how: 'workspace' }, 'no terminal.focus in this Orca')
+    assert.deepEqual(calls, OPENED_WS)
+  })
+
+  test(`AC-2: ${who} with neither its terminal nor exactly one workspace to show goes nowhere`, async () => {
+    const focus = { 'terminal.focus': { focused: false } }
+    const nowhere: Answers[] = [
+      { ...focus, 'workspace.list': listOf('C:/demo'), ...OPENS },
+      { ...focus, 'workspace.list': listOf(WS, 'c:\\demo\\ws-1\\'), ...OPENS },
+      { ...focus, 'workspace.list': OFFLINE, ...OPENS },
+      { ...focus, ...LIST, 'workspace.open': OFFLINE },
+    ]
+    for (const answers of nowhere) {
+      const { calls, navigator } = navigatorOver(answers, raw)
+      assert.deepEqual(await navigator.go(target), { how: 'none' })
+      assert.deepEqual(calls[0], focusOf(terminalId))
+    }
+    for (const answers of [{ ...focus, ...LIST }, { ...focus, ...OPENS }, focus]) {
+      const { calls, navigator } = navigatorOver(answers, raw)
+      assert.deepEqual(await navigator.go(target), { how: 'none' })
+      assert.deepEqual(calls, [focusOf(terminalId)], 'what this Orca does not offer is not called')
+    }
+  })
+}
+
+test('AC-2: a worker with no terminal goes to its workspace', async () => {
+  const raw = rawOf([workspaceOne], workersOf(worker('ctx-1', { workspace: workspaceOne.worktreeId })))
+  const { calls, navigator } = navigatorOver(FOCUSES, raw)
+  assert.deepEqual(await navigator.go(toAgent('worker', 'ctx-1')), { how: 'workspace' })
+  assert.deepEqual(calls, OPENED_WS)
+})
+
+test("AC-2: a worker only in a bot's work goes to its workspace, known by its dispatch id or else its own id", async () => {
+  const raw = rawOf([workspaceOne], workOf(work('work-1', 'ctx-1', workspaceOne.worktreeId), work('work-2', null, workspaceOne.worktreeId)))
+  for (const sourceId of ['ctx-1', 'work-2']) {
+    const { calls, navigator } = navigatorOver(FOCUSES, raw)
+    assert.deepEqual(await navigator.go(toAgent('worker', sourceId)), { how: 'workspace' }, sourceId)
+    assert.deepEqual(calls, OPENED_WS)
+  }
+})
+
+test('AC-2: a worker whose workspace is no worktree goes nowhere', async () => {
+  for (const workspace of [null, 'ws-unknown', WS]) {
+    const raw = rawOf([workspaceOne], { ...workersOf(worker('ctx-1', { workspace })), ...workOf(work('work-2', null, workspace)) })
+    for (const sourceId of ['ctx-1', 'work-2']) {
+      const { calls, navigator } = navigatorOver(FOCUSES, raw)
+      assert.deepEqual(await navigator.go(toAgent('worker', sourceId)), { how: 'none' })
+      assert.deepEqual(calls, [])
+    }
+  }
+})
+
+test("AC-2: a worker in the worker list is what that list says, not what a bot's work says", async () => {
+  const raw = rawOf([workspaceOne], { ...workersOf(worker('ctx-1')), ...workOf(work('work-1', 'ctx-1', workspaceOne.worktreeId)) })
+  const { calls, navigator } = navigatorOver(FOCUSES, raw)
+  assert.deepEqual(await navigator.go(toAgent('worker', 'ctx-1')), { how: 'none' })
+  assert.deepEqual(calls, [])
+})
+
+test('AC-2: a key nobody has goes nowhere', async () => {
+  const archived = worktree({ path: 'C:/demo/old', isArchived: true, agents: [agent('pane-old')] })
+  const raw = rawOf([workspaceOne, archived], workersOf(worker('ctx-1', { terminal: 'term-1' })))
+  const unknown = [toAgent('agent', 'pane-9'), toAgent('agent', 'pane-old'), toAgent('agent', 'ctx-1'), toAgent('worker', 'pane-1')]
+  for (const target of [...unknown, { kind: 'agent', key: 'pane-1' } as const]) {
+    const { calls, navigator } = navigatorOver(FOCUSES, raw)
+    assert.deepEqual(await navigator.go(target), { how: 'none' })
+    assert.deepEqual(calls, [])
+  }
+  assert.deepEqual(await navigatorOver(FOCUSES, {}).navigator.go(toAgent('agent', 'pane-1')), { how: 'none' }, 'nothing read yet')
+})
+
+test('AC-2: a key that two agents share goes nowhere', async () => {
+  const [first, second] = ['pane-k90z', 'pane-12f6a'] as const
+  assert.equal(agentKey('agent', first), agentKey('agent', second))
+  const raw = rawOf([worktree({ path: WS, agents: [agent(first)] }), worktree({ path: 'C:/demo', agents: [agent(second)] })])
+  const { calls, navigator } = navigatorOver(FOCUSES, raw)
+  assert.deepEqual(await navigator.go(toAgent('agent', first)), { how: 'none' })
+  assert.deepEqual(calls, [])
+})
+
+test('AC-2: a pane listed in two workspaces is focused, but neither workspace is opened for it', async () => {
+  const raw = rawOf([workspaceOne, worktree({ path: 'C:/demo', agents: [agent('pane-1')] })])
+  assert.deepEqual(await navigatorOver(FOCUSES, raw).navigator.go(toAgent('agent', 'pane-1')), { how: 'terminal' })
+  const { calls, navigator } = navigatorOver({ ...FOCUSES, 'terminal.focus': { focused: false } }, raw)
+  assert.deepEqual(await navigator.go(toAgent('agent', 'pane-1')), { how: 'none' })
+  assert.deepEqual(calls, [focusOf('pane-1')])
 })

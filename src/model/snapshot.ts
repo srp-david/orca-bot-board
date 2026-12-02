@@ -407,6 +407,32 @@ function buildAgents(raw: RawInput, index: Index): Agent[] {
   return agents
 }
 
+/** Where an agent or worker is, as Orca's host knows it; never sent to the panel. */
+export type AgentPlace = { sourceId: string; terminalId: string | null; path: string | null }
+
+/** What `key` stands for in these reads, for the Navigator (#13); hashes of other ids can be the same. */
+export function agentPlaces(raw: RawInput, key: string): AgentPlace[] {
+  const index = indexReads(raw)
+  const pathOf = (workspace: string | null) => (workspace === null ? null : (index.worktreeById.get(workspace)?.path ?? null))
+  const agents = index.worktrees.flatMap((worktree) =>
+    worktree.agents.map((a) => ({ sourceId: a.paneKey, terminalId: a.paneKey, path: worktree.path })),
+  )
+  const listed = (data(raw.workers)?.workers ?? []).map((w) => ({
+    sourceId: w.dispatchId,
+    terminalId: w.terminal,
+    path: pathOf(w.workspace),
+  }))
+  const listedIds = new Set(listed.map((w) => w.sourceId))
+  const unlisted = index.botIds
+    .flatMap((botId) => data(raw.work?.[botId])?.items ?? [])
+    .filter((work) => work.dispatchId === null || !listedIds.has(work.dispatchId))
+    .map((work) => ({ sourceId: work.dispatchId ?? work.id, terminalId: null, path: pathOf(work.workspace) }))
+  return [
+    ...agents.filter((a) => agentKey('agent', a.sourceId) === key),
+    ...[...listed, ...unlisted].filter((w) => agentKey('worker', w.sourceId) === key),
+  ]
+}
+
 // --- Automations ----------------------------------------------------------------------------
 
 /** Design 6.5: only part of the status values is known, so anything else is `unknown`. */

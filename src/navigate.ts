@@ -1,7 +1,7 @@
 // Navigator (docs/design.md 4.1, 10): from what the panel names to a place Orca can show.
 import type { OrcaWorkerApi } from 'orca/worker'
 import { win32 } from 'node:path'
-import { homePaths, type RawInput } from './model/snapshot.ts'
+import { agentPlaces, homePaths, type RawInput } from './model/snapshot.ts'
 
 /** What the panel may name (design 9): a bot, or an agent or worker by the opaque `Agent.key`. */
 export type NavigateTarget = { kind: 'bot'; botId: string } | { kind: 'agent'; key: string }
@@ -52,6 +52,8 @@ export type Navigator = {
   go(target: NavigateTarget): Promise<{ how: How }>
 }
 
+type Place = { terminalId: string | null; path: string | null }
+
 export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigator {
   /** No workspaces when they cannot be listed, or not opened either. */
   async function listWorkspaces(): Promise<Workspace[]> {
@@ -60,6 +62,16 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
       return parseWorkspaces(await host.call('workspace.list', undefined))
     } catch {
       return []
+    }
+  }
+
+  async function focusTerminal(terminalId: string): Promise<boolean> {
+    if (!host.has('terminal.focus')) return false
+    try {
+      const result: unknown = await host.call('terminal.focus', { terminalId })
+      return isRecord(result) && result.focused === true
+    } catch {
+      return false
     }
   }
 
@@ -81,10 +93,22 @@ export function createNavigator({ host, platform, raw }: NavigatorDeps): Navigat
     return places.size === 1 && paths[0] !== '' ? paths[0] : null
   }
 
+  function place(target: NavigateTarget): Place {
+    if (target.kind === 'bot') return { terminalId: null, path: onePath(homePaths(raw()).get(target.botId) ?? []) }
+    const places = agentPlaces(raw(), target.key)
+    if (new Set(places.map((p) => p.sourceId)).size !== 1) return { terminalId: null, path: null }
+    const terminals = new Set(places.map((p) => p.terminalId))
+    return {
+      terminalId: terminals.size === 1 ? places[0].terminalId : null,
+      path: onePath(places.map((p) => p.path ?? '')),
+    }
+  }
+
   return {
     async go(target) {
-      if (target.kind === 'agent') return { how: 'none' }
-      return { how: await openWorkspace(onePath(homePaths(raw()).get(target.botId) ?? [])) }
+      const { terminalId, path } = place(target)
+      if (terminalId !== null && (await focusTerminal(terminalId))) return { how: 'terminal' }
+      return { how: await openWorkspace(path) }
     },
   }
 }
