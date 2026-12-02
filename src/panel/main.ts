@@ -1,6 +1,7 @@
 // Panel entry: joins the frame API, the state and the views (docs/design.md 8.5, 9, 11).
 import type { OrcaFrameApi } from 'orca/frame'
 import type { Disposable } from 'orca/host'
+import type { LayoutAnswer } from '../board/layout-store.ts'
 import type { Layout, LayoutOp } from '../board/layout.ts'
 import type { ItemHistoryAnswer, NavigateAnswer, NavigateTarget, Snapshot } from '../protocol.ts'
 import type { RefreshOutcome } from '../schedule/scheduler.ts'
@@ -208,9 +209,10 @@ type WorkerLink = Disposable & {
   navigate(target: NavigateTarget): Promise<NavigateAnswer>
 }
 
-type Write = { rev: number; failed: boolean; seq: number }
+/** How a write of the layout went. Null: the worker, or the place among its writes, was not told. */
+type Write = { worker: string | null; rev: number; failed: boolean; seq: number | null }
 
-const NOT_TOLD: Write = { rev: -1, failed: false, seq: -1 }
+const NOT_TOLD = { worker: null, rev: -1, failed: false, seq: -1 }
 
 type LinkDeps = { state(): PanelState; dispatch(event: PanelEvent): void; ensureSettings(): Promise<void> }
 
@@ -223,8 +225,8 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   let haveRev: number | null = null
 
   let refused = false
-  /** The newest write of the layout that the worker told of. An edit is taken before it is written (design 11). */
-  let lastWrite = NOT_TOLD
+  /** The newest write that the worker of the layout told of. An edit is taken before it is written (design 11). */
+  let lastWrite: Write & { seq: number } = NOT_TOLD
   let toldSinceAsked: Write[] = []
 
   const pullSnapshot = coalesced(async () => {
@@ -263,36 +265,48 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
     if (failed !== state().saveFailed) dispatch({ type: 'save.changed', failed })
   }
 
+  function isOfOtherWorker({ worker }: Write): boolean {
+    return worker !== null && lastWrite.worker !== null && worker !== lastWrite.worker
+  }
+
   function keepNewest(write: Write) {
-    if (write.seq >= lastWrite.seq) lastWrite = write
+    if (isOfOtherWorker(write)) return
+    const { worker, rev, failed, seq } = write
+    if (seq === null ? rev < lastWrite.rev : seq <= lastWrite.seq) return
+    lastWrite = { worker: worker ?? lastWrite.worker, rev, failed, seq: seq ?? lastWrite.seq }
   }
 
   function heardOfWrite(write: Write) {
     toldSinceAsked.push(write)
-    // A later write of a lower rev is of a worker that started again: what is shown is not yet of that worker.
-    if (write.rev >= lastWrite.rev) keepNewest(write)
+    const other = isOfOtherWorker(write)
+    keepNewest(write)
     tellSaveFailed()
-    // Of a rev not read yet, or of a worker that is gone: what is read tells which.
-    if (write.rev > (state().layout?.rev ?? write.rev)) void pullOrReconnect(pullLayout, layoutUnread)
+    // Another worker is one that is gone, or one that started again: what is read tells which.
+    if (other || write.rev > (state().layout?.rev ?? write.rev)) void pullOrReconnect(pullLayout, layoutUnread)
   }
 
-  /**
-   * A worker tells of a failed write again before it answers. One that started again goes on from the
-   * rev it wrote last, so a rev below the last write told is of such a worker: only what came after that write counts.
-   * Silence says that nothing is unwritten only while connecting: else the panel heard of the last write itself.
-   */
+  /** What is answered is of the worker of now, unless one that the panel did not know yet told of a write meanwhile. */
   async function readLayout(): Promise<Layout> {
     for (;;) {
+      const known = lastWrite.worker
       const told: Write[] = (toldSinceAsked = [])
-      const layout = (await plugin.request('layout.get')) as unknown as Layout
-      // Told of a newer rev than the answer has: by this worker since, or by one before it. Asking again tells which.
-      if (told.some(({ rev }) => rev > layout.rev)) continue
-      if (layout.rev < lastWrite.rev) lastWrite = { ...NOT_TOLD, seq: lastWrite.seq + 1 }
-      else if (connecting) lastWrite = { ...lastWrite, failed: false }
+      const { saveState, ...layout } = (await plugin.request('layout.get')) as unknown as LayoutAnswer
+      if (saveState === undefined) {
+        if (told.length === 0) forgetFailure(layout.rev)
+      } else {
+        if (told.some(({ worker }) => worker !== null && worker !== known && worker !== saveState.worker)) continue
+        if (saveState.worker !== lastWrite.worker || saveState.seq >= lastWrite.seq) lastWrite = saveState
+      }
       told.forEach(keepNewest)
       tellSaveFailed()
       return layout
     }
+  }
+
+  /** A worker that does not answer how its last write went tells again of a failed one before it answers. */
+  function forgetFailure(readRev: number) {
+    if (readRev < lastWrite.rev) lastWrite = { ...lastWrite, rev: readRev, failed: false }
+    else if (connecting) lastWrite = { ...lastWrite, failed: false }
   }
 
   function layoutUnread(error: unknown) {
@@ -341,9 +355,14 @@ function linkWorker(env: PanelEnv, { state, dispatch, ensureSettings }: LinkDeps
   const onPost = (event: string, handler: (payload: unknown) => void) => disposables.push(plugin.on(event, handler))
   onPost('snapshot.changed', () => void pullOrReconnect(pullSnapshot, lost))
   onPost('layout.changed', (payload) => {
-    const { rev, saveFailed, saveSeq } = (payload ?? {}) as Record<string, unknown>
-    if (typeof rev === 'number' && typeof saveFailed === 'number' && typeof saveSeq === 'number') {
-      heardOfWrite({ rev, failed: saveFailed !== 0, seq: saveSeq })
+    const { rev, saveFailed, saveSeq, saveWorker } = (payload ?? {}) as Record<string, unknown>
+    if (typeof rev === 'number' && typeof saveFailed === 'number') {
+      heardOfWrite({
+        worker: typeof saveWorker === 'string' ? saveWorker : null,
+        rev,
+        failed: saveFailed !== 0,
+        seq: typeof saveSeq === 'number' ? saveSeq : null,
+      })
     } else void pullOrReconnect(pullLayout, layoutUnread)
   })
   onPost('refresh.progress', (payload) => {

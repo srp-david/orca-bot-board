@@ -48,6 +48,9 @@ export type StoreApplyResult =
 /** How a write of the layout went, the rev it was of, and its place among all writes: a later one has a higher `seq`. */
 export type SaveState = { rev: number; failed: boolean; seq: number }
 
+/** What `layout.get` answers. Only within one `worker` does a higher `seq` say which write is later. */
+export type LayoutAnswer = Layout & { saveState?: SaveState & { worker: string } }
+
 export type LayoutStore = {
   load(): Promise<Layout>
   apply(baseRev: number, op: LayoutOp, ctx: StoreContext): Promise<StoreApplyResult>

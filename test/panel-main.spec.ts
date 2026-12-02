@@ -1235,6 +1235,46 @@ test('a panel that lost the worker forgets how its saves went: the worker tells 
   assert.deepEqual([p.panel.state().connection, p.notice()], ['connected', ''])
 })
 
+test('how saves went is told by the worker that answered last: one gone is not heard, and one that started again counts anew', async () => {
+  const p = await openEditing()
+  let saveState = { worker: 'one', seq: 0, rev: 3, failed: false }
+  p.worker.answers['layout.get'] = () => ({ ...p.stored(), saveState })
+  const gets = () => p.named('layout.get').length
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 7, saveWorker: 'one' })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'no answer said yet which worker it is')
+  await p.post('layout.changed', { rev: 3 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'an answer from before that write')
+  assert.ok(!('saveState' in p.panel.state().layout!))
+
+  saveState = { worker: 'two', seq: 0, rev: 3, failed: false }
+  await p.post('layout.changed', { rev: 3 })
+  assert.equal(p.notice(), '')
+  const asked = gets()
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 8, saveWorker: 'one' })
+  assert.deepEqual([p.notice(), gets()], ['', asked + 1], 'it asks, in case that worker is a new one')
+  await p.post('layout.changed', { rev: 3, saveFailed: 1, saveSeq: 1, saveWorker: 'two' })
+  assert.deepEqual([p.notice(), gets()], ['배치를 저장하지 못했습니다', asked + 1])
+  await p.post('layout.changed', { rev: 3, saveFailed: 0, saveSeq: 1, saveWorker: 'two' })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다', 'of no later write')
+
+  saveState = { worker: 'three', seq: 1, rev: 3, failed: true }
+  await p.post('layout.changed', { rev: 3 })
+  await p.post('layout.changed', { rev: 3, saveFailed: 0, saveSeq: 9, saveWorker: 'two' })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.post('layout.changed', { rev: 3, saveFailed: 0, saveSeq: 2, saveWorker: 'three' })
+  assert.equal(p.notice(), '')
+})
+
+test('a save told without its place among the writes counts unless it is of an older rev', async () => {
+  const p = await openEditing()
+  await p.post('layout.changed', { rev: 3, saveFailed: 1 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.post('layout.changed', { rev: 2, saveFailed: 0 })
+  assert.equal(p.notice(), '배치를 저장하지 못했습니다')
+  await p.post('layout.changed', { rev: 3, saveFailed: 0 })
+  assert.equal(p.notice(), '')
+})
+
 for (const code of ['unavailable', 'timeout', 'unknown_method']) {
   test(`an edit while the worker is gone (${code}) is taken back, and the panel waits for the worker`, async () => {
     const p = await openEditing()

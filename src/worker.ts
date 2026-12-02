@@ -1,9 +1,10 @@
 // The plugin's worker. Orca calls activate(orca) once when the worker starts.
 // It only wires modules together (docs/design.md 4.1).
+import { randomUUID } from 'node:crypto'
 import type { Disposable, OrcaWorkerApi, PluginEventName } from 'orca/worker'
 import { createAvatarsStore, type AvatarsStore } from './avatars.ts'
 import { parseLayoutApplyInput } from './board/layout.ts'
-import { createLayoutStore, type LayoutStore, type SaveState, type StoreContext } from './board/layout-store.ts'
+import { createLayoutStore, type LayoutAnswer, type LayoutStore, type StoreContext } from './board/layout-store.ts'
 import { rawInputFromFixture, type DemoFixture } from './model/demo-input.ts'
 import { parseBotItemShow, type RawBotItemShow } from './model/guards.ts'
 import { itemHistoryOf } from './model/history.ts'
@@ -117,7 +118,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   const { clock, reader: makeReader, loadDemo, locale, platform, relationsSource, avatars: makeAvatars = createAvatarsStore } = deps
   const { store } = current
   const own = (d: Disposable) => current.disposables.push(d)
-  const post = (event: WorkerPost, payload: Record<string, number>) => orca.panels.post(event, toJson(payload))
+  const workerId = randomUUID()
+  const post = (event: WorkerPost, payload: Record<string, number | string>) => orca.panels.post(event, toJson(payload))
 
   const refuseWhileStopping = (): void => {
     if (current.stopping) throw workerError('unavailable', 'unavailable: worker is shutting down')
@@ -129,11 +131,10 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     post('layout.changed', { rev: layout.rev })
   })
   own({ dispose: unsubscribe })
-  const tellSaveState = ({ rev, failed, seq }: SaveState): void => {
+  const unsubscribeSaves = store.onSaveState(({ rev, failed, seq }) => {
     if (current.stopping) return
-    post('layout.changed', { rev, saveFailed: failed ? 1 : 0, saveSeq: seq })
-  }
-  const unsubscribeSaves = store.onSaveState(tellSaveState)
+    post('layout.changed', { rev, saveFailed: failed ? 1 : 0, saveSeq: seq, saveWorker: workerId })
+  })
   own({ dispose: unsubscribeSaves })
 
   own(
@@ -142,10 +143,8 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
       const layout = await handleLayoutGet(input, { load: () => store.load() })
       // A worker that stops tells no panel how its last write went, so it must not answer as if all went well.
       refuseWhileStopping()
-      // A panel that opens now has not heard of a write that failed before.
-      const last = store.lastSave()
-      if (last?.failed) tellSaveState(last)
-      return layout
+      const last = store.lastSave() ?? { seq: 0, rev: layout.rev, failed: false }
+      return toJson<LayoutAnswer>({ ...layout, saveState: { worker: workerId, ...last } })
     }),
   )
 

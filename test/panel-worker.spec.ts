@@ -2,7 +2,7 @@
 // (docs/design.md 9).
 import assert from 'node:assert/strict'
 import { afterEach, test, type TestContext } from 'node:test'
-import { SAVE_DEBOUNCE_MS } from '../src/board/layout-store.ts'
+import { SAVE_DEBOUNCE_MS, type LayoutAnswer } from '../src/board/layout-store.ts'
 import type { Layout } from '../src/board/layout.ts'
 import { bootPanel, type Panel, type PanelEnv } from '../src/panel/main.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
@@ -285,6 +285,13 @@ function breakDisk(host: Awaited<ReturnType<typeof startWorker>>['host']) {
 
 const NOT_SAVED = '배치를 저장하지 못했습니다'
 
+/** Which write of which worker a post tells of. */
+function toldBy(post: unknown): { saveSeq: number; saveWorker: string } {
+  const { saveSeq, saveWorker } = post as { saveSeq: number; saveWorker: string }
+  assert.deepEqual([typeof saveSeq, typeof saveWorker], ['number', 'string'])
+  return { saveSeq, saveWorker }
+}
+
 test('a layout that cannot be written is kept on both panels and told on both, until it is written', async (t) => {
   const saveDue = layoutTimers(t)
   const worker = await startWorker({ demoData: true })
@@ -375,7 +382,7 @@ test('a write that failed before a newer one worked stays past when the same wor
   await saveDue()
   assert.equal(p.panel.state().saveFailed, true)
   const failure = worker.host.postsOf('layout.changed').at(-1)
-  assert.deepEqual(failure, { rev: 1, saveFailed: 1, saveSeq: (failure as { saveSeq: number }).saveSeq })
+  assert.deepEqual(failure, { ...toldBy(failure), rev: 1, saveFailed: 1 })
   disk.full = false
   await p.makeGroup('둘')
   await saveDue()
@@ -446,9 +453,11 @@ for (const [how, noticed] of [['the panel saw it go', true], ['the panel did not
     const p = await restartedBehindPanel(t, noticed)
     await p.edit(1, '새 편집')
     await p.saveDue()
+    const posts = p.host.postsOf('layout.changed').length
     await p.read()
-    const [first, again] = p.host.postsOf('layout.changed').slice(-2) as { saveSeq: number }[]
-    assert.deepEqual([first, again], [{ rev: 2, saveFailed: 1, saveSeq: first.saveSeq }, first])
+    const [edited, failure] = p.host.postsOf('layout.changed').slice(-2)
+    assert.deepEqual([edited, failure], [{ rev: 2 }, { ...toldBy(failure), rev: 2, saveFailed: 1 }])
+    assert.equal(p.host.postsOf('layout.changed').length, posts, 'the answer itself says so')
     assert.deepEqual(p.told(), [2, 'connected', true, NOT_SAVED])
     p.disk.full = false
     await p.makeGroup('다음')
@@ -477,7 +486,7 @@ for (const [how, noticed] of [['the panel saw it go', true], ['the panel did not
     await p.edit(1, '새 편집')
     await p.saveDue()
     const failure = p.host.postsOf('layout.changed').at(-1)
-    assert.deepEqual(failure, { rev: 2, saveFailed: 1, saveSeq: (failure as { saveSeq: number }).saveSeq })
+    assert.deepEqual(failure, { ...toldBy(failure), rev: 2, saveFailed: 1 })
     p.disk.full = false
     await p.edit(2, '또')
     await p.saveDue()
@@ -490,7 +499,7 @@ for (const [how, noticed] of [['the panel saw it go', true], ['the panel did not
   test(`what a worker told before it started again is past once its layout is read, also when it was told while the panel waited: ${how}`, async (t) => {
     const p = await restartedBehindPanel(t, noticed)
     const failure = p.host.postsOf('layout.changed').at(-1)
-    assert.deepEqual(failure, { rev: 4, saveFailed: 1, saveSeq: (failure as { saveSeq: number }).saveSeq })
+    assert.deepEqual(failure, { ...toldBy(failure), rev: 4, saveFailed: 1 })
     p.post({ rev: 1 })
     p.post(failure)
     await p.read()
@@ -544,6 +553,11 @@ async function failuresHeld(t: TestContext) {
   const p = await openEditing(worker)
   return {
     ...p, worker, disk, saveDue, hold, held,
+    /** Holds the last failure that was told, once more. */
+    tellAgainLater: () => {
+      assert.equal(held.length, 0, 'the worker itself tells of a write once')
+      held.push(worker.host.postsOf('layout.changed').findLast((payload) => (payload as { saveFailed?: number }).saveFailed === 1) as { rev: number })
+    },
     makeGroup: async (name: string) => {
       p.root.byRole('tab')[1].click()
       await p.makeGroup(name)
@@ -570,6 +584,7 @@ test('a failed write told again, that comes after the next rev was written, does
   p.disk.full = false
   p.hold.on = true
   await p.makeGroup('둘')
+  p.tellAgainLater()
   const late = p.held.map(({ rev }) => rev)
   assert.equal(late.length, 1)
   await p.saveDue()
@@ -592,6 +607,7 @@ test('a failed write told again that comes after the next rev failed too: the wa
   await p.saveDue()
   p.hold.on = true
   await p.makeGroup('둘')
+  p.tellAgainLater()
   p.hold.on = false
   await p.saveDue()
   assert.equal(p.held.length, 1)
@@ -612,6 +628,7 @@ for (const [how, rev] of [['nothing yet', 1], ['the same rev', 2]] as const) {
     await p.saveDue()
     p.hold.on = true
     await p.reconnect()
+    p.tellAgainLater()
     assert.deepEqual(p.held.map((payload) => payload.rev), [2])
     await deactivate().catch(() => undefined)
     await clock.advance(MINUTE)
@@ -862,6 +879,226 @@ test('a worker that stops answers no layout read of a connected panel either, an
   await clock.advance(MINUTE)
   await stopping
 })
+
+/** A worker that cannot write the layout, and whose panel connects to it again when past messages are asked for. */
+async function editedOnFullDisk(t: TestContext) {
+  const saveDue = layoutTimers(t)
+  const worker = await startWorker({ demoData: true })
+  const disk = breakDisk(worker.host)
+  const { request } = worker.host
+  worker.host.request = async (name, input) => {
+    if (name === 'item.history') throw Object.assign(new Error('unavailable: the item could not be read now'), { code: 'unavailable' })
+    return await request(name, input)
+  }
+  const p = await openEditing(worker)
+  return {
+    ...p, worker, disk, saveDue,
+    deliver: async (payload: unknown) => {
+      for (const listener of worker.listeners) listener('layout.changed', payload)
+      await clock.advance(0)
+    },
+    startAgain: async () => {
+      await activate(worker.host.orca as never)
+      await clock.advance(MINUTE)
+    },
+    reconnect: async () => {
+      p.root.byRole('tab')[0].click()
+      p.root.byClass('decision-card')[0].onlyButton('지난 대화 보기').click()
+      await clock.advance(0)
+    },
+    posts: () => worker.host.postsOf('layout.changed') as { rev: number; saveFailed?: number; saveSeq?: number; saveWorker?: string }[],
+    written: () => (worker.host.storage.get('layout.v1') as Layout | undefined)?.rev ?? 0,
+    told: () => [p.panel.state().layout!.rev, p.panel.state().connection, p.panel.state().saveFailed, status(p.root)],
+  }
+}
+
+for (const heard of [false, true]) {
+  test(`a failed write that the worker made good while it stopped is past for the next worker of the same rev, ${heard ? 'told again' : 'first told'} late`, async (t) => {
+    const p = await editedOnFullDisk(t)
+    const { post } = p.worker.host.orca.panels
+    const held: unknown[] = []
+    p.worker.host.orca.panels.post = (event, payload) => {
+      if (!heard && event === 'layout.changed' && (payload as { saveFailed?: number }).saveFailed === 1) held.push(payload)
+      else post(event, payload)
+    }
+    await p.makeGroup('최종 저장될 그룹')
+    await p.saveDue()
+    p.worker.host.orca.panels.post = post
+    if (heard) held.push(p.posts().findLast((payload) => payload.saveFailed === 1))
+    assert.deepEqual([held.length, p.panel.state().saveFailed, p.written()], [1, heard, 0])
+    p.disk.full = false
+    const before = p.posts().length
+    await deactivate()
+    assert.equal(p.posts().length, before, 'a worker that stops tells nothing')
+    await clock.advance(MINUTE)
+    await p.startAgain()
+    assert.deepEqual([...p.told(), p.written()], [1, 'connected', false, '', 1])
+    const [line] = p.root.byRole('status')
+    const writes = line.textWrites
+    await p.deliver(held[0])
+    await clock.advance(MINUTE)
+    assert.deepEqual([...p.told(), p.written(), line.textWrites], [1, 'connected', false, '', 1, writes])
+    assert.deepEqual(p.layout().groups.map((g) => g.name), ['최종 저장될 그룹'])
+    p.disk.full = true
+    await p.makeGroup('다음')
+    await p.saveDue()
+    assert.deepEqual([...p.told(), p.written()], [2, 'connected', true, NOT_SAVED, 1], 'a failure of its own is told')
+  })
+}
+
+for (const order of ['the answer alone', 'the failure told again after the answer', 'the failure told again before the answer']) {
+  test(`connected to again, the same worker whose layout is not written keeps the warning, not for a moment without it: ${order}`, async (t) => {
+    const p = await editedOnFullDisk(t)
+    await p.makeGroup('미저장 그룹')
+    await p.saveDue()
+    const before = p.told()
+    assert.deepEqual(before, [1, 'connected', true, NOT_SAVED])
+    const failure = p.posts().findLast((payload) => payload.saveFailed === 1)
+    const { post } = p.worker.host.orca.panels
+    p.worker.host.orca.panels.post = (event, payload) => {
+      if (event !== 'layout.changed') post(event, payload)
+    }
+    const answering = Promise.withResolvers<void>()
+    const { request } = p.worker.host
+    p.worker.host.request = async (name, input) => {
+      const answer = await request(name, input)
+      if (name === 'layout.get') await answering.promise
+      return answer
+    }
+    const [line] = p.root.byRole('status')
+    const writes = line.textWrites
+    await p.reconnect()
+    if (order.endsWith('before the answer')) await p.deliver(failure)
+    answering.resolve()
+    await clock.advance(0)
+    assert.deepEqual(p.told(), before)
+    if (order.endsWith('after the answer')) await p.deliver(failure)
+    assert.deepEqual([...p.told(), line.textWrites, p.worker.host.storage.has('layout.v1')], [...before, writes, false])
+  })
+}
+
+test('layout.get answers how the last write went and which worker made it, and posts nothing', async (t) => {
+  const p = await editedOnFullDisk(t)
+  const answer = async () => (await p.worker.host.request('layout.get')) as LayoutAnswer
+  const { saveState: first, ...layout } = await answer()
+  const worker = first?.worker ?? ''
+  assert.match(worker, /^[0-9a-f-]{36}$/)
+  assert.deepEqual(first, { worker, seq: 0, rev: 0, failed: false })
+  assert.deepEqual(Object.keys(layout).sort(), ['bots', 'groups', 'locked', 'mode', 'rev', 'schema', 'updatedAt'])
+
+  await p.makeGroup('하나')
+  await p.saveDue()
+  const [failure] = p.posts().filter((payload) => payload.saveFailed !== undefined)
+  assert.deepEqual(failure, { rev: 1, saveFailed: 1, saveSeq: failure.saveSeq, saveWorker: worker })
+  await p.makeGroup('둘')
+  const posts = p.posts().length
+  const unwritten = await answer()
+  assert.deepEqual([unwritten.rev, unwritten.saveState], [2, { worker, seq: failure.saveSeq, rev: 1, failed: true }])
+  assert.equal(p.posts().length, posts)
+  assert.deepEqual(Object.keys(p.panel.state().layout!).sort(), Object.keys(layout).sort(), 'the panel keeps the layout alone')
+
+  p.disk.full = false
+  await p.makeGroup('셋')
+  await p.saveDue()
+  const written = p.posts().at(-1)!
+  assert.deepEqual((await answer()).saveState, { worker, seq: written.saveSeq, rev: 3, failed: false })
+  await deactivate()
+  await activate(p.worker.host.orca as never)
+  const next = (await answer()).saveState!
+  assert.deepEqual(next, { worker: next.worker, seq: 0, rev: 3, failed: false })
+  assert.notEqual(next.worker, worker)
+})
+
+test('a worker that started again with the clock set back is believed, and the one before it is not', async (t) => {
+  const p = await editedOnFullDisk(t)
+  await p.makeGroup('하나')
+  await p.saveDue()
+  const failure = p.posts().findLast((payload) => payload.saveFailed === 1)
+  p.disk.full = false
+  await deactivate()
+  await clock.advance(MINUTE)
+  const earlier = (seq: number) => Math.max(0, seq - 365 * 24 * 60 * MINUTE)
+  const { request } = p.worker.host
+  const { post } = p.worker.host.orca.panels
+  p.worker.host.orca.panels.post = (event, payload) => {
+    const { saveSeq } = payload as { saveSeq?: number }
+    post(event, saveSeq === undefined ? payload : { ...(payload as object), saveSeq: earlier(saveSeq) })
+  }
+  p.worker.host.request = async (name, input) => {
+    const answer = await request(name, input)
+    const { saveState } = (answer ?? {}) as Partial<LayoutAnswer>
+    return saveState === undefined ? answer : { ...(answer as Layout), saveState: { ...saveState, seq: earlier(saveState.seq) } }
+  }
+  await p.startAgain()
+  assert.deepEqual(p.told(), [1, 'connected', false, ''])
+  p.disk.full = true
+  p.root.byRole('tab')[1].click()
+  await p.makeGroup('둘')
+  await p.saveDue()
+  assert.deepEqual([...p.told(), p.written()], [2, 'connected', true, NOT_SAVED, 1])
+  p.disk.full = false
+  await p.makeGroup('셋')
+  await p.saveDue()
+  assert.deepEqual([...p.told(), p.written()], [3, 'connected', false, '', 3])
+  await p.deliver(failure)
+  await clock.advance(MINUTE)
+  assert.deepEqual(p.told(), [3, 'connected', false, ''])
+})
+
+test('a worker that started again behind the panel is asked when its failed write is the first that is heard of it', async (t) => {
+  const p = await editedOnFullDisk(t)
+  p.disk.full = false
+  await p.makeGroup('하나')
+  await p.saveDue()
+  await deactivate()
+  await activate(p.worker.host.orca as never)
+  p.disk.full = true
+  const { post } = p.worker.host.orca.panels
+  p.worker.host.orca.panels.post = (event, payload) => {
+    if (event !== 'layout.changed' || (payload as { saveFailed?: number }).saveFailed !== undefined) post(event, payload)
+  }
+  await p.worker.host.request('layout.apply', { baseRev: 1, op: { kind: 'groupCreate', name: '다른 패널' } })
+  await p.saveDue()
+  assert.deepEqual([...p.told(), p.written()], [2, 'connected', true, NOT_SAVED, 1])
+})
+
+for (const [how, opened] of [['the panel just opened', false], ['the panel knew that worker', true]] as const) {
+  test(`an answer of a worker that is gone, that comes after the next one told of a failed write, is asked for again: ${how}`, async (t) => {
+    const saveDue = layoutTimers(t)
+    const worker = await startWorker({ demoData: true })
+    const disk = breakDisk(worker.host)
+    disk.full = false
+    const { request } = worker.host
+    const answering = Promise.withResolvers<void>()
+    let holdNext = !opened
+    worker.host.request = async (name, input) => {
+      const answer = await request(name, input)
+      if (name === 'layout.get' && holdNext) {
+        holdNext = false
+        await answering.promise
+      }
+      return answer
+    }
+    const p = await openPanel(worker)
+    if (opened) {
+      holdNext = true
+      for (const listener of worker.listeners) listener('layout.changed', { rev: 0 })
+      await clock.advance(0)
+    }
+    await deactivate()
+    await activate(worker.host.orca as never)
+    disk.full = true
+    const { post } = worker.host.orca.panels
+    worker.host.orca.panels.post = (event, payload) => {
+      if (event !== 'layout.changed' || (payload as { saveFailed?: number }).saveFailed !== undefined) post(event, payload)
+    }
+    await request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: '다른 패널' } })
+    await saveDue()
+    answering.resolve()
+    await clock.advance(0)
+    assert.deepEqual([p.panel.state().layout!.rev, p.panel.state().connection, p.panel.state().saveFailed, status(p.root)], [1, 'connected', true, NOT_SAVED])
+  })
+}
 
 test('a reset just before the worker starts again can still be restored', async () => {
   const worker = await startWorker({ demoData: true })
