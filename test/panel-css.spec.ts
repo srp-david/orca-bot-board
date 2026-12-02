@@ -1,0 +1,118 @@
+// The panel's styles: colours from Orca's variables only, and nothing moves when motion is off
+// (docs/design.md 14).
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { checkCssColors, cssRules, listFiles, readRepoFile } from './guards.ts'
+
+const cssRulesOf = (css: string) => checkCssColors('src/panel/x.css', css).map((v) => v.rule)
+const valueRules = (value: string) => cssRulesOf(`a { color: ${value}; }`)
+
+test('catches hex colours of every length', () => {
+  for (const hex of ['#fff', '#FFF8', '#a1b2c3', '#a1b2c3d4']) assert.deepEqual(valueRules(hex), ['hex color'], hex)
+})
+
+test('catches colour functions, in any letter case', () => {
+  for (const value of [
+    'rgb(0 0 0)', 'rgba(0, 0, 0, .5)', 'RGB(1,2,3)', 'hsl(0 0% 0%)', 'hsla(0, 0%, 0%, 1)', 'hwb(0 0% 0%)',
+    'lab(0 0 0)', 'lch(0 0 0)', 'oklab(0 0 0)', 'oklch(0 0 0)', 'color(srgb 0 0 0)',
+  ]) {
+    assert.deepEqual(valueRules(value), ['color function'], value)
+  }
+})
+
+test('catches named colours, in any letter case and wherever a value has one', () => {
+  for (const name of ['red', 'Black', 'WHITE', 'rebeccapurple', 'lightgoldenrodyellow', 'grey']) {
+    assert.deepEqual(valueRules(name), ['named color'], name)
+  }
+  assert.deepEqual(valueRules('color-mix(in srgb, var(--orca-border) 50%, white)'), ['named color'])
+  assert.deepEqual(cssRulesOf('a { border: 1px solid red }'), ['named color'], 'the last declaration needs no semicolon')
+  assert.deepEqual(cssRulesOf('a { --mine: tomato; }'), ['named color'])
+  assert.deepEqual(valueRules('var(--orca-ring, navy)'), ['named color'])
+})
+
+test('lets Orca variables, color-mix with transparent, and the colour keywords through', () => {
+  for (const value of [
+    'var(--orca-foreground)', 'color-mix(in srgb, var(--orca-border) 40%, transparent)', 'transparent', 'currentColor', 'inherit',
+  ]) {
+    assert.deepEqual(valueRules(value), [], value)
+  }
+})
+
+test('does not take selectors, names, comments, strings or longer words for colours', () => {
+  assert.deepEqual(cssRulesOf('#fade, #add:hover, .red { margin: 0; }'), [])
+  assert.deepEqual(cssRulesOf('/* red #fff rgb(0 0 0) */ a { margin: 0; }'), [])
+  assert.deepEqual(cssRulesOf('a { grid-area: red-box; width: var(--red); font-family: "Red Hat", sans-serif; }'), [])
+  assert.deepEqual(cssRulesOf('a { content: "a;b{c}"; white-space: nowrap; }'), [])
+})
+
+test('reports each line, inside nested rules and media queries too', () => {
+  const css = 'a {\n  color: var(--orca-foreground);\n  &:hover { color: red; }\n}\n@media (width > 10px) {\n  b { color: #fff; }\n}\n'
+  assert.deepEqual(checkCssColors('src/panel/x.css', css), [
+    { file: 'src/panel/x.css', line: 3, rule: 'named color' },
+    { file: 'src/panel/x.css', line: 6, rule: 'hex color' },
+  ])
+})
+
+test('in HTML it reads style elements and style attributes only', () => {
+  const html = '<p id="red">red #fff</p>\n<style media="all">\n  a { color: red; }\n</style>\n<p style="color: #fff">x</p>\n'
+  assert.deepEqual(checkCssColors('src/panel/x.html', html), [
+    { file: 'src/panel/x.html', line: 3, rule: 'named color' },
+    { file: 'src/panel/x.html', line: 5, rule: 'hex color' },
+  ])
+})
+
+const styleFiles = listFiles('src/panel').filter((f) => /\.(css|html)$/.test(f))
+
+test('no colour is written in the panel styles', () => {
+  assert.ok(styleFiles.includes('src/panel/panel.css'), 'scans panel.css')
+  assert.ok(styleFiles.includes('src/panel/index.html'), 'scans index.html')
+  assert.deepEqual(styleFiles.flatMap((f) => checkCssColors(f, readRepoFile(f))), [])
+})
+
+/** Every `--orca-*` variable Orca gives a frame (orca-plugin-authoring, "Theme variables in frames"). */
+const ORCA_VARIABLES = new Set([
+  'background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground', 'primary', 'primary-foreground',
+  'secondary', 'secondary-foreground', 'muted', 'muted-foreground', 'accent', 'accent-foreground', 'destructive',
+  'destructive-foreground', 'border', 'input', 'ring', 'radius', 'font-sans', 'font-mono',
+])
+
+const css = readRepoFile('src/panel/panel.css')
+
+test('the panel styles use only variables Orca gives a frame', () => {
+  const used = [...css.matchAll(/--orca-([\w-]+)/g)].map((m) => m[1])
+  assert.ok(used.length > 0)
+  assert.deepEqual(used.filter((name) => !ORCA_VARIABLES.has(name)), [])
+})
+
+test('index.html loads panel.css and has no style of its own', () => {
+  const html = readRepoFile('src/panel/index.html')
+  assert.match(html, /<link rel="stylesheet" href="\.\/panel\.css" \/>/)
+  assert.doesNotMatch(html, /<style|style=/)
+})
+
+// --- Motion -----------------------------------------------------------------------------------
+
+/** What must be off, on every element and its ::before and ::after. */
+const EVERYTHING = ['*', '*::before', '*::after']
+
+const selectorsOf = (selector: string) => selector.split(',').map((s) => s.trim()).sort()
+
+const turnsMotionOff = (declarations: string) =>
+  /(^|;)\s*transition:\s*none\s*!important/.test(declarations) && /(^|;)\s*animation:\s*none\s*!important/.test(declarations)
+
+test('prefers-reduced-motion turns every transition and animation off', () => {
+  const off = cssRules(css).filter((r) => r.media === '(prefers-reduced-motion: reduce)' && turnsMotionOff(r.declarations))
+  assert.deepEqual(off.map((r) => selectorsOf(r.selector)), [[...EVERYTHING].sort()])
+})
+
+test('animations: off turns every transition and animation off', () => {
+  const off = cssRules(css).filter((r) => r.media === null && turnsMotionOff(r.declarations))
+  const expected = EVERYTHING.map((s) => `html[data-animations="off"] ${s}`).sort()
+  assert.deepEqual(off.map((r) => selectorsOf(r.selector)), [expected])
+})
+
+test('no other rule can win over them, and nothing moves forever', () => {
+  const important = cssRules(css).filter((r) => /!important/.test(r.declarations) && !turnsMotionOff(r.declarations))
+  assert.deepEqual(important.filter((r) => /(^|;)\s*(transition|animation)/.test(r.declarations)), [])
+  assert.doesNotMatch(css, /\binfinite\b/)
+})

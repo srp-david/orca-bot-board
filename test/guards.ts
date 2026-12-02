@@ -181,6 +181,94 @@ export function checkPanelSinks(file: string, content: string): Violation[] {
   return findViolations(file, content, PANEL_SINK_RULES)
 }
 
+// --- Panel styles (docs/design.md 14) ----------------------------------------------------------
+// Colours come from Orca's variables. Only declaration values are looked at: a selector such as
+// `#add` or `.red` is not a colour.
+
+const NAMED_COLORS =
+  'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood ' +
+  'cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray ' +
+  'darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen ' +
+  'darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue ' +
+  'firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew ' +
+  'hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan ' +
+  'lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray ' +
+  'lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue ' +
+  'mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred ' +
+  'midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid ' +
+  'palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple ' +
+  'rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue ' +
+  'slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white ' +
+  'whitesmoke yellow yellowgreen'
+
+const CSS_COLOR_RULES: Rule[] = [
+  { rule: 'hex color', pattern: /#[0-9a-f]{3,8}\b/gi },
+  { rule: 'color function', pattern: /(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(/gi },
+  { rule: 'named color', pattern: new RegExp(`(?<![\\w-])(?:${NAMED_COLORS.replaceAll(' ', '|')})(?![\\w-])`, 'gi') },
+]
+
+const blank = (text: string) => text.replace(/[^\n]/g, ' ')
+
+const CSS_COMMENT = /\/\*[\s\S]*?\*\//g
+const CSS_STRING = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g
+
+/** The pieces of `css` between `{`, `}` and `;`, comments and strings blanked: where each starts and what ends it. */
+function cssPieces(css: string): { start: number; text: string; end: string }[] {
+  const masked = css.replace(CSS_COMMENT, blank).replace(CSS_STRING, blank)
+  return Array.from(masked.matchAll(/([^{};]*)([{};]|$)/g), (m) => ({ start: m.index, text: m[1], end: m[2] }))
+}
+
+/** `css` with everything but declaration values blanked, so every index stays where it was. */
+function onlyValues(css: string): string {
+  const out = [...blank(css)]
+  for (const { start, text, end } of cssPieces(css)) {
+    const colon = text.indexOf(':')
+    if (end === '{' || colon < 0) continue
+    for (let i = colon + 1; i < text.length; i++) out[start + i] = text[i]
+  }
+  return out.join('')
+}
+
+/** The style elements and attributes of `html`, everything else blanked. */
+function onlyStyles(html: string): string {
+  let out = blank(html)
+  const keep = (start: number, text: string) => {
+    out = out.slice(0, start) + text + out.slice(start + text.length)
+  }
+  for (const m of html.matchAll(/(<style\b[^>]*>)([\s\S]*?)<\/style\s*>/gi)) keep(m.index + m[1].length, m[2])
+  for (const m of html.matchAll(/(\sstyle\s*=\s*["'])([^"']*)/gi)) keep(m.index + m[1].length, m[2])
+  return out
+}
+
+export function checkCssColors(file: string, content: string): Violation[] {
+  const css = file.endsWith('.html') ? onlyStyles(content) : content
+  return findViolations(file, onlyValues(css), CSS_COLOR_RULES)
+}
+
+export type CssRule = { selector: string; media: string | null; declarations: string }
+
+/** The style rules of `css`, each with the media query it is in. */
+export function cssRules(css: string): CssRule[] {
+  const rules: CssRule[] = []
+  const open: string[] = []
+  let declarations = ''
+  for (const { start, text, end } of cssPieces(css)) {
+    const raw = css.slice(start, start + text.length).replace(CSS_COMMENT, '').trim()
+    if (end === '{') {
+      open.push(raw)
+      declarations = ''
+      continue
+    }
+    declarations += `${raw};`
+    if (end !== '}') continue
+    const selector = open.pop() ?? ''
+    const media = open.find((s) => s.startsWith('@media '))?.slice('@media '.length) ?? null
+    if (!selector.startsWith('@')) rules.push({ selector, media, declarations })
+    declarations = ''
+  }
+  return rules
+}
+
 // --- Anonymity (docs/design.md 12.4) ---------------------------------------------------------
 // Applies to published text only: src/ and test/ handle made-up Windows paths on purpose.
 // A violation names the rule, never the matched text, since test output may be shared.

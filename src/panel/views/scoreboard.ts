@@ -37,6 +37,7 @@ export function createScoreboard(document: Document, pick: (target: ScoreTarget)
         setText(count, String(value))
         setText(label, t(`score.${kind}`))
         setAttribute(el, 'aria-label', t(`score.${kind}Name`, { count: value }))
+        setAttribute(el, 'data-zero', value === 0 ? '' : null)
       },
     }
   }

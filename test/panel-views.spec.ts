@@ -82,6 +82,16 @@ test('scoreboard: no number is made up before the first snapshot', () => {
   assert.doesNotMatch(board.el.visibleText(), /\d/)
 })
 
+test('scoreboard: a zero is marked, so it is not made to stand out', () => {
+  const board = scoreboard()
+  board.update(withHub({ score: { ...hub.score, needsYou: 0 } }))
+  const decisions = board.el.button('결정 대기 0건')
+  assert.equal(decisions.getAttribute('data-zero'), '')
+  assert.equal(board.el.button('막힘 1건').getAttribute('data-zero'), null)
+  board.update(withHub())
+  assert.equal(decisions.getAttribute('data-zero'), null)
+})
+
 test('scoreboard: the language changes on the next update', () => {
   const board = scoreboard()
   board.update(withHub())

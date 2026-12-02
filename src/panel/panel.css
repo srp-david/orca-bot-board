@@ -1,0 +1,218 @@
+/* Colours come from Orca's --orca-* variables only (docs/design.md 14); test/panel-css.spec.ts checks it. */
+
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  padding: 8px 12px 12px;
+  font: 13px/1.45 var(--orca-font-sans);
+  color: var(--orca-foreground);
+  background: var(--orca-background);
+  overflow-wrap: anywhere;
+}
+
+p {
+  margin: 0;
+}
+
+button {
+  margin: 0;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--orca-radius);
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+button:hover {
+  color: var(--orca-accent-foreground);
+  background: var(--orca-accent);
+}
+
+:focus-visible {
+  outline: 2px solid var(--orca-ring);
+  outline-offset: 1px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Scoreboard */
+
+.score-numbers,
+.score-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+}
+
+.score {
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.score-count {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-label {
+  text-align: start;
+}
+
+.score-provider .score-glyph {
+  color: var(--orca-muted-foreground);
+}
+
+.score-needsYou .score-count {
+  padding: 0 5px;
+  border-radius: var(--orca-radius);
+  color: var(--orca-primary-foreground);
+  background: var(--orca-primary);
+}
+
+.score-blocked .score-glyph,
+.score-failed .score-glyph {
+  color: var(--orca-destructive);
+}
+
+.score[data-zero] .score-glyph,
+.score[data-zero] .score-count {
+  padding: 0;
+  color: inherit;
+  background: transparent;
+}
+
+.score-loading,
+.note,
+.updated {
+  color: var(--orca-muted-foreground);
+}
+
+/* Tabs, refresh and the quiet line */
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--orca-border);
+}
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 2px solid transparent;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+
+.tab[aria-selected="true"] {
+  font-weight: 600;
+  border-bottom-color: var(--orca-primary);
+}
+
+.badge {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  text-align: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+
+.updated {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notice {
+  margin-top: 6px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--orca-destructive) 45%, transparent);
+  border-radius: var(--orca-radius);
+  background: color-mix(in srgb, var(--orca-destructive) 10%, transparent);
+}
+
+/* Tab panels */
+
+.tab-panel {
+  margin-top: 10px;
+}
+
+.note {
+  margin-top: 2px;
+}
+
+.filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.filter-chip {
+  min-width: 0;
+  padding: 1px 8px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  color: var(--orca-secondary-foreground);
+  background: var(--orca-secondary);
+}
+
+/* Motion (docs/design.md 14) */
+
+html[data-animations="off"] *,
+html[data-animations="off"] *::before,
+html[data-animations="off"] *::after {
+  transition: none !important;
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
