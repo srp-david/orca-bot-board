@@ -2,7 +2,7 @@
 // (docs/design.md 14).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkCssColors, cssRules, listFiles, readRepoFile } from './guards.ts'
+import { ORCA_VARIABLES, checkCssColors, checkCssVariables, cssRules, listFiles, readRepoFile } from './guards.ts'
 
 const cssRulesOf = (css: string) => checkCssColors('src/panel/x.css', css).map((v) => v.rule)
 const valueRules = (value: string) => cssRulesOf(`a { color: ${value}; }`)
@@ -79,19 +79,42 @@ test('no colour is written in the panel styles', () => {
   assert.deepEqual(styleFiles.flatMap((f) => checkCssColors(f, readRepoFile(f))), [])
 })
 
-/** Every `--orca-*` variable Orca gives a frame (orca-plugin-authoring, "Theme variables in frames"). */
-const ORCA_VARIABLES = new Set([
-  'background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground', 'primary', 'primary-foreground',
-  'secondary', 'secondary-foreground', 'muted', 'muted-foreground', 'accent', 'accent-foreground', 'destructive',
-  'destructive-foreground', 'border', 'input', 'ring', 'radius', 'font-sans', 'font-mono',
-])
-
 const css = readRepoFile('src/panel/panel.css')
 
+const unknownIn = (css: string, file = 'src/panel/x.css') => checkCssVariables(file, css).map((v) => v.rule)
+
+test('catches every variable that is not one Orca gives a frame', () => {
+  assert.deepEqual(unknownIn('a { color: var(--brand); }'), ['unknown variable: --brand'])
+  for (const [css, name] of [
+    ['a { color: var(--orca-brand); }', '--orca-brand'],
+    ['a { color: VAR( --brand ); }', '--brand'],
+    ['a { color: var(/* x */ --brand, var(--orca-border)); }', '--brand'],
+    ['a { color: color-mix(in srgb, var(--brand) 40%, transparent); }', '--brand'],
+    ['a { color: var(--orca-ring, var(--brand)); }', '--brand'],
+    ['a { color: var(--orca-Border); }', '--orca-Border'],
+    ['a { --orca-brand: 1px; }', '--orca-brand'],
+    ['a::before { content: "/*"; } b { color: var(--brand); } /* end */', '--brand'],
+  ]) {
+    assert.deepEqual(unknownIn(css), [`unknown variable: ${name}`], css)
+  }
+})
+
+test('lets every variable Orca gives a frame through, and what only looks like one', () => {
+  assert.equal(ORCA_VARIABLES.size, 22)
+  for (const name of ORCA_VARIABLES) assert.deepEqual(unknownIn(`a { margin: var(--orca-${name}); }`), [], name)
+  assert.deepEqual(unknownIn('/* var(--brand) */ .a--orca-b { content: "var(--brand)"; }'), [])
+})
+
+test('in HTML it reads the variables of styles only, each with its line', () => {
+  const html = '<p>var(--brand)</p>\n<style>\n  a { color: var(--brand); }\n</style>\n'
+  assert.deepEqual(checkCssVariables('src/panel/x.html', html), [
+    { file: 'src/panel/x.html', line: 3, rule: 'unknown variable: --brand' },
+  ])
+})
+
 test('the panel styles use only variables Orca gives a frame', () => {
-  const used = [...css.matchAll(/--orca-([\w-]+)/g)].map((m) => m[1])
-  assert.ok(used.length > 0)
-  assert.deepEqual(used.filter((name) => !ORCA_VARIABLES.has(name)), [])
+  assert.match(css, /var\(--orca-/)
+  assert.deepEqual(styleFiles.flatMap((f) => checkCssVariables(f, readRepoFile(f))), [])
 })
 
 test('index.html loads panel.css and has no style of its own', () => {

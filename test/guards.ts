@@ -255,6 +255,22 @@ export function checkCssColors(file: string, content: string): Violation[] {
   return findViolations(file, onlyValues(css), CSS_COLOR_RULES)
 }
 
+/** Every `--orca-*` variable Orca gives a frame (orca-plugin-authoring, "Theme variables in frames"). */
+export const ORCA_VARIABLES = new Set([
+  'background', 'foreground', 'card', 'card-foreground', 'popover', 'popover-foreground', 'primary', 'primary-foreground',
+  'secondary', 'secondary-foreground', 'muted', 'muted-foreground', 'accent', 'accent-foreground', 'destructive',
+  'destructive-foreground', 'border', 'input', 'ring', 'radius', 'font-sans', 'font-mono',
+])
+
+const CSS_VARIABLE = /(?:(?<![\w-])var\(\s*|(?<![\w-])(?=--orca-))(--[^\s,:;(){}]*)/gi
+
+export function checkCssVariables(file: string, content: string): Violation[] {
+  const css = maskCss(file.endsWith('.html') ? onlyStyles(content) : content)
+  return [...css.matchAll(CSS_VARIABLE)]
+    .filter(([, name]) => !(name.startsWith('--orca-') && ORCA_VARIABLES.has(name.slice('--orca-'.length))))
+    .map((m) => ({ file, line: lineAt(css, m.index), rule: `unknown variable: ${m[1]}` }))
+}
+
 export type CssRule = { selector: string; media: string | null; declarations: string }
 
 export function cssRules(css: string): CssRule[] {
