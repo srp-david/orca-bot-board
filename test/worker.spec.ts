@@ -507,3 +507,69 @@ test('AC-8: deactivate waits for the read going on, stops every timer, saves, th
   assert.deepEqual(await again.host.request('snapshot.get', { haveRev: 1 }), { rev: 1, unchanged: true })
   assert.equal(((await again.host.request('layout.get')) as { rev: number }).rev, 0)
 })
+
+test('AC-8: deactivate waits for the relation update going on, then saves the layout and the relations, then disposes', async () => {
+  const order: string[] = []
+  const gate = Promise.withResolvers<void>()
+  const m = await mount({
+    relations: fakeRelations({
+      async update() {
+        order.push('update')
+        await gate.promise
+        order.push('updated')
+      },
+      flush: async () => void order.push(`flush, handlers ${m.host.registered() > 0 ? 'still there' : 'gone'}`),
+      dispose: () => void order.push('dispose'),
+    }),
+  })
+  m.host.orca.storage.set = async (key) => void order.push(`set ${key}`)
+  for (let i = 0; i < 100 && order.length === 0; i++) await visibleFor(m, 5 * SECOND)
+  const reads = m.reader.calls.length
+  await m.host.request('layout.apply', { baseRev: 0, op: { kind: 'groupCreate', name: 'Ops' } })
+  const posts = m.host.posts.length
+  let done = false
+  const stopping = deactivate().then(() => (done = true))
+  await m.clock.advance(MINUTE)
+  assert.equal(done, false, 'deactivate waits for the update')
+  assert.deepEqual(order, ['update'])
+  gate.resolve()
+  await stopping
+  assert.deepEqual(order.filter((o) => !o.startsWith('update')), ['set layout.v1', 'flush, handlers still there', 'dispose'])
+  assert.equal(order.filter((o) => o === 'update').length, order.filter((o) => o === 'updated').length)
+  assert.deepEqual([m.reader.calls.length, m.host.posts.length], [reads, posts], 'nothing read or posted after')
+  assert.equal(m.host.registered(), 0)
+})
+
+test('AC-8: relations that cannot be saved are reported, and everything is still let go of', async () => {
+  let disposed = 0
+  const m = await mount({
+    relations: fakeRelations({
+      flush: async () => {
+        throw new Error('storage offline')
+      },
+      dispose: () => void disposed++,
+    }),
+  })
+  await assert.rejects(deactivate(), /storage offline/)
+  assert.equal(disposed, 1)
+  assert.equal(m.host.registered(), 0)
+  assert.equal(m.clock.pending(), 0)
+})
+
+test('AC-8: the next activation goes on from the relations deactivate saved', async () => {
+  const first = await mount({ relations: 'store' })
+  await visibleFor(first, 15 * MINUTE)
+  await deactivate()
+  const saved = first.host.storage.get('relations.v1')
+  assert.ok(saved)
+
+  // Nothing left in the inbox: the hierarchy can only come from what was saved
+  const fixture = structuredClone(hubFixture)
+  for (const [command, response] of Object.entries(fixture.responses)) {
+    if (command.startsWith('orchestration inbox ')) (response as { result: { messages: unknown[] } }).result.messages = []
+  }
+  const again = await mount({ fixture, relations: 'store' })
+  again.host.storage.set('relations.v1', saved)
+  await visibleFor(again, 15 * MINUTE)
+  assert.deepEqual(primaryNames(await snapshotOf(again)), HUB_PRIMARY)
+})

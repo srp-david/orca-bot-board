@@ -321,14 +321,16 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
     idle: async () => {
       await applying
       await Promise.all(toggles)
+      await relating
       await statusBar.show(snapshot) // waits for the last update; shows nothing new
     },
   })
 }
 
 /**
- * Stops reading (a read going on finishes first) and every timer, saves the layout and relations,
- * then releases handlers. A failed final save rejects, after everything else was done.
+ * Stops reading (a read or a relation update going on finishes first) and every timer, saves the
+ * layout and relations, then releases handlers. A failed final save rejects, after everything else
+ * was done.
  */
 export async function deactivate(): Promise<void> {
   const current = session
@@ -354,6 +356,7 @@ export async function deactivate(): Promise<void> {
     } catch (error) {
       errors.push(error)
     }
+    running?.relations?.dispose()
   } finally {
     for (const d of current.disposables) d.dispose()
   }
