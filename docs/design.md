@@ -320,7 +320,8 @@ type Snapshot = {
   graph: { edges: Edge[] }    // 추론한 관계
   signals: Signal[]           // 정체·이상
   score: Score
-  truncated: { items: boolean; flows: boolean; agents: boolean }
+  truncated: { items: boolean; flows: boolean; agents: boolean; automations: boolean
+               questions: boolean }   // questions: 결정 대기 질문 일부를 400자로 줄임
 }
 
 type Bot = {
@@ -353,7 +354,8 @@ type Item = {
   wait: null | { text: string; at: number }   // 실측 모양(ADR 0001 X5). `{ note }`가 아님
   links: { kind: 'dispatch' | 'pr' | 'automation' | 'url'; ref: string; state?: string; title?: string }[]   // 'url'은 실측에서 확인(ADR 0001 F16)
   lastActivityAt: number; createdAt: number
-  related: string[]           // 묶어 보기가 켜져 있을 때 연결된 항목 uid
+  related: string[]           // 묶어 보기가 켜져 있을 때 연결된 항목 uid. 확실한 것부터
+  relatedConfidence?: Record<string, 'high' | 'medium' | 'low'>   // related의 uid별 확실한 정도(6.6). related가 비면 없음
 }
 
 type Agent = {
@@ -391,7 +393,8 @@ type Edge = {
 
 type Signal = { kind: 'stale-needs-you' | 'orphan-in-progress' | 'failed-automation' | 'failed-worker'
                     | 'blocked-agent' | 'long-waiting'
-                botId: string | null; itemUid?: string; agentKey?: string; automationId?: string; since: number }
+                botId: string | null; itemUid?: string; agentKey?: string; automationId?: string; since: number
+                thresholdMinutes?: number }   // stale-needs-you를 판정한 기준(분)
 
 type Score = { working: number; byProvider: Record<string, number>; needsYou: number; blocked: number; failed: number }
 
@@ -752,7 +755,7 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 | `presence.report` | `{ panelId: string }` (패널이 그려지는 동안 뜰 때와 15초마다. `panelId`는 패널 문서가 시작할 때 정한 임의 값, `[A-Za-z0-9_-]` 1~64자) | `{ tier: 'visible' \| 'hidden' \| 'off' }` |
 | `snapshot.get` | `{ haveRev?: number }` | `{ rev, snapshot }` 또는 `{ rev, unchanged: true }` |
 | `refresh.now` | — | `{ started: boolean, retryAfterMs?: number }` |
-| `layout.get` | — | `Layout` |
+| `layout.get` | — | `Layout`과 선택 필드 `saveState?: { worker: string, seq: number, rev: number, failed: boolean }` |
 | `layout.apply` | `{ baseRev, op }` | `{ layout }` (실패: `conflict`, `invalid_params`) |
 | `avatar.get` | `{ keys: string[] }` (8개까지) | `{ avatars: Record<string, string \| null> }` (data URI) |
 | `item.history` | `{ botId, number }` | `{ events: HistoryEvent[], more: boolean }` |
@@ -763,9 +766,10 @@ inbox는 최근 N건만 보여 주므로, 그때그때 계산하면 관계가 �
 | 이름 | 내용 |
 |---|---|
 | `snapshot.changed` | `{ rev }` — 패널이 `snapshot.get`으로 받아 감 |
-| `layout.changed` | `{ rev }` |
+| `layout.changed` | 배치가 바뀌면 `{ rev }`, 저장을 시도한 뒤에는 `{ rev, saveFailed?: 0 \| 1, saveSeq?: number, saveWorker?: string }` |
 | `refresh.progress` | `{ done, total }` — 새로고침 진행(8.4) |
 
+- `saveState`는 마지막 저장이 어떻게 끝났는지입니다. `failed`는 실패했는지, `rev`는 저장하려던 배치의 rev, `seq`는 나중 저장일수록 큰 수(아직 저장한 적이 없으면 0), `worker`는 답한 worker가 시작할 때 정한 임의 id입니다. `layout.changed`의 `saveFailed`(1이면 실패)·`saveSeq`·`saveWorker`도 같은 값이고, 저장하지 않고 배치만 바뀐 알림에는 없습니다. `seq`는 같은 worker 안에서만 비교합니다.
 - 스냅숏을 알림에 싣지 않는 이유는 알림 한도(256 KiB)가 응답 한도(1 MiB)보다 작기 때문입니다.
 - `navigate`의 `target`은 `{ kind: 'bot', botId }`, `{ kind: 'agent', key }` 둘뿐입니다. 패널은 경로나 터미널 id를 보내지 않습니다. worker가 자기가 가진 자료에서 찾습니다.
 - 입력은 worker가 모두 다시 검사합니다(타입, 길이, UUID 모양, 아는 id인지). 요청마다 받는 키 밖의 키(`__proto__`·`constructor`·`prototype` 포함), 틀린 타입, 길이 초과, 64 KiB를 넘는 입력은 `invalid_params`로 거절하고 아무것도 바꾸지 않습니다. `snapshot.get`은 `{ haveRev?: 0 이상 정수 }`만, `refresh.now`와 `layout.get`은 입력 없음이나 빈 객체만 받습니다.
