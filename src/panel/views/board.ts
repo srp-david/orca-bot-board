@@ -17,7 +17,6 @@ export type BoardActions = NodeActions & { selectView(view: BoardView): void; to
 export type Board = {
   el: HTMLElement
   update(state: PanelState, now: number): void
-  /** A key pressed anywhere in the board's tab. */
   keydown(event: KeyboardEvent): void
 }
 

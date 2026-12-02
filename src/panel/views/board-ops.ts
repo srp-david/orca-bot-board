@@ -7,7 +7,6 @@ import { bucketOf } from '../board-edit.ts'
 /** Where a drawn bot stands: `siblings` as drawn, itself among them. */
 export type Place = { parentId: string | null; groupId: string | null; siblings: readonly string[] }
 
-/** The placed bots that are drawn. */
 export type Outline = ReadonlyMap<string, Place>
 
 /** Where a bot is to go. `before`: a sibling, or null for after all of them; without it, at the end. */
@@ -52,13 +51,11 @@ export function isUnplaced(view: BoardView, botId: string): boolean {
   return view.unplaced.some((u) => u.botId === botId)
 }
 
-/** The bot and everything under it. */
 export function descendantsOf(view: BoardView, botId: string): string[] {
   const node = nodeOf(placedRoots(view), botId)
   return node === null ? [botId] : withDescendants(node)
 }
 
-/** The bots that `botId` can be put under. */
 export function parentsFor(view: BoardView, botId: string): string[] {
   const own = new Set(descendantsOf(view, botId))
   return placedRoots(view).flatMap(withDescendants).filter((id) => !own.has(id))
@@ -86,7 +83,6 @@ export function slotOp(botId: string, slot: Slot, view: BoardView, layout: Layou
   return parentId === null ? { kind: 'setGroup', botId, groupId, ...position } : { kind: 'setParent', botId, parentId, ...position }
 }
 
-/** One place up or down among its siblings; null at the end of them. */
 export function stepOp(botId: string, step: -1 | 1, outline: Outline, view: BoardView, layout: Layout): LayoutOp | null {
   const place = outline.get(botId)
   if (place === undefined) return null

@@ -4,7 +4,6 @@ import { applyEdit, type ApplyEditContext, type Layout, type LayoutBot, type Lay
 
 export const MAX_UNDO = 20
 
-/** What can be undone: nothing, the last edit, or the reset that was just made. */
 export type Undoable = null | 'edit' | 'reset'
 
 export type EditContext = Pick<ApplyEditContext, 'knownBotIds' | 'graph' | 'now'>
@@ -46,7 +45,6 @@ type UndoEntry =
 type Sent = { kind: 'saved'; layout: Layout } | { kind: 'impossible' } | { kind: 'refused' }
 
 export function createBoardEdit(deps: BoardEditDeps): BoardEdit {
-  /** The layout the worker answered last. */
   let confirmed: Layout | null = null
   let sending: { op: LayoutOp; backup: Layout | null } | null = null
   let waiting: Job[] = []

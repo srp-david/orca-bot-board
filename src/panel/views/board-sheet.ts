@@ -27,7 +27,6 @@ export type Sheet = { el: HTMLElement; update(input: SheetInput): void }
 
 export const SHEET_ID = 'edit-sheet'
 
-/** `run` is null while it is not possible. */
 type Item = { key: string; text: string; run: (() => void) | null }
 
 export function createEditSheet(document: Document, actions: EditActions, focusFallback: HTMLElement): Sheet {

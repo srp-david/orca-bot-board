@@ -17,7 +17,6 @@ const UNPLACED = 'bot-e'
 
 const at = (order: number, change: Partial<LayoutBot> = {}): LayoutBot => ({ parent: null, group: null, order, lastSeenAt: 0, ...change })
 
-/** g-1: hub (bot-a, bot-b); g-2, folded: bot-c; no group: bot-d; not placed: bot-e. */
 function manual(): Layout {
   return {
     schema: 1, rev: 4, updatedAt: 0, mode: 'manual', locked: false,
@@ -95,7 +94,6 @@ function open({ layout = manual() as Layout | null, editing = true, events = [] 
     input: () => shown('sheet-input')[0],
     mark: () => shown('drop-mark')[0] ?? null,
     strip: () => shown('drop-strip')[0] ?? null,
-    /** The middle of a bot's box, or a part of the way down, in the window. */
     point: (name: string, down = 0.5) => {
       const n = result().nodes.find((one) => one.botId === id(name))!
       return { clientX: 10 + n.x + n.width / 2, clientY: 100 + n.y + n.height * down }
@@ -120,8 +118,6 @@ function dragFrom(handle: FakeElement) {
 
 const refusedNames = (p: Opened) =>
   p.shown('bot-node').filter((n) => n.getAttribute('data-drop-invalid') !== null).map((n) => n.byClass('bot-name')[0].visibleText()).sort()
-
-// --- The lock (7.1) ---
 
 test('the board opens locked, also when the stored lock is open: no handles, no menus, no editing tools', () => {
   const p = open({ editing: false })
@@ -178,8 +174,6 @@ test('the status list has no editing', () => {
 test('a board without editing only shows', () => {
   assert.deepEqual(open({ editable: false, editing: false }).shown('edit-toggle'), [])
 })
-
-// --- Drags (7.2) ---
 
 test('dragging a bot asks for nothing until it is dropped, and then for one edit, with what is under it', () => {
   const p = open()
@@ -310,8 +304,6 @@ test('a drag ends when its bot goes away or is moved by another panel, and the n
     assert.deepEqual(p.ops, [{ kind: 'setGroup', botId: id('bot-b'), groupId: 'g-1', index: 0 }])
   }
 })
-
-// --- Menus and forms, without a drag (7.2, 7.3) ---
 
 test("a bot's menu: its parent, its group, up, down, and to the root", () => {
   const p = open()
@@ -470,8 +462,6 @@ test('undo is offered while there is something to undo, and restore right after 
   p.dispatch({ type: 'undo.changed', undoable: null })
   assert.equal(p.document.activeElement, p.toggle(), 'focus is not left on a button that went away')
 })
-
-// --- Keys (7.2) ---
 
 test('Alt with up or down moves a bot among its siblings, and a group among the groups', () => {
   const p = open()

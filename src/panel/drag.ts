@@ -26,7 +26,6 @@ const HALF_GAP = 4
 const LINE_HEIGHT = 2
 const OUTSIDE_GROUPS = 28
 
-/** The bots a drop on is not possible. */
 export function refusesDrop(source: DragSource, view: BoardView): ReadonlySet<string> {
   const unplaced = view.unplaced.map((u) => u.botId)
   if (source.kind === 'bot') return new Set([...descendantsOf(view, source.botId), ...unplaced])
@@ -83,7 +82,6 @@ function botDropAt(source: DragSource & { kind: 'bot' }, point: Point, { result,
   return drop({ ...place, before: place.siblings[place.siblings.indexOf(node.botId) + 1] ?? null }, line(y + height + HALF_GAP, node))
 }
 
-/** The bot of the row at that height, or of the last row above it; of two on a row the one on that side. */
 function nodeNear({ nodes }: LayoutSection, point: Point): LayoutNode | null {
   const row = nodes.filter((n) => n.y - HALF_GAP <= point.y)
   const y = row.length === 0 ? nodes[0]?.y : Math.max(...row.map((n) => n.y))
@@ -112,7 +110,6 @@ export type PointerDragEvents<S> = {
   dropped(source: S, at: Point): void
   /** After a drop too. */
   ended(source: S): void
-  /** Pressed and let go without moving. */
   tapped(source: S): void
 }
 

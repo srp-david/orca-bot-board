@@ -55,7 +55,6 @@ export type PanelState = {
   editing: boolean
   sheet: EditSheet | null
   undoable: Undoable
-  /** A layout edit that could not be saved. */
   saveFailed: boolean
   firstFailedAt: Partial<Record<SourceKind, number>>
 }

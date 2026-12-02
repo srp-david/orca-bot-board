@@ -96,7 +96,6 @@ export class FakeElement {
   get offsetHeight(): number {
     return this.shown() ? this.ownerDocument.cardHeight : 0
   }
-  /** Where it is in the window: below and beside what `graphLeft` and `graphTop` say. */
   getBoundingClientRect(): { left: number; top: number } {
     return { left: this.ownerDocument.graphLeft, top: this.ownerDocument.graphTop }
   }

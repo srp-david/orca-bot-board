@@ -25,7 +25,6 @@ function manual(change: Partial<Layout> = {}): Layout {
 
 type Request = { name: 'get' } | { name: 'apply'; baseRev: number; op: LayoutOp }
 
-/** A worker that keeps one layout and one backup, as the layout store does; `hold` makes it answer when told to. */
 function open(first: Layout = manual()) {
   let stored = first
   let backup: { layout: Layout; atRev: number } | null = null
@@ -88,7 +87,6 @@ function open(first: Layout = manual()) {
       for (const go of those) go()
       await settle()
     },
-    /** Lets the one request that waits be answered; the next ones still wait. */
     releaseOne: async () => {
       held?.shift()?.()
       await settle()
@@ -112,7 +110,6 @@ async function ready(first?: Layout) {
   return p
 }
 
-/** What the person sees of a layout: not its rev or times. */
 const look = ({ mode, groups, bots }: Layout) => ({
   mode, groups,
   bots: Object.fromEntries(Object.entries(bots).map(([id, { parent, group, order }]) => [id, { parent, group, order }])),

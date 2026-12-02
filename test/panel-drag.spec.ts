@@ -13,7 +13,6 @@ const nameOf = (botId: string) => hub.snapshot.bots.find((b) => b.id === botId)!
 
 const at = (order: number, change: Partial<LayoutBot> = {}): LayoutBot => ({ parent: null, group: null, order, lastSeenAt: 0, ...change })
 
-/** g-1: hub (bot-a, bot-b); g-2, folded: bot-c; no group: bot-d; not placed: bot-e. */
 function manual(change: Record<string, LayoutBot> = {}): Layout {
   return {
     schema: 1, rev: 4, updatedAt: 0, mode: 'manual', locked: true,
@@ -39,7 +38,6 @@ const bot = (name: string): DragSource => ({ kind: 'bot', botId: id(name) })
 function nodeIn({ result }: DropScene, name: string) {
   return result.nodes.find((n) => n.botId === id(name))!
 }
-/** A point in a bot's box; 0 is its upper edge and 1 its lower one. */
 function inNode(s: DropScene, name: string, down: number): Point {
   const n = nodeIn(s, name)
   return { x: n.x + n.width / 2, y: n.y + n.height * down }

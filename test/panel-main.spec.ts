@@ -1065,7 +1065,6 @@ const manual = (change: Partial<Layout> = {}): Layout => ({
   ...change,
 })
 
-/** The board being edited over a worker that keeps one layout; `refuse` is how it refuses the next edit. */
 async function openEditing() {
   let stored = manual()
   const worker = { refuse: null as string | null, hold: null as Promise<unknown> | null }

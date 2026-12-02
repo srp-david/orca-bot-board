@@ -28,7 +28,6 @@ export type BoardGraph = {
   el: HTMLElement
   /** What is drawn; null while the graph has no width. */
   update(input: GraphInput): NarrowLayoutResult | null
-  /** False when nothing is dragged. */
   cancelDrag(): boolean
 }
 
