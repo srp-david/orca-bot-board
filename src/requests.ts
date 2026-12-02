@@ -1,5 +1,6 @@
 // Panel requests (docs/design.md 9): each one checks its input at the boundary, does its one thing
 // and answers with plain JSON. A bad input is `invalid_params`, and nothing has happened by then.
+import type { Layout } from './board/layout.ts'
 import type { Snapshot } from './protocol.ts'
 import type { RefreshOutcome } from './schedule/scheduler.ts'
 
@@ -79,4 +80,12 @@ export type RefreshDeps = { refreshNow(): RefreshOutcome }
 export function handleRefreshNow(input: unknown, deps: RefreshDeps): RefreshOutcome {
   fieldsOf(input, [], true)
   return toJson(deps.refreshNow())
+}
+
+export type LayoutGetDeps = { load(): Promise<Layout> }
+
+/** `layout.get` → the stored layout; it takes no input. */
+export async function handleLayoutGet(input: unknown, deps: LayoutGetDeps): Promise<Layout> {
+  fieldsOf(input, [], true)
+  return toJson(await deps.load())
 }

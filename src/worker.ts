@@ -12,7 +12,7 @@ import type { Snapshot } from './protocol.ts'
 import { createRawCollector, planInputOf } from './raw-input.ts'
 import { createOrcaReader } from './reader/orca-reader.ts'
 import { createRefreshProgress } from './refresh-progress.ts'
-import { handlePresenceReport, handleRefreshNow, handleSnapshotGet, workerError, type Tier } from './requests.ts'
+import { handleLayoutGet, handlePresenceReport, handleRefreshNow, handleSnapshotGet, workerError, type Tier } from './requests.ts'
 import { createPresence } from './schedule/presence.ts'
 import { createScheduler, type Clock, type Reader, type RefreshOutcome, type Scheduler } from './schedule/scheduler.ts'
 import { readSettings, resolveLanguage, type WorkerSettings } from './settings.ts'
@@ -120,9 +120,9 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   own({ dispose: unsubscribe })
 
   own(
-    orca.panels.handle('layout.get', async () => {
+    orca.panels.handle('layout.get', async (input) => {
       refuseWhileStopping()
-      return await store.load()
+      return await handleLayoutGet(input, { load: () => store.load() })
     }),
   )
 

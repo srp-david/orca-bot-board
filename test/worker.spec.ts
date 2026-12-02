@@ -140,10 +140,24 @@ test('AC-3: rejected requests are invalid_params and leave the worker as it was'
     ['snapshot.get', { haveRev: 1, constructor: 1 }],
     ['refresh.now', { force: true }],
     ['refresh.now', { pad: 'a'.repeat(64 * 1024) }],
+    ['layout.get', { unused: 1 }],
+    ['layout.get', JSON.parse('{"__proto__":{"x":1}}')],
+    ['layout.get', { constructor: 1 }],
+    ['layout.get', { pad: 'a'.repeat(64 * 1024) }],
+    ...[null, 0, '', [], new Map()].map((input): [string, unknown] => ['layout.get', input]),
   ]
+  const storageReads: string[] = []
+  const storageGet = m.host.orca.storage.get
+  m.host.orca.storage.get = (key) => {
+    storageReads.push(key)
+    return storageGet(key)
+  }
   for (const [name, input] of rejected) {
     await assert.rejects(m.host.request(name, input), isCode('invalid_params'), name)
   }
+  assert.deepEqual(storageReads, [], 'rejected before the stored layout is read')
+  assert.equal(((await m.host.request('layout.get')) as Layout).rev, 0)
+  assert.deepEqual(await m.host.request('layout.get', {}), await m.host.request('layout.get'))
   assert.deepEqual(await m.host.request('snapshot.get'), before)
   assert.deepEqual(await m.host.request('presence.report', { panelId: 'p2' }), { tier: 'off' })
   await assert.rejects(m.host.request('presence.hold', {}), isCode('unknown_method'), 'presence.hold is not made')
