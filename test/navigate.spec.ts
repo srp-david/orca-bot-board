@@ -61,7 +61,6 @@ const homeOfA = worktree({ bot: 'bot-a', botHome: true, path: HOME_A })
 
 type Answers = Record<string, unknown>
 
-/** A method left out of `answers` is not offered; an Error rejects the call. */
 function navigatorOver(answers: Answers, raw: RawInput, platform: NodeJS.Platform = 'win32') {
   const calls: [string, unknown][] = []
   const host = {

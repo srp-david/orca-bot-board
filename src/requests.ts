@@ -48,7 +48,6 @@ function fieldsOf(input: unknown, allowed: readonly string[], optional: boolean)
   return input as Record<string, unknown>
 }
 
-/** A panel id, and the key of an agent. */
 const OPAQUE_ID = /^[A-Za-z0-9_-]{1,64}$/
 
 export type PresenceDeps = { report(panelId: string): void; tier(): Tier }

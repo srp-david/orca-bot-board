@@ -107,7 +107,6 @@ export function createNavigator({ host, platform, raw, live }: NavigatorDeps): N
     }
   }
 
-  /** The one place all of `paths` name, or null. */
   function onePath(paths: readonly string[]): string | null {
     const places = new Set(paths.map((path) => normalizePath(path, platform)))
     return places.size === 1 && paths[0] !== '' ? paths[0] : null

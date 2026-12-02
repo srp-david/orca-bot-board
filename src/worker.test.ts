@@ -456,7 +456,6 @@ const navigationCalls = (host: ReturnType<typeof mockHost>) =>
   host.calls.filter((c) => ['workspace.list', 'workspace.open', 'terminal.focus'].includes(c.method))
 const isInvalidParams = (err: unknown) => (err as { code?: string }).code === 'invalid_params'
 
-/** A worker that has read the hub fixture, over a host whose workspaces are the fixture's worktrees. */
 async function mountLive(results: Record<string, unknown>) {
   const fixture = hub as DemoFixture
   const worktrees = worktreesOf(fixture)
