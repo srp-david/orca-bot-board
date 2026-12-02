@@ -1,5 +1,7 @@
 // The panel's state and what its views show (docs/design.md 3, 5.4, 11). No DOM here.
+import type { Layout } from '../board/layout.ts'
 import type { Score, Snapshot, SourceKind, SourceStatus } from '../protocol.ts'
+import type { Language } from '../shared/i18n/index.ts'
 
 export type Tab = 'decisions' | 'board' | 'flows'
 export const TABS: readonly Tab[] = ['decisions', 'board', 'flows']
@@ -33,6 +35,7 @@ export type Connection = 'starting' | 'connected' | 'waiting'
 export type PanelState = {
   connection: Connection
   snapshot: Snapshot | null
+  layout: Layout | null
   settings: PanelSettings
   ui: UiState
   boardFilter: BoardFilter
@@ -50,6 +53,7 @@ export type PanelEvent =
   | { type: 'connected' }
   | { type: 'lost' }
   | { type: 'snapshot.received'; snapshot: Snapshot; at: number }
+  | { type: 'layout.received'; layout: Layout }
   | { type: 'progress'; done: number; total: number }
   | { type: 'refresh.refused'; at: number }
   | { type: 'settings.changed'; settings: PanelSettings }
@@ -63,6 +67,7 @@ export function initialState(): PanelState {
   return {
     connection: 'starting',
     snapshot: null,
+    layout: null,
     settings: DEFAULT_SETTINGS,
     ui: DEFAULT_UI,
     boardFilter: null,
@@ -87,6 +92,8 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
           event.snapshot.sources.filter(isFailing).map((s) => [s.source, state.firstFailedAt[s.source] ?? event.at]),
         ),
       }
+    case 'layout.received':
+      return { ...state, layout: event.layout }
     case 'progress':
       return { ...state, progress: event.done < event.total ? { done: event.done, total: event.total } : null }
     case 'refresh.refused':
@@ -96,16 +103,22 @@ export function reduce(state: PanelState, event: PanelEvent): PanelState {
     case 'save.changed':
       return { ...state, saveFailed: event.failed }
     case 'ui.restored':
-      return { ...state, ui: { ...event.ui, ...changedFromDefault(state.ui) } }
+      return { ...state, ui: withChanges(event.ui, changedFromDefault(state.ui)) }
     case 'tab.selected':
-      return { ...state, ui: { ...state.ui, tab: event.tab } }
+      return { ...state, ui: withChanges(state.ui, { tab: event.tab }) }
     case 'score.picked':
       return event.target.kind === 'needsYou'
-        ? { ...state, ui: { ...state.ui, tab: 'decisions' }, boardFilter: null }
-        : { ...state, ui: { ...state.ui, tab: 'board', boardView: 'list' }, boardFilter: event.target }
+        ? { ...state, ui: withChanges(state.ui, { tab: 'decisions' }), boardFilter: null }
+        : { ...state, ui: withChanges(state.ui, { tab: 'board', boardView: 'list' }), boardFilter: event.target }
     case 'filter.cleared':
       return { ...state, boardFilter: null }
   }
+}
+
+/** `ui` itself when nothing in it changes, so there is nothing to save. */
+function withChanges(ui: UiState, changes: Partial<UiState>): UiState {
+  const same = Object.entries(changes).every(([key, value]) => ui[key as keyof UiState] === value)
+  return same ? ui : { ...ui, ...changes }
 }
 
 function changedFromDefault(ui: UiState): Partial<UiState> {
@@ -163,6 +176,25 @@ export function headerNotice(state: PanelState, now: number): Notice | null {
     if (forMs > allowedMs) return { kind: 'source', source, forMs }
   }
   return null
+}
+
+// --- Settings ---------------------------------------------------------------------------------
+
+/** The plugin's settings (design 5.4); a value out of the manifest's range is its default. */
+export function parseSettings(raw: Record<string, unknown>): PanelSettings {
+  const { language, animations, visibleSeconds } = raw
+  const inRange = Number.isInteger(visibleSeconds) && (visibleSeconds as number) >= 15 && (visibleSeconds as number) <= 120
+  return {
+    language: language === 'ko' || language === 'en' || language === 'auto' ? language : DEFAULT_SETTINGS.language,
+    animations: animations === 'system' || animations === 'off' ? animations : DEFAULT_SETTINGS.animations,
+    visibleSeconds: inRange ? (visibleSeconds as number) : DEFAULT_SETTINGS.visibleSeconds,
+  }
+}
+
+/** `auto` follows Orca's display language, a BCP-47 tag. */
+export function screenLanguage(setting: PanelSettings['language'], locale: string): Language {
+  if (setting !== 'auto') return setting
+  return /^ko\b/i.test(locale) ? 'ko' : 'en'
 }
 
 // --- ui.v1 ------------------------------------------------------------------------------------
