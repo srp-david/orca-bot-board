@@ -20,8 +20,9 @@ type Zone = 'needs' | 'waiting' | 'signals'
 
 const GLYPHS: Record<Zone, string> = { needs: '?', waiting: '…', signals: '⚠' }
 
-export function createDecisions(document: Document, _deps: DecisionsDeps): Decisions {
+export function createDecisions(document: Document, deps: DecisionsDeps): Decisions {
   const cards = new Map<string, Card>()
+  let cardsMade = 0
   const summary = element(document, 'p', { className: 'summary' })
   const cardList = element(document, 'div', { className: 'decision-cards' })
   const needsTitle = element(document, 'span')
@@ -56,13 +57,13 @@ export function createDecisions(document: Document, _deps: DecisionsDeps): Decis
     waitingToggle.update(t('decisions.waiting'), waitingOpen, t('decisions.count', { count: waitingCount }))
   }
 
-  function updateCards(items: readonly Item[]) {
+  function updateCards(snapshot: Snapshot, items: readonly Item[], now: number) {
     const uids = new Set(items.map((i) => i.uid))
     for (const uid of cards.keys()) if (!uids.has(uid)) cards.delete(uid)
     const els = items.map((item) => {
-      const card = cards.get(item.uid) ?? createCard(document)
+      const card = cards.get(item.uid) ?? createCard(document, `decision-${cardsMade++}`, deps)
       cards.set(item.uid, card)
-      card.update(item)
+      card.update({ item, bot: snapshot.bots.find((b) => b.id === item.botId), shortened: snapshot.truncated.questions, now })
       return card.el
     })
     setChildren(cardList, els)
@@ -82,7 +83,7 @@ export function createDecisions(document: Document, _deps: DecisionsDeps): Decis
       }
       const needsYou = longestWaitFirst(snapshot, 'needs_you')
       setText(summary, needsYou.length === 0 ? t('decisions.empty') : t('decisions.summary', { count: needsYou.length }))
-      updateCards(needsYou)
+      updateCards(snapshot, needsYou, now)
 
       const onOthers = longestWaitFirst(snapshot, 'waiting')
       waitingCount = onOthers.length

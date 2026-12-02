@@ -202,3 +202,152 @@ test('every text follows the language', () => {
   const attributes = view.el.all(() => true).flatMap((el) => ['aria-label', 'title'].map((name) => el.getAttribute(name) ?? ''))
   assert.doesNotMatch(attributes.join(' '), /[가-힣]/)
 })
+
+type Question = NonNullable<Item['question']>
+type Reply = Question['decisions'][number]['replies'][number]
+
+const question = (change: Partial<Question> = {}): Question => ({
+  eventId: 'ev-1', text: 'the whole question', gist: 'the gist', decisions: [], ...change,
+})
+const reply = (label: string, change: Partial<Reply> = {}): Reply => ({ label, recommended: false, ...change })
+
+const THREE = question({
+  text: 'context line\nwhen?\nwhere?\nhow?',
+  decisions: [
+    { question: 'when?', replies: [reply('tonight', { recommended: true, detail: 'least traffic' }), reply('tomorrow', { detail: 'all there' })], multi: false },
+    { question: 'where?', replies: [reply('staging'), reply('canary', { recommended: true, detail: 'some traffic' })], multi: true },
+    { question: 'how?', replies: [], multi: false },
+  ],
+})
+
+const choices = (el: FakeElement) => el.byClass('decision-choice').filter((c) => c.shown()).map((c) => c.visibleText())
+
+test('a card tells the bot, the item number, its chat and how long it waits', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { number: 42, chat: { id: 'c', kind: 'chat', title: 'deploy chat' }, lastActivityAt: AT - 35 * MINUTE })] })
+  assert.equal(view.card().byClass('decision-head')[0]!.visibleText(), 'H hub #42 deploy chat 35분째 기다림')
+  view.draw(AT + 2 * HOUR)
+  assert.match(view.card().byClass('decision-head')[0]!.visibleText(), /2시간째 기다림$/)
+  view.show({ items: [item('a', { lastActivityAt: AT + HOUR * 9 })] })
+  assert.match(view.card().byClass('decision-head')[0]!.visibleText(), /0초째 기다림$/, 'a clock a little behind never shows the future')
+})
+
+test('AC-2: several questions show the first as 1/N with its choices; the whole view shows all, with no request', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { question: THREE })] })
+  const card = view.card()
+  assert.equal(card.byClass('decision-count')[0]!.visibleText(), '1/3')
+  assert.deepEqual(questionsShown(card), ['when?'])
+  assert.deepEqual(choices(card), ['tonight ★ 추천', 'tomorrow'])
+  assert.doesNotMatch(card.visibleText(), /where\?|least traffic|context line/)
+
+  const toggle = card.onlyButton('전문 보기')
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  toggle.click()
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+  const full = card.all((el) => el.id !== '' && el.id === toggle.getAttribute('aria-controls'))[0]!
+  assert.equal(full.byClass('question-text')[0]!.visibleText(), THREE.text)
+  assert.deepEqual(full.byClass('full-question').map((q) => q.visibleText()), ['1/3 when?', '2/3 where? 여러 개 고를 수 있음', '3/3 how?'])
+  assert.deepEqual(choices(full), ['tonight ★ 추천', 'tomorrow', 'staging', 'canary ★ 추천'])
+  assert.deepEqual(full.byClass('choice-detail').map((d) => d.visibleText()), ['least traffic', 'all there', 'some traffic'])
+  assert.deepEqual(view.asked, [])
+  assert.deepEqual(view.went, [])
+  toggle.click()
+  assert.doesNotMatch(card.visibleText(), /where\?|least traffic/)
+})
+
+test('AC-2: one question has no 1/N, and what can be chosen several at once says so', () => {
+  const view = decisions()
+  const [, where] = THREE.decisions as [unknown, Question['decisions'][number]]
+  view.show({ items: [item('a', { question: question({ decisions: [where] }) })] })
+  assert.equal(view.card().byClass('decision-count')[0]!.shown(), false)
+  assert.match(view.card().visibleText(), /여러 개 고를 수 있음/)
+  view.card().onlyButton('전문 보기').click()
+  assert.deepEqual(view.card().byClass('full-question').map((q) => q.visibleText()), ['where? 여러 개 고를 수 있음'])
+})
+
+test('a question without decisions shows its gist, or the first line of its text', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { question: question() })] })
+  assert.deepEqual(questionsShown(view.el), ['the gist'])
+  view.show({ items: [item('a', { question: question({ gist: ' ', text: '\r\n \n first line\nsecond' }) })] })
+  assert.deepEqual(questionsShown(view.el), ['first line'])
+  assert.equal(view.card().onlyButton('전문 보기').getAttribute('aria-expanded'), 'false')
+  view.show({ items: [item('a', { question: question({ gist: '', text: '' }) })] })
+  assert.deepEqual(questionsShown(view.el), ['title of a'])
+})
+
+test('an item with no question shows its title, no choices and nothing to open as a whole', () => {
+  const view = decisions()
+  view.show({ items: [item('a')] })
+  assert.deepEqual(questionsShown(view.el), ['title of a'])
+  assert.deepEqual(choices(view.el), [])
+  assert.equal(view.el.buttons('전문 보기').length, 0)
+})
+
+test('AC-3: a choice is text only: nothing to press, nothing to focus, nothing that listens', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { question: THREE })] })
+  view.card().onlyButton('전문 보기').click()
+  const all = view.card().byClass('decision-choice').flatMap((choice) => choice.all(() => true))
+  assert.ok(all.length >= 6)
+  for (const el of all) {
+    assert.equal(el.tagName, 'SPAN')
+    assert.equal(el.listens(), false)
+    for (const name of ['role', 'tabindex', 'href', 'onclick']) assert.equal(el.getAttribute(name), null, name)
+  }
+  for (const choice of view.card().byClass('decision-choice')) {
+    for (let up = choice.parent; up !== null && up !== view.card(); up = up.parent) {
+      assert.ok(!['BUTTON', 'A', 'LABEL'].includes(up.tagName), up.tagName)
+      assert.equal(up.listens(), false)
+    }
+  }
+})
+
+test('what was opened stays open over a new snapshot, and a text already drawn is not written again', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { question: THREE })] })
+  view.card().onlyButton('전문 보기').click()
+  const drawn = view.card().byClass('question-text')[0]
+  view.show({ items: [item('a', { question: structuredClone(THREE) })] })
+  assert.equal(view.card().onlyButton('전문 보기').getAttribute('aria-expanded'), 'true')
+  assert.equal(view.card().byClass('question-text')[0], drawn)
+  view.show({ items: [item('a', { question: { ...THREE, eventId: 'ev-2', text: 'a new question' } })] })
+  assert.equal(view.card().byClass('question-text')[0]!.visibleText(), 'a new question')
+})
+
+const cutAt = (max: number) => `${'가'.repeat(max - 1)}…`
+const cutBadge = (card: FakeElement) => card.byClass('question-cut').filter((b) => b.shown()).map((b) => b.visibleText())
+const fullNote = (card: FakeElement) => {
+  const toggle = card.onlyButton('전문 보기')
+  if (toggle.getAttribute('aria-expanded') === 'false') toggle.click()
+  return card.byClass('cut-note').filter((n) => n.shown()).map((n) => n.visibleText())
+}
+
+test('AC-5: a question cut at 4000 code points is marked, and one just as long that was not cut is not', () => {
+  const view = decisions()
+  view.show({ items: [item('a', { question: question({ text: cutAt(4000) }) })] })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+  assert.deepEqual(fullNote(view.card()), ['4000자까지만 보여 줍니다. 나머지는 Orca의 항목 화면에서 볼 수 있습니다.'])
+  view.show({ items: [item('a', { question: question({ text: '🦊'.repeat(3999) + '…' }) })] })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'], 'counted in code points')
+  for (const text of ['가'.repeat(4000), cutAt(3999), cutAt(400), '…']) {
+    view.show({ items: [item('a', { question: question({ text }) })] })
+    assert.deepEqual(cutBadge(view.card()), [], String(text.length))
+    assert.deepEqual(fullNote(view.card()), [])
+  }
+})
+
+test('AC-5: with truncated.questions, a question cut to 400 code points is marked, and any other is not', () => {
+  const view = decisions()
+  const truncated = { ...NOTHING_CUT, questions: true }
+  view.show({ truncated, items: [item('a', { question: question({ text: cutAt(400) }) })] })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+  assert.deepEqual(fullNote(view.card()), ['자료가 커서 400자로 줄였습니다. 지난 대화 보기를 누르면 전문을 읽습니다.'])
+  for (const text of ['가'.repeat(400), cutAt(399), 'short']) {
+    view.show({ truncated, items: [item('a', { question: question({ text }) })] })
+    assert.deepEqual(cutBadge(view.card()), [], String(text.length))
+  }
+  view.show({ truncated, items: [item('a', { question: question({ text: cutAt(4000) }) })] })
+  assert.deepEqual(cutBadge(view.card()), ['질문이 잘림'])
+})
