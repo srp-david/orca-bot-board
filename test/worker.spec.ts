@@ -212,11 +212,11 @@ test('AC-4: turning demoData on stops reading and shows the demo; off reads agai
 })
 
 function failingSettings(failing = true) {
-  const state = { failing, askedAt: [] as number[] }
+  const state = { failing, askedAtSeconds: [] as number[] }
   const prepare = (host: FakeOrca) => {
     const get = host.orca.settings.get
     host.orca.settings.get = async (key) => {
-      state.askedAt.push((lastClock!.now() - T0) / SECOND)
+      state.askedAtSeconds.push((lastClock!.now() - T0) / SECOND)
       if (state.failing) throw new Error('settings offline')
       return await get(key)
     }
@@ -237,10 +237,10 @@ test('AC-1, AC-4: nothing is read until the settings were read once; then they a
     await m.host.command('refresh')
     await m.host.emit('workspace.created', {})
     assert.deepEqual((await snapshotOf(m)).bots, [])
-    assert.deepEqual([dataReads(m), state.askedAt], [[], [0]])
+    assert.deepEqual([dataReads(m), state.askedAtSeconds], [[], [0]])
 
     await m.clock.advance(SECOND)
-    assert.deepEqual(state.askedAt, [0, 5])
+    assert.deepEqual(state.askedAtSeconds, [0, 5])
     assert.deepEqual(await m.host.request('presence.report', { panelId: 'frame-1' }), { tier: demoData ? 'off' : 'visible' })
     if (demoData) {
       const { rev: _rev, ...demo } = demoSnapshot()
@@ -251,7 +251,7 @@ test('AC-1, AC-4: nothing is read until the settings were read once; then they a
     if (demoData) assert.deepEqual(dataReads(m), [])
     else assert.equal(turnStarts(m)[0], 5)
     assert.equal(m.host.statusUpdates().at(-1)!.text, 'Decisions 4', 'in the language set')
-    assert.deepEqual(state.askedAt, [0, 5], 'read once, they are not asked for again')
+    assert.deepEqual(state.askedAtSeconds, [0, 5], 'read once, they are not asked for again')
     await deactivate()
   }
 })
@@ -260,7 +260,7 @@ test('AC-4: settings that cannot be read are asked for again after 5, 10, 20, 40
   const { state, prepare } = failingSettings()
   const m = await mount({ prepare })
   await m.clock.advance(200 * SECOND)
-  assert.deepEqual(state.askedAt, [0, 5, 15, 35, 75, 135, 195])
+  assert.deepEqual(state.askedAtSeconds, [0, 5, 15, 35, 75, 135, 195])
   assert.deepEqual(dataReads(m), [])
   state.failing = false
   await m.clock.advance(60 * SECOND)
@@ -273,11 +273,11 @@ test('AC-4: while the settings are unread, a change asks for them at once', asyn
   await m.clock.advance(SECOND)
   m.host.changeSettings({ visibleSeconds: 30 })
   await m.clock.advance(SECOND)
-  assert.deepEqual(state.askedAt, [0, 1])
+  assert.deepEqual(state.askedAtSeconds, [0, 1])
   state.failing = false
   m.host.changeSettings({ demoData: true })
   await m.clock.advance(5 * MINUTE)
-  assert.deepEqual(state.askedAt, [0, 1, 2], 'no retry is left')
+  assert.deepEqual(state.askedAtSeconds, [0, 1, 2], 'no retry is left')
   assert.equal((await snapshotOf(m)).bots.length, 6)
   assert.deepEqual(dataReads(m), [])
 })
@@ -299,7 +299,7 @@ test('AC-4: settings that cannot be read again keep the ones in use', async () =
   m.host.changeSettings({ visibleSeconds: 60 })
   await visibleFor(m, MINUTE)
   assert.deepEqual(turnStarts(m).slice(0, 3), [0, 30, 60])
-  assert.deepEqual(state.askedAt, [0, 0])
+  assert.deepEqual(state.askedAtSeconds, [0, 0])
 })
 
 test('AC-8: deactivate while the settings are unread leaves no timer and asks nothing more', async () => {
@@ -308,7 +308,7 @@ test('AC-8: deactivate while the settings are unread leaves no timer and asks no
   await deactivate()
   assert.deepEqual([m.clock.pending(), m.host.registered()], [0, 0])
   await m.clock.advance(5 * MINUTE)
-  assert.deepEqual(state.askedAt, [0])
+  assert.deepEqual(state.askedAtSeconds, [0])
 })
 
 function heldSettings(holding = true) {
