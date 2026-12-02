@@ -1,7 +1,7 @@
 // Dragging on the board with pointer events (docs/design.md 7.2; ADR 0001 F8): following the pointer,
 // and what a drop at a point means.
 import type { BoardView, Layout, LayoutOp } from '../board/layout.ts'
-import type { LayoutNode, LayoutSection, NarrowLayoutResult } from '../shared/auto-layout.ts'
+import { COL_GAP, type BoardLayoutResult, type LayoutNode, type LayoutSection } from '../shared/auto-layout.ts'
 import { selfAndDescendantsOf, isUnplaced, outlineOf, slotOp, type Slot } from './views/board-ops.ts'
 
 export type Point = { x: number; y: number }
@@ -9,7 +9,7 @@ export type Point = { x: number; y: number }
 export type DragSource = { kind: 'bot'; botId: string } | { kind: 'group'; groupId: string }
 
 /** What is drawn, and the layout it was drawn from. Points are from its upper left corner. */
-export type DropScene = { result: NarrowLayoutResult; view: BoardView; layout: Layout }
+export type DropScene = { result: BoardLayoutResult; view: BoardView; layout: Layout }
 
 type Box = { x: number; y: number; width: number; height: number }
 
@@ -20,10 +20,10 @@ export type Drop = { op: LayoutOp; mark: DropMark }
 /** The strip under the board, for a board that has no "no group" section to drop on. */
 export const STRIP_HEIGHT = 36
 const DRAG_DISTANCE = 4
-/** This much of a box, at its upper and lower end, belongs to the gap there. */
+/** This much of a box, at both its ends, belongs to the gap there: above and below it, or in the wide layout beside it. */
 const EDGE_PART = 0.25
 const HALF_GAP = 4
-const LINE_HEIGHT = 2
+const LINE_THICKNESS = 2
 const OUTSIDE_GROUPS = 28
 
 export function botsRefusingDrop(source: DragSource, view: BoardView): ReadonlySet<string> {
@@ -33,7 +33,7 @@ export function botsRefusingDrop(source: DragSource, view: BoardView): ReadonlyS
   return new Set([...placed, ...unplaced])
 }
 
-export function hasStrip({ sections }: NarrowLayoutResult): boolean {
+export function hasStrip({ sections }: BoardLayoutResult): boolean {
   return !sections.some((s) => s.kind === 'ungrouped' || s.kind === 'isolated')
 }
 
@@ -58,9 +58,9 @@ function botDropAt(
   function drop(slot: Slot, mark: DropMark): Drop | null {
     if (slot.parentId !== null && refused.has(slot.parentId)) return null
     const own = outline.get(botId)
-    if (own !== undefined && slot.before !== undefined && own.parentId === slot.parentId && own.groupId === slot.groupId) {
-      const next = own.siblings[own.siblings.indexOf(botId) + 1] ?? null
-      if (slot.before === botId || slot.before === next) return null
+    if (own !== undefined && slot.beside !== undefined && own.parentId === slot.parentId && own.groupId === slot.groupId) {
+      const { botId: other, side } = slot.beside
+      if (other === botId || other === own.siblings[own.siblings.indexOf(botId) + (side === 'before' ? 1 : -1)]) return null
     }
     return { op: slotOp(botId, slot, view, layout), mark }
   }
@@ -70,29 +70,50 @@ function botDropAt(
 
   const section = result.sections.find((s) => s.kind !== 'unplaced' && isIn(headOf(s, result), point))
   const onHeading = section !== undefined && section.headerHeight > 0
-  const node = onHeading ? undefined : result.nodes.find((n) => isIn(withGaps(n), point))
-  if (node === undefined) {
+  const hit = onHeading ? undefined : nodeAt(point, result)
+  if (hit === undefined) {
     if (section === undefined) return null
     return drop({ parentId: null, groupId: section.kind === 'group' ? section.id : null }, { kind: 'box', ...headOf(section, result) })
   }
-  const place = outline.get(node.botId)
-  if (place === undefined) return null
+  const { node, gaps } = hit
+  if (!outline.has(node.botId)) return null
   const { x, y, width, height } = node
+  const under = () => drop({ parentId: node.botId, groupId: null }, { kind: 'box', x, y, width, height })
+  const beside = (side: 'before' | 'after', of = node): Slot => ({ ...outline.get(of.botId)!, beside: { botId: of.botId, side } })
+  if (result.layout === 'wide') {
+    const part = (point.x - x) / width
+    if (part >= EDGE_PART && part <= 1 - EDGE_PART) return under()
+    const isBefore = part < EDGE_PART
+    const lineX = Math.max(0, (isBefore ? gaps.x : gaps.x + gaps.width) - LINE_THICKNESS / 2)
+    return drop(beside(isBefore ? 'before' : 'after'), { kind: 'line', x: lineX, y, width: LINE_THICKNESS, height })
+  }
   const part = (point.y - y) / height
-  const line = (lineY: number, of: Box): DropMark => ({ kind: 'line', x: of.x, y: lineY - LINE_HEIGHT / 2, width: of.width, height: LINE_HEIGHT })
-  if (part < EDGE_PART) return drop({ ...place, before: node.botId }, line(y - HALF_GAP, node))
-  if (part <= 1 - EDGE_PART) return drop({ parentId: node.botId, groupId: null }, { kind: 'box', x, y, width, height })
+  const line = (lineY: number, of: Box): DropMark => ({ kind: 'line', x: of.x, y: lineY - LINE_THICKNESS / 2, width: of.width, height: LINE_THICKNESS })
+  if (part < EDGE_PART) return drop(beside('before'), line(y - HALF_GAP, node))
+  if (part <= 1 - EDGE_PART) return under()
   const firstChild = result.nodes.find((n) => outline.get(n.botId)?.parentId === node.botId)
-  if (firstChild !== undefined) return drop({ parentId: node.botId, groupId: null, before: firstChild.botId }, line(firstChild.y - HALF_GAP, firstChild))
-  return drop({ ...place, before: place.siblings[place.siblings.indexOf(node.botId) + 1] ?? null }, line(y + height + HALF_GAP, node))
+  if (firstChild !== undefined) return drop(beside('before', firstChild), line(firstChild.y - HALF_GAP, firstChild))
+  return drop(beside('after'), line(y + height + HALF_GAP, node))
 }
 
-function withGaps({ x, y, width, height }: LayoutNode): Box {
-  return { x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP }
+function nodeAt(point: Point, { layout, nodes }: BoardLayoutResult): { node: LayoutNode; gaps: Box } | undefined {
+  const reach = layout === 'narrow' ? HALF_GAP : 0
+  const line = nodes.filter(({ y, height }) => point.y >= y - reach && point.y < y + height + reach)
+  return line
+    .map((node, i) => ({ node, gaps: layout === 'narrow' ? withGapsOver(node) : withGapsBeside(node, line[i - 1], line[i + 1]) }))
+    .find(({ gaps }) => isIn(gaps, point))
+}
+
+const withGapsOver = ({ x, y, width, height }: LayoutNode): Box => ({ x, y: y - HALF_GAP, width, height: height + 2 * HALF_GAP })
+
+function withGapsBeside({ x, y, width, height }: LayoutNode, before?: LayoutNode, after?: LayoutNode): Box {
+  const left = before === undefined ? COL_GAP : x - (before.x + before.width)
+  const right = after === undefined ? COL_GAP : after.x - (x + width)
+  return { x: x - left / 2, y, width: width + (left + right) / 2, height }
 }
 
 /** A section's heading; without one, the room above its first bot. */
-function headOf({ y, headerHeight, nodes: [first] }: LayoutSection, { width }: NarrowLayoutResult): Box {
+function headOf({ y, headerHeight, nodes: [first] }: LayoutSection, { width }: BoardLayoutResult): Box {
   return headerHeight > 0 || first === undefined ? { x: 0, y, width, height: headerHeight } : { x: first.x, y, width: first.width, height: first.y - y }
 }
 
@@ -116,7 +137,7 @@ function groupDropAt(groupId: string, point: Point, { result }: DropScene): Drop
   const index = before > own ? before - 1 : before
   if (index === own) return null
   const y = groups[before]?.y ?? last.y + last.height
-  return { op: { kind: 'groupMove', groupId, index }, mark: { kind: 'line', x: 0, y: y - LINE_HEIGHT / 2, width: result.width, height: LINE_HEIGHT } }
+  return { op: { kind: 'groupMove', groupId, index }, mark: { kind: 'line', x: 0, y: y - LINE_THICKNESS / 2, width: result.width, height: LINE_THICKNESS } }
 }
 
 export type PointerDragEvents<S> = {

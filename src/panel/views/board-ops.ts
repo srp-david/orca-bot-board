@@ -1,7 +1,7 @@
 // The layout edit that puts a bot or a group where the person wants it, by drag, menu or key
 // (docs/design.md 7.2).
 import type { BoardNode, BoardView, Layout, LayoutOp } from '../../board/layout.ts'
-import type { NarrowLayoutResult } from '../../shared/auto-layout.ts'
+import type { BoardLayoutResult } from '../../shared/auto-layout.ts'
 import { bucketOf } from '../board-edit.ts'
 
 /** Where a drawn bot stands: `siblings` as drawn, itself among them. */
@@ -9,10 +9,10 @@ export type Place = { parentId: string | null; groupId: string | null; siblings:
 
 export type Outline = ReadonlyMap<string, Place>
 
-/** Where a bot is to go. `before`: a sibling, or null for after all of them; without it, at the end. */
-export type Slot = { parentId: string | null; groupId: string | null; before?: string | null }
+/** Where a bot is to go. `beside`: the sibling, and which side of it; without it, at the end. */
+export type Slot = { parentId: string | null; groupId: string | null; beside?: { botId: string; side: 'before' | 'after' } }
 
-export function outlineOf({ sections, primaryEdges }: NarrowLayoutResult): Outline {
+export function outlineOf({ sections, primaryEdges }: BoardLayoutResult): Outline {
   const parentOf = new Map(primaryEdges.map((e) => [e.to, e.from]))
   const siblingsOf = new Map<string, string[]>()
   const outline = new Map<string, Place>()
@@ -69,12 +69,12 @@ function storedSiblings(view: BoardView, layout: Layout, { parentId, groupId }: 
 }
 
 export function slotOp(botId: string, slot: Slot, view: BoardView, layout: Layout): LayoutOp {
-  const { parentId, groupId, before } = slot
+  const { parentId, groupId, beside } = slot
   const position: { index?: number } = {}
-  if (before !== undefined) {
+  if (beside !== undefined) {
     const siblings = storedSiblings(view, layout, slot).filter((id) => id !== botId)
-    const index = before === null ? -1 : siblings.indexOf(before)
-    position.index = index === -1 ? siblings.length : index
+    const index = siblings.indexOf(beside.botId)
+    position.index = index === -1 ? siblings.length : index + (beside.side === 'after' ? 1 : 0)
   }
   if (isUnplaced(view, botId)) {
     const target = parentId === null ? ({ kind: 'group', groupId } as const) : ({ kind: 'parent', parentId } as const)
@@ -87,10 +87,9 @@ export function stepOp(botId: string, step: -1 | 1, outline: Outline, view: Boar
   const place = outline.get(botId)
   if (place === undefined) return null
   const { siblings, parentId, groupId } = place
-  const at = siblings.indexOf(botId)
-  if (siblings[at + step] === undefined) return null
-  const before = step === -1 ? siblings[at - 1] : (siblings[at + 2] ?? null)
-  return slotOp(botId, { parentId, groupId, before }, view, layout)
+  const other = siblings[siblings.indexOf(botId) + step]
+  if (other === undefined) return null
+  return slotOp(botId, { parentId, groupId, beside: { botId: other, side: step === -1 ? 'before' : 'after' } }, view, layout)
 }
 
 export function groupStepOp(groupId: string, step: -1 | 1, { groups }: BoardView): LayoutOp | null {

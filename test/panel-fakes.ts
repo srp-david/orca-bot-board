@@ -102,7 +102,10 @@ export class FakeElement {
     this.children.splice(this.children.indexOf(before), 0, node)
   }
   get clientWidth(): number {
-    return this.shown() ? this.ownerDocument.width : 0
+    if (!this.shown()) return 0
+    const { body, documentElement, width, scrollbar, padding } = this.ownerDocument
+    const inside = width - scrollbar
+    return this === documentElement || this === body ? inside : inside - 2 * padding
   }
   get offsetHeight(): number {
     return this.shown() ? this.ownerDocument.cardHeight : 0
@@ -209,15 +212,34 @@ export class FakeElement {
 }
 
 export class FakeDocument {
+  /** Of the panel's frame. */
   width = 300
+  scrollbar = 0
+  /** Of the body, on each side. */
+  padding = 0
   cardHeight = 120
   graphLeft = 0
   graphTop = 0
   activeElement: FakeElement | null = null
   readonly #resizeListeners = new Set<() => void>()
-  readonly defaultView = {
-    addEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.add(listener),
-    removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
+  readonly #resizeObservers = new Set<() => void>()
+  readonly defaultView = this.#createView()
+  #createView() {
+    const document = this
+    return {
+      get innerWidth() {
+        return document.width
+      },
+      requestAnimationFrame: (callback: () => void) => callback(),
+      ResizeObserver: class {
+        readonly observe: () => void
+        constructor(callback: () => void) {
+          this.observe = () => void document.#resizeObservers.add(callback)
+        }
+      },
+      addEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.add(listener),
+      removeEventListener: (_type: 'resize', listener: () => void) => void this.#resizeListeners.delete(listener),
+    }
   }
   selected: FakeElement | null = null
   readonly copied: string[] = []
@@ -227,6 +249,10 @@ export class FakeDocument {
 
   resize() {
     for (const listener of this.#resizeListeners) listener()
+  }
+  /** Something in the frame changed the width of the elements: resize observers are told, the window is not. */
+  elementsResized() {
+    for (const callback of this.#resizeObservers) callback()
   }
   createElement(tagName: string): FakeElement {
     return new FakeElement(tagName, this)

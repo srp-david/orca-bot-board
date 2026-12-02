@@ -1,8 +1,8 @@
-// The relation graph: bots placed by layoutNarrow, the lines between them behind, and the handles and
+// The relation graph: bots placed by layoutBoard, the lines between them behind, and the handles and
 // menus of editing (docs/design.md 3.3, 6.4, 7.2).
 import type { BoardView, Layout, LayoutOp } from '../../board/layout.ts'
 import type { Bot } from '../../protocol.ts'
-import { WIDE_NODE_WIDTH, layoutNarrow, type LayoutSection, type NarrowLayoutResult, type SectionKind } from '../../shared/auto-layout.ts'
+import { WIDE_NODE_WIDTH, layoutBoard, type BoardLayoutResult, type LayoutSection, type SectionKind } from '../../shared/auto-layout.ts'
 import { t } from '../../shared/i18n/index.ts'
 import { button, element, keyed, setAttribute, setChildren, setText, svgElement } from '../dom.ts'
 import { STRIP_HEIGHT, createPointerDrag, dropAt, hasStrip, botsRefusingDrop, type DragSource, type Drop, type DropScene, type Point } from '../drag.ts'
@@ -27,7 +27,7 @@ export type GraphInput = {
 export type BoardGraph = {
   el: HTMLElement
   /** What is drawn; null while the graph has no width. */
-  update(input: GraphInput): NarrowLayoutResult | null
+  update(input: GraphInput): BoardLayoutResult | null
   cancelPress(): boolean
 }
 
@@ -50,12 +50,13 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
   const card = createBotCard(document, CARD_ID, actions)
   let cardHeight = 0
   const layout = rememberLast(
-    (view: BoardView, bots: readonly Bot[], width: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
-      layoutNarrow(view, bots, {
-        width, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
+    (view: BoardView, bots: readonly Bot[], width: number, panelWidth: number, selectedBotId: string | null, showSecondaryEdges: boolean, cardHeight: number) =>
+      layoutBoard(view, bots, {
+        width, panelWidth, selectedBotId, showSecondaryEdges, card: selectedBotId === null ? null : { botId: selectedBotId, height: cardHeight },
       }),
   )
-  let drawn: NarrowLayoutResult | null = null
+  let drawn: BoardLayoutResult | null = null
+  let lastInput: GraphInput | null = null
   let scene: DropScene | null = null
   let editing = false
   let openSheet: EditSheet | null = null
@@ -153,9 +154,10 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     }
   }
 
-  function place(result: NarrowLayoutResult) {
+  function place(result: BoardLayoutResult) {
     if (result === drawn) return
     drawn = result
+    setAttribute(canvas, 'data-layout', result.layout)
     canvas.style.height = `${result.height}px`
     edges.setAttribute('width', String(result.width))
     edges.setAttribute('height', String(result.height))
@@ -194,7 +196,7 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     )
   }
 
-  function describe(result: NarrowLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
+  function describe(result: BoardLayoutResult, { state, now, facts, itemsReadAt }: GraphInput) {
     const nameOf = (botId: string) => facts.get(botId)?.bot.name ?? ''
     const parentOf = new Map(result.primaryEdges.map((e) => [e.to, e.from]))
     const suggestedParentOf = new Map(result.sections.flatMap((s) => s.unplaced.map((u) => [u.botId, u.suggestedParent])))
@@ -228,37 +230,49 @@ export function createBoardGraph(document: Document, actions: NodeActions, edit:
     setAttribute(canvas, 'data-editing', editing ? '' : null)
   }
 
-  return {
-    el,
-    update(input) {
-      const { state, now, view, bots, facts } = input
-      editing = input.editing
-      openSheet = state.sheet
-      if (!editing) drag.cancel()
-      const width = canvas.clientWidth
-      if (width === 0) return null
-      const { selectedBotId } = state
-      const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
-      if (selected !== undefined) card.update(selected, now)
-      const placeWithCard = () => {
-        const result = layout(view, bots, width, selectedBotId, state.ui.showSecondaryEdges, cardHeight)
-        place(result)
-        return result
-      }
-      let result = placeWithCard()
-      // Only a card that stands in the page at its width has a height, so it is placed first and measured then.
-      if (result.card !== null && card.el.offsetHeight !== cardHeight) {
-        cardHeight = card.el.offsetHeight
-        result = placeWithCard()
-      }
-      drag.cancelIfLost()
-      scene = { result, view, layout: input.layout }
-      describe(result, input)
-      drawDrag()
+  function update(input: GraphInput): BoardLayoutResult | null {
+    lastInput = input
+    const { state, now, view, bots, facts } = input
+    editing = input.editing
+    openSheet = state.sheet
+    if (!editing) drag.cancel()
+    const width = canvas.clientWidth
+    if (width === 0) return null
+    const { selectedBotId } = state
+    const selected = selectedBotId === null ? undefined : facts.get(selectedBotId)
+    if (selected !== undefined) card.update(selected, now)
+    const placeWithCard = () => {
+      const result = layout(view, bots, width, panelWidthOf(document) || width, selectedBotId, state.ui.showSecondaryEdges, cardHeight)
+      place(result)
       return result
-    },
-    cancelPress: () => drag.cancel(),
+    }
+    let result = placeWithCard()
+    // Only a card that stands in the page at its width has a height, so it is placed first and measured then.
+    if (result.card !== null && card.el.offsetHeight !== cardHeight) {
+      cardHeight = card.el.offsetHeight
+      result = placeWithCard()
+    }
+    drag.cancelIfLost()
+    scene = { result, view, layout: input.layout }
+    describe(result, input)
+    drawDrag()
+    return result
   }
+
+  // The window tells of a frame that gets wider or narrower, but not of a scrollbar that comes or goes in it.
+  const view = document.defaultView
+  if (view !== null) {
+    new view.ResizeObserver(() => view.requestAnimationFrame(() => {
+      if (lastInput !== null && canvas.clientWidth !== drawn?.width) update(lastInput)
+    })).observe(canvas)
+  }
+
+  return { el, update, cancelPress: () => drag.cancel() }
+}
+
+/** With its scrollbar, which comes and goes with the arrangement this decides. */
+function panelWidthOf(document: Document): number {
+  return document.defaultView?.innerWidth || document.documentElement.clientWidth
 }
 
 const SECTION_TITLES = {

@@ -1,9 +1,11 @@
-// The narrow board layout: where each bot and line goes, without a DOM (docs/design.md 6.4).
+// The board layouts, narrow and wide: where each bot and line goes, without a DOM (docs/design.md 6.4).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { BoardNode, BoardView, Edge } from '../src/board/layout.ts'
 import type { Bot } from '../src/protocol.ts'
-import { inferredGraphOf, layoutNarrow, type NarrowLayoutOptions, type NarrowLayoutResult } from '../src/shared/auto-layout.ts'
+import {
+  inferredGraphOf, layoutBoard, layoutNarrow, layoutWide, type BoardLayoutResult, type NarrowLayoutOptions, type NarrowLayoutResult,
+} from '../src/shared/auto-layout.ts'
 import { STRUCTURES, demoBoard } from './panel-fakes.ts'
 
 const WIDTHS = [300, 420]
@@ -421,6 +423,462 @@ for (const shape of ['tree', 'star', 'flat'] as const) {
       const result = layoutNarrow(view, bots, options)
       assert.equal(result.nodes.length, 200)
       assertFits(result, width)
+    })
+  }
+}
+
+const WIDE_WIDTHS = [420, 480, 800]
+
+const layWide = (view: BoardView, options: Partial<NarrowLayoutOptions> = {}, bots = botsOf(view)) =>
+  layoutWide(view, bots, { width: 480, ...options })
+
+function rowsOf(result: BoardLayoutResult): string[][] {
+  const tops = [...new Set(result.nodes.map((n) => n.y))].sort((a, b) => a - b)
+  return tops.map((top) => result.nodes.filter((n) => n.y === top).sort((a, b) => a.x - b.x).map((n) => n.botId))
+}
+
+/** What AC-1 of issue 18 asks: nothing over anything else, and all of a section under its own heading. */
+function assertApart(result: BoardLayoutResult, width: number) {
+  assertFits(result, width)
+  let below = 0
+  for (const s of result.sections) {
+    assert.ok(s.y >= below, `${s.id} starts under the section before it`)
+    below = s.y + s.height
+    const card = result.card !== null && s.nodes.some((n) => n.botId === result.card!.botId) ? [{ ...result.card, sectionId: s.id }] : []
+    for (const box of [...result.nodes.filter((n) => n.sectionId === s.id), ...card]) {
+      assert.ok(box.y >= s.y + s.headerHeight && box.y + box.height <= below, `${box.botId} is in ${s.id}, under its heading`)
+    }
+  }
+  assert.ok(below <= result.height)
+  const { card } = result
+  if (card === null) return
+  assert.ok(card.width > 0 && card.x >= 0 && card.x + card.width <= width, 'the card is inside the panel')
+  for (const n of result.nodes) assert.ok(!overlaps(card, n), `the card is not over ${n.botId}`)
+}
+
+test('the layout is narrow under 420px and wide from there on, and says which it is', () => {
+  const { view, snapshot } = demoBoard('hub')
+  for (const [width, layout] of [[300, 'narrow'], [419, 'narrow'], [420, 'wide'], [800, 'wide']] as const) {
+    const options = { width, selectedBotId: snapshot.bots[0].id, card: { botId: snapshot.bots[0].id, height: 90 } }
+    const result = layoutBoard(view, snapshot.bots, options)
+    assert.equal(result.layout, layout, `${width}px`)
+    assert.deepEqual(result, (layout === 'wide' ? layoutWide : layoutNarrow)(view, snapshot.bots, options))
+  }
+  assert.equal(layoutNarrow(view, snapshot.bots, { width: 800 }).layout, 'narrow')
+  assert.equal(layoutWide(view, snapshot.bots, { width: 300 }).layout, 'wide')
+})
+
+test('the width of the panel decides which layout it is; the bots fit the width of the graph in it', () => {
+  for (const scenario of STRUCTURES) {
+    const { snapshot, view } = demoBoard(scenario)
+    const lay = (width: number, panelWidth?: number) => layoutBoard(view, snapshot.bots, { width, panelWidth })
+    assert.deepEqual(lay(395, 419), layoutNarrow(view, snapshot.bots, { width: 395 }))
+    for (const [width, panelWidth] of [[396, 420], [381, 420], [456, 480], [776, 800]]) {
+      assert.deepEqual(lay(width, panelWidth), layoutWide(view, snapshot.bots, { width }), `${width}px in ${panelWidth}px`)
+    }
+    assert.deepEqual([lay(419).layout, lay(420).layout, lay(420, 419).layout], ['narrow', 'wide', 'narrow'])
+  }
+})
+
+for (const width of [396, 381]) {
+  test(`a graph of ${width}px in a panel of 420px has two bots across, over nothing and inside it, whichever card is open`, () => {
+    const flat = board({ ungrouped: ['a', 'b', 'c'].map((id) => node(id)) })
+    const { nodes: [a, b, c] } = layoutBoard(flat, botsOf(flat), { width, panelWidth: 420 })
+    assert.ok(a.y === b.y && a.y < c.y && b.x + b.width <= width)
+    const boards = [...STRUCTURES.map((scenario) => {
+      const { snapshot, view } = demoBoard(scenario)
+      return { view, bots: snapshot.bots }
+    }), { view: manySections(), bots: botsOf(manySections()) }]
+    for (const { view, bots } of boards) {
+      for (const open of [null, ...bots]) {
+        assertApart(layoutBoard(view, bots, { width, panelWidth: 420, card: open === null ? null : { botId: open.id, height: 120 } }), width)
+      }
+    }
+  })
+}
+
+test('wide: roots are above, each step down the hierarchy is a layer under them', () => {
+  const { view, snapshot } = demoBoard('layered')
+  const result = layoutWide(view, snapshot.bots, { width: 800 })
+  const names = rowsOf(result).map((row) => row.map((botId) => snapshot.bots.find((b) => b.id === botId)!.name))
+  assert.deepEqual(names, [['hub'], ['lead-1', 'lead-2'], ['worker-1', 'worker-2', 'worker-3'], ['worker-4']])
+  assert.deepEqual(rowsOf(result).map((row) => row.map((botId) => at(result, botId).depth)), [[0], [1, 1], [2, 2, 2], [2]])
+})
+
+test('wide: two bots fit across at 420px and 480px, three or four at 800px, and the rest go to the next line', () => {
+  const view = board({ ungrouped: [node('r', ...['a', 'b', 'c', 'd', 'e'].map((id) => node(id)))] })
+  for (const [width, across] of [[420, [2]], [480, [2]], [800, [3, 4]]] as const) {
+    const [, ...rows] = rowsOf(layWide(view, { width }))
+    assert.ok((across as readonly number[]).includes(rows[0].length), `${rows[0].length} at ${width}px`)
+    assert.deepEqual(rows.flat(), ['a', 'b', 'c', 'd', 'e'])
+  }
+})
+
+const manySections = (): BoardView => board({
+  mode: 'manual',
+  groups: [
+    { id: 'g-1', name: 'x', collapsed: false, roots: [node('a', node('a1'), node('a2'), node('a3')), node('b', node('b1', node('b2')))] },
+    { id: 'g-2', name: 'y', collapsed: true, roots: [node('c', node('c1'))] },
+    { id: 'g-3', name: 'z', collapsed: false, roots: [] },
+  ],
+  ungrouped: [node('d', node('d1')), node('e')],
+  unplaced: [{ botId: 'u', suggestedParent: 'a' }, { botId: 'v', suggestedParent: null }, { botId: 'w', suggestedParent: 'd' }],
+  edges: [edge('a', 'd', { mutual: true }), edge('a1', 'a2', { mutual: true }), edge('b2', 'a'), edge('d1', 'a3', { kind: 'asks' })],
+})
+
+test('wide: the sections and their headings are those of the narrow layout, a folded group is its heading only', () => {
+  const view = manySections()
+  const named = ({ sections }: BoardLayoutResult) => sections.map(({ kind, id, title, collapsed, botCount, headerHeight, unplaced, nodes }) =>
+    ({ kind, id, title, collapsed, botCount, headerHeight, unplaced, bots: nodes.map((n) => n.botId).sort() }))
+  assert.deepEqual(named(layWide(view)), named(lay(view)))
+  const [, folded] = layWide(view).sections
+  assert.deepEqual([folded.nodes, folded.height], [[], folded.headerHeight])
+  for (const scenario of STRUCTURES) {
+    const { view, snapshot } = demoBoard(scenario)
+    assert.deepEqual(named(layoutWide(view, snapshot.bots, { width: 800 })), named(layoutNarrow(view, snapshot.bots, { width: 300 })))
+  }
+})
+
+test('wide: manual siblings, and the unplaced bots, stay in their order', () => {
+  const result = layWide(manySections())
+  const [group] = result.sections
+  assert.deepEqual(group.nodes.map((n) => n.botId), ['a', 'b', 'a1', 'a2', 'a3', 'b1', 'b2'])
+  assert.deepEqual(result.sections.at(-1)!.nodes.map((n) => n.botId), ['u', 'v', 'w'])
+})
+
+for (const width of [419, ...WIDE_WIDTHS]) {
+  test(`at ${width}px nothing is over anything else, and every bot is in its section and in the panel`, () => {
+    for (const scenario of STRUCTURES) {
+      const { view, snapshot } = demoBoard(scenario)
+      const result = layoutBoard(view, snapshot.bots, { width })
+      assert.deepEqual(order(result).sort(), snapshot.bots.map((b) => b.id).sort())
+      assertApart(result, width)
+    }
+    assertApart(layoutBoard(manySections(), botsOf(manySections()), { width }), width)
+  })
+}
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide at ${width}px: the open card has room right under the line of its bot, whichever bot it is`, () => {
+    const boards = [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]
+    for (const { view, bots } of boards) {
+      const plain = layWide(view, { width }, bots)
+      for (const { botId } of plain.nodes) {
+        const open = layWide(view, { width, selectedBotId: botId, card: { botId, height: 140 } }, bots)
+        const { card } = open
+        assert.ok(card !== null && card.botId === botId && card.height === 140)
+        assertApart(open, width)
+        const own = at(open, botId)
+        const under = open.nodes.filter((n) => n.y > own.y).map((n) => n.y)
+        assert.ok(card.y >= own.y + own.height && under.every((y) => y >= card.y + card.height))
+        assert.ok(open.height > plain.height + 140)
+        assert.deepEqual(rowsOf(open), rowsOf(plain), 'no bot changes its line')
+      }
+      assert.equal(layWide(view, { width, card: { botId: 'gone', height: 140 } }, bots).card, null)
+    }
+  })
+
+  test(`wide at ${width}px: a hierarchy line goes from under each parent to the top of each child at right angles, through no box`, () => {
+    const trees = [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+      { view: twoHundred('tree').view, bots: twoHundred('tree').bots },
+      { view: twoHundred('star').view, bots: twoHundred('star').bots },
+    ]
+    for (const { view, bots } of trees) {
+      const result = layWide(view, { width }, bots)
+      const expected: string[] = []
+      const walk = (n: BoardNode) => n.children.forEach((c) => (expected.push(`${n.botId} ${c.botId}`), walk(c)))
+      view.groups.filter((g) => !g.collapsed).forEach((g) => g.roots.forEach(walk))
+      view.ungrouped.forEach(walk)
+      assert.deepEqual(result.primaryEdges.map((e) => `${e.from} ${e.to}`).sort(), expected.sort())
+      for (const { from, to, points, d } of result.primaryEdges) {
+        const [parent, child] = [at(result, from), at(result, to)]
+        assert.deepEqual(points[0], { x: parent.x + parent.width / 2, y: parent.y + parent.height })
+        assert.deepEqual(points.at(-1), { x: child.x + child.width / 2, y: child.y })
+        for (const [i, p] of points.slice(1).entries()) assert.ok(p.x === points[i].x || p.y === points[i].y, 'at right angles')
+        for (const p of points) assert.ok(p.x >= 0 && p.x <= width)
+        assertCrossesNoBox(result, points)
+        assert.match(d, /^M[\d. ]+( L[\d. ]+)+$/)
+      }
+    }
+  })
+}
+
+test('wide: lines of two parents over one gap turn at heights of their own', () => {
+  const view = board({ mode: 'manual', ungrouped: [node('p', node('p1'), node('p2')), node('q', node('q1'))] })
+  const result = layWide(view, { width: 800 })
+  const turnOf = (to: string) => result.primaryEdges.find((e) => e.to === to)!.points[1].y
+  assert.equal(turnOf('p1'), turnOf('p2'))
+  assert.notEqual(turnOf('p1'), turnOf('q1'))
+})
+
+function assertPair(result: BoardLayoutResult, left: string, right: string) {
+  const [a, b] = [at(result, left), at(result, right)]
+  assert.deepEqual([a.y, a.height, a.depth, a.sectionId], [b.y, b.height, b.depth, b.sectionId])
+  assert.equal(b.x - (a.x + a.width), 24)
+  assert.ok(!result.nodes.some((n) => n.y === a.y && n.x > a.x && n.x < b.x), 'nothing between')
+  const lines = inline(result).filter((e) => [e.from, e.to].includes(left) && [e.from, e.to].includes(right))
+  assert.ok(lines.length > 0, `${left} and ${right} are joined`)
+  for (const { points } of lines) {
+    assert.equal(points.length, 2)
+    assert.equal(points[0].y, points[1].y)
+    assert.deepEqual(points.map((p) => p.x).sort((x, y) => x - y), [a.x + a.width, b.x])
+  }
+}
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide mesh at ${width}px: two bots that hand work to each other are side by side, joined by a two-way line`, () => {
+    const { view, snapshot, id } = demoBoard('mesh')
+    const result = layoutWide(view, snapshot.bots, { width })
+    for (const [left, right] of [['bot-a', 'bot-b'], ['bot-c', 'bot-d']]) {
+      assertPair(result, id(left), id(right))
+      assert.deepEqual([at(result, id(left)).partner, at(result, id(right)).partner], [id(right), id(left)])
+    }
+    assert.equal(result.secondaryEdges.length, 5, 'the other mutual lines are still drawn')
+    assertApart(result, width)
+  })
+
+  test(`wide at ${width}px, auto: two mutual bots of one layer are side by side also under different parents`, () => {
+    const view = board({
+      ungrouped: [node('r', node('a'), node('x1'), node('x2')), node('s', node('b'), node('y1'), node('y2'))],
+      edges: [mutual('a', 'b')],
+    })
+    const result = layWide(view, { width })
+    assertPair(result, 'a', 'b')
+    assert.equal(at(result, 'a').partner, 'b')
+    assertApart(result, width)
+    for (const line of result.primaryEdges) assertCrossesNoBox(result, line.points)
+  })
+
+  test(`wide at ${width}px, manual: only neighbours in the saved order under one parent are paired, and stay on one line`, () => {
+    const view = (edges: Edge[]) => board({
+      mode: 'manual', ungrouped: [node('r', node('a'), node('b'), node('c'), node('d')), node('s', node('e'))], edges,
+    })
+    const apart = layWide(view([mutual('a', 'c'), mutual('d', 'e')]), { width })
+    assert.deepEqual(order(apart), ['r', 's', 'a', 'b', 'c', 'd', 'e'])
+    assert.deepEqual(apart.secondaryEdges.map((e) => [e.mutual, e.inlinePair]), [[true, false], [true, false]])
+    assert.ok(apart.nodes.every((n) => n.partner === null))
+    const beside = layWide(view([mutual('c', 'b'), mutual('s', 'r')]), { width })
+    assert.deepEqual(order(beside), ['r', 's', 'a', 'b', 'c', 'd', 'e'])
+    assertPair(beside, 'b', 'c')
+    assertPair(beside, 'r', 's')
+    const [line] = beside.secondaryEdges
+    assert.deepEqual([line.from, line.points[0].x], ['c', at(beside, 'c').x], 'the line still starts at the bot it is from')
+    assertApart(beside, width)
+  })
+}
+
+test('wide: mutual bots that come to stand next to each other are joined there, pair or not', () => {
+  const view = board({ ungrouped: roots('a', 'b', 'c'), edges: [mutual('a', 'b'), mutual('b', 'c')] })
+  const result = layWide(view, { width: 800 })
+  assert.deepEqual(rowsOf(result), [['a', 'b', 'c']])
+  assertPair(result, 'a', 'b')
+  assertPair(result, 'b', 'c')
+})
+
+test('wide: mutual bots of different layers are joined in the margin', () => {
+  const view = board({ ungrouped: [node('r', node('a', node('b')))], edges: [mutual('r', 'b')] })
+  assert.deepEqual(layWide(view).secondaryEdges.map((e) => [e.from, e.to, e.mutual, e.inlinePair]), [['r', 'b', true, false]])
+})
+
+test('wide: a relation that is not between neighbours goes over the lines of bots into the margin, through no box', () => {
+  for (const width of WIDE_WIDTHS) {
+    for (const { view, bots } of [
+      ...STRUCTURES.map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]) {
+      const result = layWide(view, { width }, bots)
+      assert.equal(result.secondaryEdges.length, layoutNarrow(view, bots, { width: 300 }).secondaryEdges.length)
+      for (const { from, to, points, d, inlinePair } of result.secondaryEdges) {
+        const xs = [...d.matchAll(/([0-9.]+) [0-9.]+/g)].map((m) => Number(m[1]))
+        assert.ok(Math.min(...xs) >= 0 && Math.max(...xs) <= width, d)
+        for (const [botId, end] of [[from, points[0]], [to, points.at(-1)!]] as const) {
+          const n = at(result, botId)
+          assert.ok(end.x >= n.x && end.x <= n.x + n.width && end.y >= n.y && end.y <= n.y + n.height, `${d} touches its bot`)
+        }
+        if (inlinePair) continue
+        const turn = points.findIndex((p) => p.x === Math.max(...points.map((q) => q.x)))
+        assert.ok(result.nodes.every((n) => n.x + n.width <= points[turn].x), 'the curve is right of every bot')
+        assert.equal(points[turn + 1].x, points[turn].x, 'and ends there too')
+        assertCrossesNoBox(result, points.slice(0, turn + 1))
+        assertCrossesNoBox(result, points.slice(turn + 1))
+      }
+    }
+  }
+})
+
+test('wide: the rules of the secondary lines are those of the narrow layout', () => {
+  const wide = (count: number, options: Partial<NarrowLayoutOptions> = {}) => layWide(star(count), options)
+  assert.deepEqual([wide(8).secondaryEdges.length, wide(8).secondaryEdgesHiddenCount], [8, 0])
+  assert.deepEqual([wide(9).secondaryEdges.length, wide(9).secondaryEdgesHiddenCount], [0, 9])
+  const one = wide(9, { selectedBotId: 'b4' })
+  assert.deepEqual(one.secondaryEdges.map((e) => [e.from, e.to, e.clippedByLimit]), [['hub', 'b4', true]])
+  assert.equal(one.secondaryEdgesHiddenCount, 8)
+  const { view, snapshot } = demoBoard('mesh')
+  const off = layoutWide(view, snapshot.bots, { width: 800, showSecondaryEdges: false })
+  assert.deepEqual([off.secondaryEdges, off.secondaryEdgesHiddenCount], [[], 0])
+  assert.deepEqual(off.nodes, layoutWide(view, snapshot.bots, { width: 800 }).nodes, 'the pairs stay where they are')
+  const shown = board({
+    mode: 'manual', ungrouped: [node('a', node('b')), node('c')], edges: [edge('a', 'b'), edge('b', 'a', { kind: 'asks' }), edge('c', 'b')],
+  })
+  assert.deepEqual(layWide(shown).secondaryEdges.map((e) => `${e.from}${e.to} ${e.kind}`), ['ba asks', 'cb delegates'])
+})
+
+const layers = (result: BoardLayoutResult) => {
+  const found: string[][] = []
+  for (const n of result.nodes) (found[n.depth] ??= []).push(n.botId)
+  return found
+}
+
+test('wide, auto: a bot goes among its siblings to where its relations to the layer above are', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b'), node('c')), node('s')], edges: [edge('s', 'a')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['r', 's'], ['b', 'c', 'a']])
+  assert.deepEqual(layers(layWide(view, { width: 1200, showSecondaryEdges: false })), [['r', 's'], ['b', 'c', 'a']], 'drawn or not')
+})
+
+test('wide, auto: a bot goes among its siblings to where its relations to the layer below are', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b'), node('c', node('c1')), node('d', node('d1')))], edges: [edge('a', 'd1')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['r'], ['c', 'b', 'a', 'd'], ['c1', 'd1']])
+})
+
+test('wide, auto: the children follow their parents, whatever order they had, so no hierarchy line crosses another', () => {
+  const view = board({ ungrouped: [node('p', node('y'), node('z2', node('a'))), node('q', node('x'), node('z1', node('b')))] })
+  assert.deepEqual(layers(layWide(view)), [['p', 'q'], ['y', 'z2', 'x', 'z1'], ['a', 'b']])
+  const moved = board({ ungrouped: [node('t'), node('p', node('p1')), node('q', node('q1'))], edges: [edge('t', 'q1'), edge('q', 'p1')] })
+  const [above, below] = layers(layWide(moved, { width: 1200 }))
+  assert.deepEqual(below.map((id) => id[0]), above.filter((id) => id !== 't'))
+})
+
+test('wide, auto: when parents are put in another order their children go with them', () => {
+  const view = board({
+    ungrouped: [node('p', node('p1')), node('q', node('q1')), node('t', node('t1'), node('t2'))], edges: [edge('p', 't1'), edge('p', 't2')],
+  })
+  assert.deepEqual(layers(layWide(view, { width: 1200 })), [['q', 'p', 't'], ['q1', 'p1', 't1', 't2']])
+})
+
+test('wide, auto: bots that relations pull alike stand by name', () => {
+  const view = board({ ungrouped: [node('r', node('a'), node('b', node('x'))), node('s')], edges: [edge('s', 'a'), edge('a', 'x')] })
+  assert.deepEqual(layers(layWide(view, { width: 1200 }))[1], ['a', 'b'])
+})
+
+test('wide, auto: the left one of a pair is the one whose parent is more to the left', () => {
+  const view = board({ ungrouped: [node('p', node('z')), node('q', node('a'))], edges: [mutual('a', 'z')] })
+  const result = layWide(view)
+  assert.deepEqual(layers(result), [['p', 'q'], ['z', 'a']])
+  assertPair(result, 'z', 'a')
+  const below = board({
+    ungrouped: [node('p', node('z')), node('q', node('a', node('a1'), node('a2')))], edges: [mutual('a', 'z'), edge('z', 'a1'), edge('z', 'a2')],
+  })
+  assert.deepEqual(layers(layWide(below)), [['p', 'q'], ['z', 'a'], ['a1', 'a2']], 'whatever the layer below pulls')
+})
+
+test('wide: unplaced bots are never a pair, and a line of them is as high as a suggested parent needs', () => {
+  const unplaced = (suggestedParent: string | null) => board({
+    mode: 'manual', ungrouped: roots('r'), unplaced: [{ botId: 'u', suggestedParent }, { botId: 'v', suggestedParent: null }], edges: [mutual('u', 'v')],
+  })
+  const [plain, suggested] = [layWide(unplaced(null)), layWide(unplaced('r'))]
+  assert.deepEqual(plain.secondaryEdges.map((e) => e.inlinePair), [false])
+  for (const id of ['u', 'v']) {
+    assert.equal(at(plain, id).height, at(plain, 'r').height)
+    assert.equal(at(suggested, id).height, at(plain, id).height + 18)
+  }
+})
+
+test('wide, auto: where relations say nothing the order is decisions, working, name and id', () => {
+  const bots = [
+    bot('1', { name: 'b' }), bot('2', { name: 'a', working: 1 }),
+    bot('3', { name: 'z', counts: { needsYou: 1, inProgress: 0, waiting: 0, planned: 0 } }),
+    bot('5', { name: 'a' }), bot('4', { name: 'a' }), bot('0'),
+  ]
+  const view = board({ ungrouped: [node('0', ...['1', '2', '3', '5', '4'].map((id) => node(id)))] })
+  assert.deepEqual(layers(layWide(view, {}, bots)), [['0'], ['3', '2', '4', '5', '1']])
+  const deeper = board({ ungrouped: [node('0', node('1'), node('2'), node('3'), node('5', node('4')))] })
+  assert.deepEqual(layers(layWide(deeper, {}, bots)), [['0'], ['3', '2', '5', '1'], ['4']], 'also next to one with children')
+})
+
+test('wide, auto: a pair stays together while the others are put in order', () => {
+  const view = board({
+    ungrouped: [node('p', node('a'), node('b'), node('c')), node('q', node('d'), node('e')), node('s')],
+    edges: [mutual('a', 'd'), edge('s', 'b'), edge('s', 'e'), edge('p', 'e')],
+  })
+  const result = layWide(view, { width: 1600 })
+  assert.deepEqual(layers(result), [['p', 's', 'q'], ['c', 'b', 'a', 'd', 'e']])
+  assertPair(result, 'a', 'd')
+  const apart = board({
+    ungrouped: [node('p', node('a')), node('q', node('m1'), node('m2')), node('s', node('z'))], edges: [mutual('a', 'z')],
+  })
+  assert.deepEqual(layers(layWide(apart, { width: 1600 }))[1], ['a', 'z', 'm1', 'm2'], 'not inside another family')
+})
+
+test('wide, manual: no relation changes the saved order', () => {
+  const ungrouped = [node('r', node('c'), node('a', node('a2'), node('a1')), node('b')), node('s', node('d')), node('q')]
+  const edges = [edge('s', 'c'), edge('q', 'a2'), edge('b', 'a1'), edge('d', 'r'), mutual('c', 'b'), mutual('q', 'r'), mutual('b', 'd')]
+  for (const width of WIDE_WIDTHS) {
+    assert.deepEqual(layers(layWide(board({ mode: 'manual', ungrouped, edges }), { width })), [['r', 's', 'q'], ['c', 'a', 'b', 'd'], ['a2', 'a1']])
+  }
+})
+
+for (const width of WIDE_WIDTHS) {
+  test(`wide at ${width}px: every structure and many sections, whichever card is open, over nothing and the same each time`, () => {
+    for (const { view, bots } of [
+      ...(['large', ...STRUCTURES] as const).map((scenario) => demoBoard(scenario)).map(({ view, snapshot }) => ({ view, bots: snapshot.bots })),
+      { view: manySections(), bots: botsOf(manySections()) },
+    ]) {
+      const once = layWide(view, { width, selectedBotId: bots[0].id, card: { botId: bots[0].id, height: 300 } }, bots)
+      assertApart(once, width)
+      assert.deepEqual(layWide(view, { width, selectedBotId: bots[0].id, card: { botId: bots[0].id, height: 300 } }, bots), once)
+    }
+  })
+}
+
+test('every structure fits at every width from the threshold on', () => {
+  for (const scenario of STRUCTURES) {
+    const { view, snapshot } = demoBoard(scenario)
+    for (let width = 400; width <= 1400; width += 7) assertApart(layoutBoard(view, snapshot.bots, { width }), width)
+  }
+})
+
+function twoHundredMutual(): { view: BoardView; bots: Bot[] } {
+  const { view, bots } = twoHundred('tree')
+  return { bots, view: { ...view, edges: view.edges.map((e) => ({ ...e, mutual: true })) } }
+}
+
+function twoHundredManual(): { view: BoardView; bots: Bot[] } {
+  const { view, bots } = twoHundred('tree')
+  const [{ children }] = view.ungrouped
+  const groups = children.slice(0, 3).map((root, i) => ({ id: `g-${i}`, name: 'x', collapsed: false, roots: [root] }))
+  return { bots, view: { ...view, mode: 'manual', groups, ungrouped: [{ botId: 'b0', children: children.slice(3) }] } }
+}
+
+const demoLarge = (): { view: BoardView; bots: Bot[] } => {
+  const { view, snapshot } = demoBoard('large')
+  return { view, bots: snapshot.bots }
+}
+
+for (const [shape, make] of [
+  ['200 bots (tree)', () => twoHundred('tree')], ['200 bots (star)', () => twoHundred('star')], ['200 bots (flat)', () => twoHundred('flat')],
+  ['200 bots (mesh)', twoHundredMutual], ['200 bots (manual)', twoHundredManual], ['the large demo', demoLarge],
+] as const) {
+  for (const width of WIDE_WIDTHS) {
+    test(`wide: ${shape} at ${width}px laid out within 16ms, over nothing and inside the panel`, (t) => {
+      const { view, bots } = make()
+      const options = { width, selectedBotId: bots[0].id }
+      for (let i = 0; i < 50; i++) layoutWide(view, bots, options)
+      const times = Array.from({ length: 21 }, () => {
+        const start = performance.now()
+        layoutWide(view, bots, options)
+        return performance.now() - start
+      }).sort((a, b) => a - b)
+      t.diagnostic(`median ${times[10].toFixed(3)}ms, worst ${times[20].toFixed(3)}ms`)
+      assert.ok(times[10] <= 16, `median ${times[10]}ms`)
+      const result = layoutWide(view, bots, options)
+      assert.equal(result.nodes.length, bots.length)
+      assert.deepEqual(result, layoutWide(view, [...bots].reverse(), options), 'the same whatever order the bots come in')
+      assertApart(result, width)
     })
   }
 }
