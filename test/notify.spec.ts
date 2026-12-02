@@ -24,6 +24,7 @@ function start(stored?: unknown) {
   const host = createFakeOrca()
   if (stored !== undefined) host.storage.set('notify.v1', stored)
   const reads: string[] = []
+  const state = { stopping: false }
   const get = host.orca.storage.get
   host.orca.storage.get = async (key) => {
     reads.push(key)
@@ -35,10 +36,10 @@ function start(stored?: unknown) {
     storage: { get: (key) => storage.get(key), set: (key, value) => storage.set(key, value) },
     clock,
     log,
-    stopping: () => false,
+    stopping: () => state.stopping,
   })
   const shown = () => host.callsOf('notifications.show').map((c) => c.params as { title: string; body: string })
-  return { clock, host, reads, notifier, shown }
+  return { clock, host, reads, state, notifier, shown }
 }
 
 test('#20 AC-1: notifyStaleDecisions is off unless the setting is exactly true', () => {
@@ -342,4 +343,60 @@ test('#20: what cannot be saved is not told of again in the session, and is save
   n.host.orca.storage.set = set
   await n.notifier.check(hub(), settingsOf())
   assert.deepEqual(n.host.storage.get('notify.v1'), { schema: 1, sent: { [`${first!.uid}:${first!.question!.eventId}`]: T0 } })
+})
+
+/** Holds the answers of a host call or a storage read until they are let go of. */
+function held<T>(answer: T) {
+  const gate = Promise.withResolvers<T>()
+  return { ask: () => gate.promise, open: () => gate.resolve(answer) }
+}
+
+test('#20 AC-2: checks that come one right after another tell of a decision once', async () => {
+  const n = start()
+  const notification = held({ delivered: true })
+  n.host.answers['notifications.show'] = notification.ask()
+  const checks = [hub(), hub(MINUTE), hub(0, 14)].map((snapshot) => n.notifier.check(snapshot, settingsOf()))
+  await n.clock.advance(0)
+  let idle = false
+  const waiting = n.notifier.idle().then(() => (idle = true))
+  await n.clock.advance(0)
+  assert.deepEqual([n.shown().length, idle], [1, false])
+  notification.open()
+  await Promise.all([...checks, waiting])
+  assert.equal(n.shown().length, 1)
+})
+
+test('#20: what is told is what is so when the storage was read: newer snapshots and settings count', async () => {
+  const changes: [string, (n: ReturnType<typeof start>) => unknown][] = [
+    ['answered', (n) => n.notifier.check({ ...hub(), signals: [] }, settingsOf())],
+    ['turned off', (n) => n.notifier.check(hub(), settingsOf({ notifyStaleDecisions: false }))],
+    ['demo data', (n) => n.notifier.check(hub(), settingsOf({ demoData: true }))],
+    ['stopping', (n) => (n.state.stopping = true)],
+  ]
+  for (const [what, change] of changes) {
+    const n = start()
+    const stored = held(null)
+    n.host.orca.storage.get = stored.ask
+    void n.notifier.check(hub(), settingsOf())
+    await n.clock.advance(0)
+    void change(n)
+    stored.open()
+    await n.notifier.idle()
+    assert.deepEqual([n.shown(), n.host.storage.size], [[], 0], what)
+  }
+})
+
+test('#20: a notification shown while the worker stops is still saved, and nothing is told after', async () => {
+  const n = start()
+  const notification = held({ delivered: true })
+  n.host.answers['notifications.show'] = notification.ask()
+  void n.notifier.check(hub(), settingsOf())
+  await n.clock.advance(0)
+  n.state.stopping = true
+  notification.open()
+  await n.notifier.idle()
+  assert.equal(keysOf(n).length, 1)
+  await n.clock.advance(LATER)
+  await n.notifier.check(hub(0, 14), settingsOf())
+  assert.equal(n.shown().length, 1)
 })

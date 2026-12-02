@@ -26,9 +26,12 @@ export type NotifierDeps = {
 export type Notifier = {
   /** Tells of the stale decisions not told yet. Never rejects. */
   check(snapshot: Snapshot, settings: NotifySettings): Promise<void>
+  /** Resolves when the checks asked for so far are done. */
+  idle(): Promise<void>
 }
 
-type StaleDecision = { item: Item; minutes: number }
+/** A decision by what a notification may say of it (nothing of the item) and its key. `bot` is null when not on the board. */
+type StaleDecision = { key: string; bot: string | null; minutes: number }
 
 /** What was told: a key to when (epoch ms). A new question of an item has a new key. */
 type Sent = Map<string, number>
@@ -57,17 +60,18 @@ function toStored(sent: Sent) {
   return { schema: 1, sent: Object.fromEntries(newest) }
 }
 
-export function staleDecisions(snapshot: Snapshot, staleNeedsYouMinutes: number): StaleDecision[] {
-  const items = new Map(snapshot.items.map((i) => [i.uid, i]))
-  return snapshot.signals.flatMap((s) => {
-    const item = s.kind === 'stale-needs-you' && s.itemUid !== undefined ? items.get(s.itemUid) : undefined
-    return item?.status === 'needs_you' ? [{ item, minutes: s.thresholdMinutes ?? staleNeedsYouMinutes }] : []
+export function staleDecisions({ signals, items, bots }: Snapshot, staleNeedsYouMinutes: number): StaleDecision[] {
+  const itemOf = new Map(items.map((i) => [i.uid, i]))
+  const nameOf = new Map(bots.map((b) => [b.id, b.name]))
+  return signals.flatMap((s) => {
+    const item = s.kind === 'stale-needs-you' && s.itemUid !== undefined ? itemOf.get(s.itemUid) : undefined
+    if (item?.status !== 'needs_you') return []
+    return [{ key: notifyKey(item), bot: nameOf.get(item.botId) ?? null, minutes: s.thresholdMinutes ?? staleNeedsYouMinutes }]
   })
 }
 
-export function notificationOf(decisions: readonly StaleDecision[], bots: Snapshot['bots']): { title: string; body: string } {
-  const nameOf = new Map(bots.map((b) => [b.id, b.name]))
-  const names = [...new Set(decisions.map(({ item }) => nameOf.get(item.botId) ?? t('decisions.unknownBot')))]
+export function notificationOf(decisions: readonly StaleDecision[]): { title: string; body: string } {
+  const names = [...new Set(decisions.map(({ bot }) => bot ?? t('decisions.unknownBot')))]
   const { minutes } = decisions[0]
   const title = t('notify.title')
   if (decisions.length === 1) return { title, body: t('notify.one', { bot: names[0], minutes }) }
@@ -77,11 +81,14 @@ export function notificationOf(decisions: readonly StaleDecision[], bots: Snapsh
   return { title, body: t('notify.many', { count: decisions.length, bots: told, minutes }) }
 }
 
-export function createNotifier({ host, storage, clock, log }: NotifierDeps): Notifier {
+export function createNotifier({ host, storage, clock, log, stopping }: NotifierDeps): Notifier {
   const sent: Sent = new Map()
   let store: 'unread' | 'ours' | 'newer' = 'unread'
   let unsaved = false
   let lastSentAt = -Infinity
+  let latest: { snapshot: Snapshot; settings: NotifySettings } | null = null
+  /** Checks run one after another, each on the latest snapshot and settings. */
+  let checking: Promise<void> = Promise.resolve()
 
   /** Until a read succeeds nothing is written: it would lose the keys stored before. */
   async function load(): Promise<void> {
@@ -112,9 +119,9 @@ export function createNotifier({ host, storage, clock, log }: NotifierDeps): Not
     }
   }
 
-  async function show(decisions: readonly StaleDecision[], bots: Snapshot['bots']): Promise<boolean> {
+  async function show(decisions: readonly StaleDecision[]): Promise<boolean> {
     try {
-      const { delivered } = await host.call('notifications.show', notificationOf(decisions, bots))
+      const { delivered } = await host.call('notifications.show', notificationOf(decisions))
       if (delivered !== false) return true
     } catch {
       // Logged below, as one that is not delivered.
@@ -123,20 +130,33 @@ export function createNotifier({ host, storage, clock, log }: NotifierDeps): Not
     return false
   }
 
-  return {
-    async check(snapshot, settings) {
-      if (!settings.notifyStaleDecisions || settings.demoData || !host.has('notifications.show')) return
-      const stale = staleDecisions(snapshot, settings.staleNeedsYouMinutes)
-      if (stale.length === 0) return
+  function untold(): StaleDecision[] {
+    if (latest === null || stopping() || !host.has('notifications.show')) return []
+    const { snapshot, settings } = latest
+    if (!settings.notifyStaleDecisions || settings.demoData) return []
+    return staleDecisions(snapshot, settings.staleNeedsYouMinutes).filter(({ key }) => !sent.has(key))
+  }
+
+  async function checkNow(): Promise<void> {
+    if (untold().length > 0) {
       await load()
-      const untold = stale.filter(({ item }) => !sent.has(notifyKey(item)))
+      const decisions = untold()
       const now = clock.now()
-      if (untold.length > 0 && now - lastSentAt >= COOLDOWN_MS && (await show(untold, snapshot.bots))) {
+      if (decisions.length > 0 && now - lastSentAt >= COOLDOWN_MS && (await show(decisions))) {
         lastSentAt = now
-        for (const { item } of untold) sent.set(notifyKey(item), now)
+        for (const { key } of decisions) sent.set(key, now)
         unsaved = true
       }
-      await save()
+    }
+    await save()
+  }
+
+  return {
+    check(snapshot, settings) {
+      latest = { snapshot, settings }
+      checking = checking.then(checkNow).catch(() => log('the stale decisions could not be checked'))
+      return checking
     },
+    idle: () => checking,
   }
 }
