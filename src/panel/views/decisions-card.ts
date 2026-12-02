@@ -25,7 +25,7 @@ export type CardView = {
 
 export type Card = { el: HTMLElement; update(view: CardView): void }
 
-export function createCard(document: Document, id: string, deps: CardDeps): Card {
+export function createCard(document: Document, idPrefix: string, deps: CardDeps): Card {
   const avatar = element(document, 'span', { className: 'avatar', attributes: { 'aria-hidden': 'true' } })
   const name = element(document, 'span', { className: 'bot-name' })
   const number = element(document, 'span', { className: 'item-number' })
@@ -39,7 +39,7 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
   const choices = element(document, 'div', { className: 'decision-choices' })
   const fillChoices = createFilled(choices)
 
-  const wholeEl = element(document, 'div', { className: 'decision-whole', id: `${id}-whole` })
+  const wholeEl = element(document, 'div', { className: 'decision-whole', id: `${idPrefix}-whole` })
   const fillWhole = createFilled(wholeEl)
   let wholeOpen = false
   const wholeToggle = createToggle(document, 'card-toggle', wholeEl, () => {
@@ -48,7 +48,7 @@ export function createCard(document: Document, id: string, deps: CardDeps): Card
   })
 
   let pastOpenFor: string | null = null
-  const past = createHistoryView(document, `${id}-past`, () => {
+  const past = createHistoryView(document, `${idPrefix}-past`, () => {
     if (view === null) return
     deps.history.ask(view.item)
     update(view)
