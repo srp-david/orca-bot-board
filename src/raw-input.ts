@@ -56,6 +56,7 @@ const ROUTES: Partial<Record<Query['kind'], Route>> = {
 export type RawCollector = {
   /** Keeps a read; false when it was not a data read (and so changed nothing). */
   add(read: RawRead): boolean
+  /** The reads so far; reads added later do not change it. */
   raw(): RawInput
   /**
    * Bots whose chat count in the bot list differs from what it was when their chats were last read
@@ -78,7 +79,7 @@ export function createRawCollector(): RawCollector {
     for (const field of ['items', 'work', 'chats'] as const) {
       const reads = raw[field]
       if (!reads) continue
-      for (const key of Object.keys(reads)) if (!ids.has(key)) delete reads[key]
+      ;(raw as Record<string, unknown>)[field] = Object.fromEntries(Object.entries(reads).filter(([key]) => ids.has(key)))
     }
     for (const key of [...chatCountRead.keys()]) if (!ids.has(key)) chatCountRead.delete(key)
     for (const [bot, count] of chatCounts(list)) if (!chatCountRead.has(bot)) chatCountRead.set(bot, count)
@@ -90,10 +91,10 @@ export function createRawCollector(): RawCollector {
       if (route === undefined) return false
       if ('key' in route) {
         const key = route.key(query)
-        const reads: SourceReads<unknown> = (raw[route.field] as SourceReads<unknown> | null | undefined) ?? {}
-        reads[key] = next(reads[key], result, route.parse, at)
-        ;(raw as Record<string, unknown>)[route.field] = reads
-        if (route.field === 'chats' && reads[key]!.error === null) {
+        const reads: SourceReads<unknown> = raw[route.field] ?? {}
+        const read = next(reads[key], result, route.parse, at)
+        ;(raw as Record<string, unknown>)[route.field] = { ...reads, [key]: read }
+        if (route.field === 'chats' && read.error === null) {
           chatCountRead.set(key, chatCounts(raw.bots?.data).get(key) ?? null)
         }
       } else {
@@ -103,7 +104,7 @@ export function createRawCollector(): RawCollector {
       }
       return true
     },
-    raw: () => raw,
+    raw: () => ({ ...raw }),
     chatCountChanged() {
       const changed: string[] = []
       for (const [bot, count] of chatCounts(raw.bots?.data)) {

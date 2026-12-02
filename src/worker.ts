@@ -215,10 +215,13 @@ async function start(orca: OrcaWorkerApi, current: Session, ready: PromiseWithRe
   /** Relation updates run one after another; each one's result is shown when it is done. */
   let relating: Promise<void> = Promise.resolve()
   const relate = (source: RelationsSource, raw: RawInput, now: number) => {
-    relating = relating.then(async () => {
-      await source.update(raw, now)
-      if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
-    })
+    relating = relating
+      .then(() => source.update(raw, now))
+      .catch(() => orca.log('relations could not be read or saved; a later update tries again'))
+      .then(() => {
+        if (!current.stopping && !settings.demoData) publish(liveSnapshot(snapshot))
+      })
+      .catch(() => undefined) // the next update still runs
   }
 
   scheduler.onRaw((read) => {

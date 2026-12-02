@@ -6,7 +6,7 @@ import { afterEach, test } from 'node:test'
 import type { Layout } from '../src/board/layout.ts'
 import { rawInputFromFixture } from '../src/model/demo-input.ts'
 import { emptyRelationsState, evidenceFrom, infer, ingest } from '../src/model/relations.ts'
-import { build, resolveHandles, type RawInput } from '../src/model/snapshot.ts'
+import { build, resolveHandles, type RawInput, type Relations } from '../src/model/snapshot.ts'
 import type { Snapshot } from '../src/protocol.ts'
 import { setLanguage } from '../src/shared/i18n/index.ts'
 import activate, { deactivate, setWorkerDeps, type RelationsSource } from '../src/worker.ts'
@@ -333,6 +333,92 @@ test('AC-6: a bot that joins holds relations back until its chats were read; its
   inbox.result.messages = messages
   await visibleFor(m, 15 * MINUTE)
   assert.deepEqual(primaryNames(await snapshotOf(m)), HUB_PRIMARY)
+})
+
+test('AC-6: relation updates run one at a time, each on the reads of its moment, and each result is shown', async () => {
+  const fixture = structuredClone(hubFixture)
+  const list = fixture.responses['bot list --json'] as { result: { bots: { id: string; name: string }[] } }
+  const everyone = list.result.bots
+  list.result.bots = everyone.filter((b) => b.name !== 'bot-e')
+  const [from, to] = everyone.map((b) => b.id)
+  const gates: (() => void)[] = []
+  const given: { raw: RawInput; then: RawInput }[] = []
+  let running = 0
+  let relations: Relations | null = null
+  const m = await mount({
+    fixture,
+    relations: fakeRelations({
+      async update(raw, now) {
+        given.push({ raw, then: structuredClone(raw) })
+        assert.equal(++running, 1, 'one at a time')
+        await new Promise<void>((resolve) => gates.push(resolve))
+        running--
+        relations = { edges: [{ from, to, kind: 'delegates', score: gates.length, mutual: false, primary: true, lastAt: now }], structure: 'hub' }
+      },
+      current: () => ({ relations }),
+    }),
+  })
+  const edgeScores = async () => (await snapshotOf(m)).graph.edges.map((e) => e.score)
+  for (let i = 0; i < 100 && gates.length === 0; i++) await visibleFor(m, 5 * SECOND)
+  await visibleFor(m, MINUTE)
+  assert.equal(given.length, 1, 'reads went on, the next updates wait')
+  assert.deepEqual(await edgeScores(), [], 'a Snapshot without the update still going on')
+
+  // A bot joins: the updates already waiting are of the reads before, and the later ones have its chats
+  list.result.bots = everyone
+  await visibleFor(m, 10 * MINUTE)
+  assert.equal((await snapshotOf(m)).bots.length, everyone.length)
+  for (let i = 0; i < 1000 && running > 0; i++) {
+    gates.at(-1)!()
+    await m.clock.advance(0)
+    assert.deepEqual(await edgeScores(), [gates.length - running], "the finished update's result")
+  }
+  assert.ok(given.length > 2)
+  for (const { raw, then } of given) {
+    assert.deepEqual(raw, then, 'what an update was given does not change under it')
+    assert.deepEqual(Object.keys(raw.chats!).sort(), raw.bots!.data!.bots.map((b) => b.id).sort())
+  }
+  assert.deepEqual([given[0]!.raw, given.at(-1)!.raw].map((raw) => raw.bots!.data!.bots.length), [5, 6])
+})
+
+test('AC-6: a relation update that fails is logged and the worker goes on', async () => {
+  let updates = 0
+  const m = await mount({
+    relations: fakeRelations({
+      update: async () => {
+        updates++
+        throw new Error('storage offline')
+      },
+      current: () => ({ relations: { edges: [], structure: 'mixed' } }),
+    }),
+  })
+  await visibleFor(m, 10 * MINUTE)
+  assert.ok(updates > 1, 'the next updates still come')
+  assert.ok(m.host.logs.some((l) => l.includes('relations')))
+  assert.ok(m.host.logs.every((l) => !l.includes('storage offline')), 'the failure text stays out of the log')
+  assert.equal((await snapshotOf(m)).graph.structure, 'mixed')
+})
+
+test('AC-6: an update that ends while the demo shows leaves the demo as it is', async () => {
+  const gate = Promise.withResolvers<void>()
+  let updates = 0
+  const m = await mount({
+    relations: fakeRelations({
+      update: () => {
+        updates++
+        return gate.promise
+      },
+      current: () => ({ relations: { edges: [], structure: 'mixed' } }),
+    }),
+  })
+  for (let i = 0; i < 100 && updates === 0; i++) await visibleFor(m, 5 * SECOND)
+  m.host.changeSettings({ demoData: true })
+  await m.clock.advance(0)
+  const shown = await m.host.request('snapshot.get')
+  gate.resolve()
+  await m.clock.advance(MINUTE)
+  assert.deepEqual(await m.host.request('snapshot.get'), shown)
+  assert.equal((await snapshotOf(m)).graph.structure, 'hub')
 })
 
 test('AC-6: the first layout edit starts from the inferred main hierarchy', async () => {
